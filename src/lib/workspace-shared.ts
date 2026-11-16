@@ -1,3 +1,5 @@
+import type {ManagedStage} from './managed-repair-shared';
+
 export const WORKSPACE_SECTIONS={repairs:'پرونده‌ها و ارجاع‌های من',tasks:'کارهای شخصی',notifications:'اعلان‌های من',finance:'پیگیری مالی',inventory:'انبار و خرید',appointments:'نوبت‌های پذیرش'} as const;
 export const WORKSPACE_LINKS=[
  {id:'general',href:'/repairs/assignment',label:'داشبورد عمومی تعمیرات',perm:'repairs.assign'},
@@ -23,3 +25,5 @@ export function workspacePreferences(value:unknown):WorkspacePreferences{
  if(!['comfortable','compact'].includes(String(density))||!['priority','oldest','recent'].includes(String(sort)))throw Error('چیدمان کارتابل معتبر نیست.');
  return {sections:list('sections',Object.keys(WORKSPACE_SECTIONS),DEFAULT_WORKSPACE.sections),pins:list('pins',WORKSPACE_LINKS.map(link=>link.id),DEFAULT_WORKSPACE.pins),density:density as WorkspacePreferences['density'],sort:sort as WorkspacePreferences['sort']};
 }
+
+export type WorkspaceModel={user:{name:string;role:string};preferences:WorkspacePreferences;preferenceVersion:number;links:Array<{id:string;href:string;label:string}>;pinned:Array<{id:string;href:string;label:string}>;repairs:Array<{id:number;number:string;first_name:string|null;last_name:string;salutation:string|null;model:string|null;brand:string|null;stage:ManagedStage|null;status:string;priority:string;estimated_completion:string|null;branch_name:string}>;repairTotal:number;page:number;pages:number;tasks:Array<{id:number;title:string;due_date:string|null;priority:string;done:number;version:number}>;taskCount:number;notifications:Array<{id:number;title:string;body:string;link:string|null}>;notificationCount:number;invoices:Array<{id:number;number:string;due_date:string|null}>;invoiceCount:number;stock:Array<{id:number;name:string;qty:number}>;stockCount:number;purchases:Array<{id:number;number:string}>;purchaseCount:number;appointments:Array<{id:number;preferred_at:string}>;appointmentCount:number;access:Record<string,boolean>};

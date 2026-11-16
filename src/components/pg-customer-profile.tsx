@@ -7,7 +7,7 @@ import {PostgresCustomersRepository} from '@/lib/db/pg-customers';
 import {postgresCookieBranch} from '@/lib/db/pg-branch';
 import {HttpError} from '@/lib/http-error';
 import {customerTypeFa} from '@/lib/customer-type';
-import {CustomerProfileActions} from '@/app/customers/[id]/customer-actions';
+import {CustomerProfileActions} from '@/app/(panel)/customers/[id]/customer-actions';
 import {hasPerm} from '@/lib/perms-shared';
 import {postgresCustomerMergeHistory} from '@/lib/db/pg-customer-merge';
 import {postgresRelation} from '@/lib/db/postgres-auth';

@@ -1,6 +1,6 @@
 import {it} from 'node:test';
 import assert from 'node:assert/strict';
-import {chatFetch} from '../src/app/chat/chat-helpers';
+import {chatFetch} from '../src/app/(panel)/chat/chat-helpers';
 
 it('preserves one message/command identity through uncertain retries, but renews it after confirmed success',async()=>{
  const original=globalThis.fetch,calls:Array<{url:string;key:string|null;body:Record<string,unknown>}>=[];let behavior:'fail'|'ok'|'invalid'='fail';

@@ -8,7 +8,7 @@ import { Avatar, ThemeToggle, ThemeInitEffect, useToast } from "@/components/ui"
 import { Icon } from "@/components/icon";
 import { BranchSelect } from "@/components/select";
 import { hasPerm } from "@/lib/perms-shared";
-import { ChangePasswordModal } from "@/app/team/change-password";
+import { ChangePasswordModal } from "@/app/(panel)/team/change-password";
 import * as Dialog from "@radix-ui/react-dialog";
 
 export type SessionUser = { id: number; name: string; email: string; role: string; branch_id: number | null; avatar_color: string };
@@ -31,7 +31,7 @@ function faCount(n: number): string {
 const NAV: NavGroup[] = [
   {
     section: "مرور کلی",
-    items: [{href:'/workspace',label:'کارتابل شخصی',icon:'dashboard',perm:'dashboard.view'},{href:'/dashboard',label:'نمای مدیریتی',icon:'board',perm:'dashboard.view'}],
+    items: [{href:'/dashboard',label:'نمای مدیریتی',icon:'board',perm:'dashboard.view'},{href:'/workspace',label:'کارتابل شخصی',icon:'dashboard',perm:'dashboard.view'}],
   },
   {
     section: "عملیات",

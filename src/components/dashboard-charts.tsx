@@ -29,11 +29,6 @@ export function DashboardCharts({
   repairs: Array<{ d: string; c: number }>;
   unit?: string;
 }) {
-  const hasData = revenue.some((r) => Number(r.v) > 0) || repairs.some((r) => Number(r.c) > 0);
-  if (!hasData) {
-    return <p className="py-10 text-center text-sm text-zinc-400">در ۳۰ روز گذشته فروش یا پذیرشی ثبت نشده است.</p>;
-  }
-
   const box = "rounded-xl border border-zinc-100 p-3 dark:border-zinc-800/70";
   return (
     <div className="grid gap-4 md:grid-cols-2">

@@ -5,7 +5,7 @@ import {HttpError,requirePerm} from './api';
 import {atomic} from './db/transaction';
 import {operationHash,operationKey} from './operation-identity';
 import {notificationScope} from './notification-delivery';
-import {WORKSPACE_LINKS,DEFAULT_WORKSPACE,workspacePreferences} from './workspace-shared';
+import {WORKSPACE_LINKS,DEFAULT_WORKSPACE,workspacePreferences,type WorkspaceModel} from './workspace-shared';
 import {MANAGED_STAGES} from './managed-repair-shared';
 import {INVOICE_BALANCES_CTE} from './payment-state';
 type Row=Record<string,unknown>;
@@ -33,40 +33,40 @@ export function workspaceData(db:DatabaseSync,session:Session,cookie:string|unde
  const filter=`${access} AND (?='' OR m.stage=?) AND (?='' OR t.number LIKE ? OR c.last_name LIKE ? OR COALESCE(d.model,'') LIKE ?)`;
  const values=[...params,stage,stage,search,...Array(3).fill('%'+search+'%')];
  const from='FROM repair_tickets t JOIN repair_statuses s ON s.id=t.status_id JOIN customers c ON c.id=t.customer_id JOIN devices d ON d.id=t.device_id LEFT JOIN managed_repair_cases m ON m.ticket_id=t.id';
- let repairs:unknown[]=[],repairTotal=0;
+ let repairs:WorkspaceModel['repairs']=[],repairTotal=0;
  if(canUser(session,'repairs.view')){
   repairTotal=Number(db.prepare(`SELECT COUNT(*) n ${from} WHERE ${filter}`).get(...values)?.n??0);
   const order=preferences.sort==='oldest'?'t.created_at,t.id':preferences.sort==='recent'?'t.id DESC':"CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,CASE WHEN t.estimated_completion<datetime('now') THEN 0 ELSE 1 END,t.created_at,t.id";
-  repairs=db.prepare(`SELECT t.id,t.number,t.priority,t.estimated_completion,t.created_at,t.technician_id,t.technician2_id,m.stage,m.version,m.manager_id,m.approver_id,s.name status,c.first_name,c.last_name,c.salutation,d.model,d.brand,b.name branch_name ${from} JOIN branches b ON b.id=t.branch_id WHERE ${filter} ORDER BY ${order} LIMIT 20 OFFSET ?`).all(...values,(page-1)*20);
+  repairs=db.prepare(`SELECT t.id,t.number,t.priority,t.estimated_completion,t.created_at,t.technician_id,t.technician2_id,m.stage,m.version,m.manager_id,m.approver_id,s.name status,c.first_name,c.last_name,c.salutation,d.model,d.brand,b.name branch_name ${from} JOIN branches b ON b.id=t.branch_id WHERE ${filter} ORDER BY ${order} LIMIT 20 OFFSET ?`).all(...values,(page-1)*20) as WorkspaceModel['repairs'];
  }
  const notices=notificationScope(session,branch);
  const notificationCount=Number(db.prepare(`SELECT COUNT(*) n FROM notifications n WHERE ${notices.sql} AND COALESCE(n.read,0)=0`).get(...notices.params)?.n??0);
- const notifications=db.prepare(`SELECT n.id,n.title,n.body,n.link,n.created_at FROM notifications n WHERE ${notices.sql} AND COALESCE(n.read,0)=0 ORDER BY n.id DESC LIMIT 15`).all(...notices.params);
- const tasks=db.prepare('SELECT id,title,due_date,priority,done,version FROM workspace_tasks WHERE user_id=? ORDER BY done,CASE priority WHEN \'urgent\' THEN 0 ELSE 1 END,COALESCE(due_date,\'9999-12-31\'),id DESC LIMIT 100').all(uid);
+ const notifications=db.prepare(`SELECT n.id,n.title,n.body,n.link,n.created_at FROM notifications n WHERE ${notices.sql} AND COALESCE(n.read,0)=0 ORDER BY n.id DESC LIMIT 15`).all(...notices.params) as WorkspaceModel['notifications'];
+ const tasks=db.prepare('SELECT id,title,due_date,priority,done,version FROM workspace_tasks WHERE user_id=? ORDER BY done,CASE priority WHEN \'urgent\' THEN 0 ELSE 1 END,COALESCE(due_date,\'9999-12-31\'),id DESC LIMIT 100').all(uid) as WorkspaceModel['tasks'];
  const taskCount=Number(db.prepare('SELECT COUNT(*) n FROM workspace_tasks WHERE user_id=? AND done=0').get(uid)?.n??0);
- let invoices:unknown[]=[],invoiceCount=0,stock:unknown[]=[],stockCount=0,purchases:unknown[]=[],purchaseCount=0,appointments:unknown[]=[],appointmentCount=0;
+ let invoices:WorkspaceModel['invoices']=[],invoiceCount=0,stock:WorkspaceModel['stock']=[],stockCount=0,purchases:WorkspaceModel['purchases']=[],purchaseCount=0,appointments:WorkspaceModel['appointments']=[],appointmentCount=0;
  if(canUser(session,'invoices.view')){
   const where="status NOT IN ('draft','cancelled') AND total>settled_paid AND COALESCE(type,'repair')!='purchase' AND (? IS NULL OR branch_id=?)";
   invoiceCount=Number(db.prepare(`${INVOICE_BALANCES_CTE} SELECT COUNT(*) n FROM invoice_balances WHERE ${where}`).get(branch,branch)?.n??0);
-  invoices=db.prepare(`${INVOICE_BALANCES_CTE} SELECT id,number,due_date,status FROM invoice_balances WHERE ${where} ORDER BY COALESCE(due_date,'9999-12-31'),id LIMIT 15`).all(branch,branch);
+  invoices=db.prepare(`${INVOICE_BALANCES_CTE} SELECT id,number,due_date,status FROM invoice_balances WHERE ${where} ORDER BY COALESCE(due_date,'9999-12-31'),id LIMIT 15`).all(branch,branch) as WorkspaceModel['invoices'];
  }
  if(canUser(session,'inventory.view')){
   const sql="FROM parts p LEFT JOIN inventory_stock i ON i.part_id=p.id AND (? IS NULL OR i.location_id IN(SELECT id FROM inventory_locations WHERE branch_id=?)) WHERE p.is_active=1 GROUP BY p.id HAVING COALESCE(SUM(i.qty),0)<=MAX(COALESCE(p.reorder_point,0),COALESCE(p.min_stock,0)) AND MAX(COALESCE(p.reorder_point,0),COALESCE(p.min_stock,0))>0";
   stockCount=Number(db.prepare(`SELECT COUNT(*) n FROM(SELECT p.id ${sql})`).get(branch,branch)?.n??0);
-  stock=db.prepare(`SELECT p.id,p.name,COALESCE(SUM(i.qty),0) qty ${sql} ORDER BY qty,p.id LIMIT 15`).all(branch,branch);
+  stock=db.prepare(`SELECT p.id,p.name,COALESCE(SUM(i.qty),0) qty ${sql} ORDER BY qty,p.id LIMIT 15`).all(branch,branch) as WorkspaceModel['stock'];
  }
  if(canUser(session,'purchasing.view')){
   const where="status IN ('draft','sent','partially_received') AND (? IS NULL OR branch_id=?)";
   purchaseCount=Number(db.prepare(`SELECT COUNT(*) n FROM purchase_orders WHERE ${where}`).get(branch,branch)?.n??0);
-  purchases=db.prepare(`SELECT id,number,expected_date,status FROM purchase_orders WHERE ${where} ORDER BY COALESCE(expected_date,'9999-12-31'),id LIMIT 15`).all(branch,branch);
+  purchases=db.prepare(`SELECT id,number,expected_date,status FROM purchase_orders WHERE ${where} ORDER BY COALESCE(expected_date,'9999-12-31'),id LIMIT 15`).all(branch,branch) as WorkspaceModel['purchases'];
  }
  if(canUser(session,'appointments.view')){
   const where="status IN ('requested','confirmed') AND (? IS NULL OR branch_id=?)";
   appointmentCount=Number(db.prepare(`SELECT COUNT(*) n FROM appointments WHERE ${where}`).get(branch,branch)?.n??0);
-  appointments=db.prepare(`SELECT id,preferred_at,status FROM appointments WHERE ${where} ORDER BY preferred_at,id LIMIT 15`).all(branch,branch);
+  appointments=db.prepare(`SELECT id,preferred_at,status FROM appointments WHERE ${where} ORDER BY preferred_at,id LIMIT 15`).all(branch,branch) as WorkspaceModel['appointments'];
  }
  const links=WORKSPACE_LINKS.filter(link=>canUser(session,link.perm));
- return {user:{id:uid,name:session.user.name,role:session.user.role},preferences,preferenceVersion:Number(saved?.version??0),links,pinned:preferences.pins.map(pin=>links.find(link=>link.id===pin)).filter(Boolean),repairs,repairTotal,page,pages:Math.max(1,Math.ceil(repairTotal/20)),view,q:search,stage,tasks,taskCount,notifications,notificationCount,invoices,invoiceCount,stock,stockCount,purchases,purchaseCount,appointments,appointmentCount,access:{repairs:canUser(session,'repairs.view'),finance:canUser(session,'invoices.view'),inventory:canUser(session,'inventory.view')||canUser(session,'purchasing.view'),appointments:canUser(session,'appointments.view')}};
+ return {user:{id:uid,name:session.user.name,role:session.user.role},preferences,preferenceVersion:Number(saved?.version??0),links,pinned:preferences.pins.map(pin=>links.find(link=>link.id===pin)).filter((link):link is (typeof links)[number]=>link!==undefined),repairs,repairTotal,page,pages:Math.max(1,Math.ceil(repairTotal/20)),view,q:search,stage,tasks,taskCount,notifications,notificationCount,invoices,invoiceCount,stock,stockCount,purchases,purchaseCount,appointments,appointmentCount,access:{repairs:canUser(session,'repairs.view'),finance:canUser(session,'invoices.view'),inventory:canUser(session,'inventory.view')||canUser(session,'purchasing.view'),appointments:canUser(session,'appointments.view')}};
 }
 export function writeWorkspace(db:DatabaseSync,session:Session,input:Row,key:unknown){return atomic(db,()=>{
  identity(db,session);const uid=session.user.id;
