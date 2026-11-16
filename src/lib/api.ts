@@ -16,21 +16,25 @@ import {enforceRepairWorkflow} from './repair-workflow';
 import {repairWorkflow,currentWorkflowActor} from './repair-workflow';
 import {atomic} from './db/transaction';
 import {durableJsonResponse} from './idempotency';
+import {assertManagedWrite,managedCase} from './managed-repair';
 
 export {HttpError} from './http-error';
 
 const requestSessions=new WeakMap<NextRequest,Session>();
 const sessionRequirements=new WeakMap<Session,Set<string>>();
 const requestPayloads=new WeakMap<NextRequest,Record<string,unknown>>();
-const workflowRequests=new WeakMap<NextRequest,{id:number;version:number;revision:number;mode:string}>();
+const workflowRequests=new WeakMap<NextRequest,{id:number;version:number;revision:number;mode:string;caseVersion:number|null}>();
 function checkWorkflowRequest(req:NextRequest,session:Session){
  const path=req.nextUrl.pathname.match(/^\/api\/repairs\/(\d+)(?:\/|$)/);
  const id=path?.[1]??req.nextUrl.searchParams.get('ticket_id');
  if(id){
   const mutation=!['GET','HEAD','OPTIONS'].includes(req.method),row=enforceRepairWorkflow(session,Number(id),mutation);
+  if(mutation)assertManagedWrite(getDb(),session,Number(id),req.nextUrl.pathname);
   const policy=repairWorkflow(getDb(),Number(row.branch_id)),version=Number(getDb().prepare('SELECT assignment_version FROM repair_tickets WHERE id=?').get(Number(id))?.assignment_version??0),previous=workflowRequests.get(req);
+  const managed=managedCase(getDb(),Number(id)),caseVersion=managed?Number(managed.version):null;
+  if(previous&&mutation&&previous.caseVersion!==caseVersion)throw new HttpError(409,'مسئولیت پرونده حین درخواست تغییر کرد؛ صفحه را تازه کنید.');
   if(previous&&mutation&&(previous.mode!=='legacy'||policy.mode!=='legacy')&&(previous.version!==version||previous.revision!==policy.revision))throw new HttpError(409,'ارجاع یا مسیر تعمیر حین درخواست تغییر کرد؛ صفحه را تازه کنید.');
-  if(!previous)workflowRequests.set(req,{id:Number(id),version,revision:policy.revision,mode:policy.mode});
+  if(!previous)workflowRequests.set(req,{id:Number(id),version,revision:policy.revision,mode:policy.mode,caseVersion});
   if(mutation&&policy.mode!=='legacy'&&/\/(start|time|diagnosis|checklist|items|qc)(\/|$)/.test(req.nextUrl.pathname)&&row.technician_id==null&&row.technician2_id==null)throw new HttpError(409,'ابتدا مدیر باید تعمیرکار را مشخص کند یا دستگاه از صف آزاد انتخاب شود.');
  }
 }

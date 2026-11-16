@@ -7,6 +7,7 @@ import { CHAT_TYPE_FA, fmtSize, isImageMime, type ChatConversationDetails, type 
 import { colorFor, fmtClock, dayLabel, presenceText } from "./chat-helpers";
 
 const ROLE_FA: Record<string, string> = {
+  repair_manager: "مدیر تعمیرات",
   owner: "مالک", admin: "مدیر سیستم", manager: "مدیر", reception: "پذیرش",
   technician: "تعمیرکار", inventory: "انباردار", accountant: "حسابدار", sales: "فروشنده",
 };

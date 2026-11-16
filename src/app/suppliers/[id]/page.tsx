@@ -40,14 +40,14 @@ export default async function SupplierDetailPage({ params }: { params: Promise<{
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-lg font-bold">{s.name}</h1>
-            <div className="text-sm text-zinc-500 space-x-3 mt-1">
+            <div className="contact-details mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm text-zinc-500">
               {s.contact_person && <span>{s.contact_person}</span>}
               {s.phone && <span>{s.phone}</span>}
               {s.email && <span>{s.email}</span>}
             </div>
             {s.address && <div className="text-sm text-zinc-400 mt-0.5">{s.address}</div>}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link href={`/purchase-orders/new?supplier_id=${s.id}`} className="btn-primary btn-sm">+ سفارش خرید</Link>
           </div>
         </div>

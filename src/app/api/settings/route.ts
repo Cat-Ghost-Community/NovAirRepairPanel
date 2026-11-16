@@ -24,7 +24,7 @@ const ALLOWED_SETTING_KEYS = [
   "default_credit_limit",
   "public_base_url",
   "postal_api_url",
-  "sms_provider", "sms_api_key", "sms_sender", "sms_webhook_url",
+  "sms_provider", "sms_api_key", "sms_sender", "sms_webhook_url", "sms_auto_send",
   "chat.max_file_mb",
   "chat.allowed_ext",
   "chat.edit_window_min",
@@ -73,7 +73,8 @@ export async function POST(req: NextRequest) {
       if (key.startsWith("sms_") && !["owner", "admin"].includes(session.user.role)) throw new HttpError(403, "تنظیم درگاه پیام فقط توسط مدیر ارشد مجاز است.");
       if(key==='tracking_ticket_example'&&(value.length>160||/[\u0000-\u001f]/.test(value)))throw new HttpError(400,'متن نمونهٔ پیگیری باید کوتاه و تک‌خطی باشد.');
       if (value.length > 4096) throw new HttpError(400, "مقدار تنظیم بیش از حد طولانی است.");
-      if (key === "sms_provider" && !["none", "kavenegar", "melipayamak", "ghasedak", "custom"].includes(value)) throw new HttpError(400, "درگاه پیامک معتبر نیست.");
+      if (key === "sms_provider" && !["none", "smsir", "kavenegar", "melipayamak", "ghasedak", "custom"].includes(value)) throw new HttpError(400, "درگاه پیامک معتبر نیست.");
+      if(key==='sms_auto_send'&&!['0','1'].includes(value))throw new HttpError(400,'وضعیت ارسال خودکار معتبر نیست.');
       if (key === "sms_api_key") {
         if (!value) continue;
         value = encryptCredential(value);

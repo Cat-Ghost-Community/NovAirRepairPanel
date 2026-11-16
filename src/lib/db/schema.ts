@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import {MANAGED_REPAIR_DDL} from '../managed-repair-shared';
 import {NOTIFICATION_DELIVERY_DDL} from '../notification-delivery-schema';
 import {DELIVERY_SIGNATURE_DDL} from '../delivery-signature-shared';
 import {documentNumber} from '../document-number';
@@ -19,6 +20,7 @@ import {assertSqliteRuntime,assertTestDatabaseDirectory} from '@/lib/db/runtime'
 import {BACKUP_DOWNLOAD_DDL} from '@/lib/db/backup-download-schema';
 import {REPAIR_GROUP_RECEIPT_DDL} from '@/lib/repair-group-schema';
 import {atomic} from '@/lib/db/transaction';
+import {SMS_COLUMNS,SMS_DDL} from '@/lib/sms-schema';
 import {configurePersistentSqlite} from '@/lib/db/sqlite-config';
 
 // Serverless deployments are rejected before opening any database. Never
@@ -51,6 +53,7 @@ export function getDb(): DatabaseSync {
       db.exec(RETURNS_DDL);
       db.exec(INSTALLMENT_DDL);
       db.exec(REPAIR_WORKFLOW_DDL);
+      db.exec(MANAGED_REPAIR_DDL);
       db.exec(DAILY_REPORT_EVIDENCE_DDL);
       db.exec(CUSTOMER_CREDIT_DDL);
       db.exec(COMMISSION_CORRECTION_DDL);
@@ -413,6 +416,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_events_conv ON chat_events(conversation_id, 
  * مرتبه مهم است: DDL → MIGRATIONS → POST_MIGRATIONS_SQL.
  */
 export const POST_MIGRATIONS_SQL: string[] = [
+  SMS_DDL,
   'CREATE INDEX IF NOT EXISTS idx_payroll_deduction_branch ON payroll_deductions(branch_id,user_id,date)',
   "CREATE TRIGGER IF NOT EXISTS payroll_deduction_branch_locked BEFORE UPDATE OF branch_id,user_id ON payroll_deductions WHEN NEW.branch_id IS NOT OLD.branch_id OR NEW.user_id IS NOT OLD.user_id BEGIN SELECT RAISE(ABORT,'Deduction financial ownership is immutable'); END",
   "CREATE INDEX IF NOT EXISTS idx_devices_branch_customer ON devices(branch_id,customer_id,id)",
@@ -472,6 +476,7 @@ export const POST_MIGRATIONS_SQL: string[] = [
 
 /* ALTERهای افزایشی — باید جدا و idempotent اجرا شوند */
 const MIGRATIONS: Array<[string, string, string]> = [
+  ...SMS_COLUMNS,
   ['notifications','chat_message_id','ALTER TABLE notifications ADD COLUMN chat_message_id INTEGER REFERENCES chat_messages(id)'],
   ['customers','salutation',"ALTER TABLE customers ADD COLUMN salutation TEXT CHECK(salutation IN ('mr','ms') OR salutation IS NULL)"],
   ['repair_tickets','assignment_version','ALTER TABLE repair_tickets ADD COLUMN assignment_version INTEGER NOT NULL DEFAULT 0'],

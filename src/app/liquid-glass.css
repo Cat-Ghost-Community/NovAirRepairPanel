@@ -1,0 +1,153 @@
+/* Shared screen materials. Documents keep their own opaque print surfaces. */
+:root {
+  color-scheme: light;
+  --glass-canvas: #edf2f8;
+  --glass-surface: rgb(255 255 255 / 80%);
+  --glass-overlay: rgb(250 252 255 / 97%);
+  --glass-field: rgb(255 255 255 / 90%);
+  --glass-line: rgb(74 96 128 / 20%);
+  --glass-highlight: rgb(255 255 255 / 95%);
+  --glass-text: #18263b;
+  --glass-muted: #52647d;
+  --glass-shadow: 0 8px 32px -18px rgb(22 48 87 / 26%);
+  --glass-radius: 1.375rem;
+  --glass-control-radius: .875rem;
+  --glass-blur: blur(16px) saturate(135%);
+  --glass-backdrop: radial-gradient(ellipse at 100% 85%, rgb(53 99 246 / 16%), transparent 50%), radial-gradient(ellipse at 0% 0%, rgb(232 178 80 / 12%), transparent 42%), radial-gradient(ellipse at 15% 100%, rgb(43 194 211 / 12%), transparent 46%);
+}
+.dark {
+  color-scheme: dark;
+  --glass-canvas: #080e18;
+  --glass-surface: rgb(22 32 47 / 80%);
+  --glass-overlay: rgb(22 31 45 / 97%);
+  --glass-field: rgb(12 22 36 / 87%);
+  --glass-line: rgb(204 222 246 / 18%);
+  --glass-highlight: rgb(224 238 255 / 12%);
+  --glass-text: #edf4ff;
+  --glass-muted: #aab9ce;
+  --glass-shadow: 0 12px 32px -16px rgb(0 0 0 / 60%);
+  --glass-backdrop: radial-gradient(ellipse at 100% 85%, rgb(32 87 242 / 28%), transparent 48%), radial-gradient(ellipse at 0% 0%, rgb(190 133 42 / 15%), transparent 38%), radial-gradient(ellipse at 8% 100%, rgb(30 180 199 / 15%), transparent 42%);
+}
+@media screen {
+  html body { background: var(--glass-canvas); color: var(--glass-text); }
+  .app-shell, .public-shell { background-color: var(--glass-canvas); background-image: var(--glass-backdrop); }
+  .public-shell { min-block-size: 100dvh; }
+  .public-shell > :first-child { background: transparent; }
+  :where(.card, .kpi):not(.document-sheet):not(.print-area), .glass-panel {
+    border-width: 1px;
+    border-style: solid;
+    border-radius: var(--glass-radius);
+    background: var(--glass-surface);
+    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+  :where(.card, .kpi, .glass-panel):not([class*="border-red-"]):not([class*="border-amber-"]):not([class*="border-emerald-"]):not([class*="border-brand-"]) { border-color: var(--glass-line); }
+  .card .card { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .app-shell > aside {
+    inline-size: 15.5rem;
+    margin-block: .75rem;
+    margin-inline-start: .75rem;
+    margin-inline-end: 0;
+    border: 1px solid var(--glass-line);
+    border-radius: 1.5rem;
+    background: var(--glass-surface);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    overflow: hidden;
+  }
+  .shell-toolbar {
+    position: relative;
+    z-index: 30;
+    min-block-size: 4rem;
+    block-size: auto;
+    margin: .75rem .75rem 0;
+    padding: .625rem .875rem;
+    border: 1px solid var(--glass-line);
+    border-radius: 1.125rem;
+    background: var(--glass-surface);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+  #main-content { min-inline-size: 0; scrollbar-gutter: stable; }
+  .table-scroll { max-inline-size: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+  .table-scroll:focus-visible { outline: 2px solid var(--color-brand-400); outline-offset: 2px; }
+  #main-content :where(.grid, .flex) > :where(div, section, article, form, fieldset, label) { min-inline-size: 0; }
+  #main-content :where(input, textarea, select):not([type=checkbox]):not([type=radio]) { max-inline-size: 100%; }
+  :where(.page-head) { flex-wrap: wrap; row-gap: .875rem; margin-inline: 0; border: 1px solid var(--glass-line); border-radius: 1rem; background: var(--glass-surface); box-shadow: inset 0 1px 0 var(--glass-highlight); }
+  .glass-panel > header { background: transparent; border-color: var(--glass-line); }
+  .filter-bar { background: var(--glass-surface); border-color: var(--glass-line); }
+  .contact-details > * { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+  :where(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger) {
+    min-block-size: 2.5rem;
+    block-size: auto;
+    max-inline-size: 100%;
+    padding-block: .5rem;
+    border-radius: var(--glass-control-radius);
+    white-space: normal;
+    text-align: center;
+    line-height: 1.5;
+    transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .btn-primary { box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%), 0 4px 14px -5px rgb(53 99 246 / 46%); }
+  .btn-secondary { background: var(--glass-field); border-color: var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-highlight); }
+  .btn-secondary:not([class*="text-brand-"]):not([class*="text-red-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]) { color: var(--glass-text); }
+  .btn-ghost:not([class*="text-brand-"]):not([class*="text-red-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]) { color: var(--glass-muted); }
+  .btn-ghost:hover, .btn-secondary:hover { background: color-mix(in srgb, var(--glass-surface) 88%, var(--color-brand-400)); }
+  .input { border-color: var(--glass-line); border-radius: var(--glass-control-radius); background-color: var(--glass-field); color: var(--glass-text); min-block-size: 2.75rem; }
+  .input:focus { border-color: var(--color-brand-400); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand-500) 18%, transparent); }
+  .input::placeholder { color: var(--glass-muted); opacity: .85; }
+  :where(.nav-item) { min-block-size: 2.75rem; border-radius: var(--glass-control-radius); color: var(--glass-muted); }
+  .nav-item:hover { background: color-mix(in srgb, var(--glass-surface) 85%, var(--color-brand-400)); color: var(--glass-text); }
+  .nav-item-active { background: var(--color-brand-600); color: white; box-shadow: inset 0 1px 0 rgb(255 255 255 / 15%), 0 5px 18px -9px var(--color-brand-500); }
+  .nav-item-active:hover { background: var(--color-brand-700); color: white; }
+  .app-shell :is(.text-zinc-400, .text-zinc-500), .public-shell :is(.text-zinc-400, .text-zinc-500) { color: var(--glass-muted); }
+  .menu-panel, .search-select-panel, .glass-dialog { background: var(--glass-overlay); color: var(--glass-text); border-color: var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-highlight), 0 20px 60px -20px rgb(0 0 0 / 45%); }
+  .menu-head, .glass-dialog > :is(header, footer), .glass-dialog > .sticky { background: var(--glass-overlay); border-color: var(--glass-line); }
+  .glass-dialog { border-radius: var(--glass-radius); max-block-size: calc(100dvh - 2rem); }
+  .glass-scrim { background: rgb(4 9 18 / 65%); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  #mobile-navigation { background: var(--glass-overlay); border-inline-end: 1px solid var(--glass-line); border-start-end-radius: 1.5rem; border-end-end-radius: 1.5rem; }
+  .shell-mobile-nav { background: var(--glass-overlay); border-color: var(--glass-line); padding-block-end: env(safe-area-inset-bottom, 0px); min-block-size: calc(3.75rem + env(safe-area-inset-bottom, 0px)); }
+  .admissions-list { display: grid; gap: 0; }
+  .admission-row { padding: 1.25rem; border-block-end: 1px solid var(--glass-line); }
+  .admission-row:last-child { border-block-end: 0; }
+  .admission-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .75rem; }
+  .admission-heading h3 { overflow-wrap: anywhere; font-size: 1rem; line-height: 1.8; }
+  .admission-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin-block: 1rem; }
+  .admission-facts dt { color: var(--glass-muted); font-size: .75rem; margin-block-end: .25rem; }
+  .admission-facts dd { overflow-wrap: anywhere; font-size: .875rem; line-height: 1.9; }
+  .admission-problem { border-inline-start: 2px solid var(--color-brand-400); padding-inline-start: .875rem; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.9; font-size: .875rem; }
+  .admission-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-block-start: 1rem; }
+  .admissions-summary { padding: .875rem 1.25rem; border-block-start: 1px solid var(--glass-line); color: var(--glass-muted); font-size: .8125rem; }
+  @media (max-width: 767px) {
+    .shell-toolbar { margin: .5rem .5rem 0; padding: .5rem; }
+    .shell-toolbar :is(.btn-icon, button[aria-label="جستجو"]) { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
+    :where(.btn, .btn-primary, .btn-secondary, .btn-ghost, .btn-danger) { min-block-size: 2.75rem; }
+    .btn-icon { inline-size: 2.75rem; }
+    .input { font-size: 1rem; }
+    .filter-field { max-inline-size: none; min-inline-size: min(9rem, 100%); }
+    .admission-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; }
+    .admission-row { padding: 1rem; }
+    .glass-dialog { inline-size: calc(100vw - 1rem); max-block-size: calc(100dvh - 1rem); }
+  }
+  @media (max-width: 639px) {
+    .document-head { flex-direction: column; align-items: stretch; }
+    .document-head > div { inline-size: 100%; text-align: start; }
+    .document-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); inline-size: 100%; }
+    .document-actions > div { display: contents; }
+    .document-actions > span:empty { display: none; }
+    .document-actions > .badge { grid-column: 1 / -1; justify-self: start; }
+  }
+  @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+    .card, .kpi, .glass-panel, .shell-toolbar { background: var(--glass-overlay); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  @supports not (backdrop-filter: blur(1px)) {
+    .card, .kpi, .glass-panel, .shell-toolbar { background: var(--glass-overlay); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
+}
+@media print { html, body { color-scheme: light !important; } .table-scroll { overflow: visible !important; max-inline-size: none; } }

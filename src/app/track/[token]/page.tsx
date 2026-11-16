@@ -11,6 +11,8 @@ import {DeliveryAcceptance} from './delivery-acceptance';
 import { TrackActions } from "./track-actions";
 import { fetchPostalEvents } from "@/lib/postal";
 import { resolveTrackingToken } from "@/lib/tracking";
+import {assertManagedCustomerResponse} from '@/lib/managed-repair';
+import {HttpError} from '@/lib/api';
 
 export const dynamic = "force-dynamic";
 
@@ -53,7 +55,8 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
     )
     .all(ticketId) as any[];
 
-  const estimate = t.estimate_id ? db.prepare("SELECT * FROM estimates WHERE id = ? AND status IN ('sent','viewed','approved','rejected')").get(t.estimate_id) as any : null;
+  let estimate = t.estimate_id ? db.prepare("SELECT * FROM estimates WHERE id = ? AND status IN ('sent','viewed','approved','rejected')").get(t.estimate_id) as any : null;
+  if(estimate&&['sent','viewed'].includes(estimate.status))try{assertManagedCustomerResponse(db,estimate);}catch(error){if(error instanceof HttpError)estimate=null;else throw error;}
   const estimateItems = estimate ? db.prepare("SELECT * FROM estimate_items WHERE estimate_id = ? ORDER BY id").all(estimate.id) as any[] : [];
 
   const invoice = db.prepare("SELECT number, total, paid, status FROM invoices WHERE ticket_id = ? AND status != 'draft' ORDER BY id DESC LIMIT 1").get(ticketId) as any;

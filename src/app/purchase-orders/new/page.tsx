@@ -18,10 +18,11 @@ export default function NewPOPage() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [parts, setParts] = useState<any[]>([]);
   const [supplierId, setSupplierId] = useState(sp.get("supplier_id") ?? "");
+  const [customSupplier,setCustomSupplier]=useState(''),[requesterName,setRequesterName]=useState(''),[urgency,setUrgency]=useState('normal'),[requirements,setRequirements]=useState('');
   const [expected, setExpected] = useState("");
   const [shipping, setShipping] = useState("");
   const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<Array<{ part_id: string; qty: number; unit_cost: number;unit_cost_input?:string }>>([]);
+  const [lines, setLines] = useState<Array<{ part_id: string;name?:string; qty: number; unit_cost: number;unit_cost_input?:string }>>([]);
   const [busy, setBusy] = useState(false);
   const [taxRate, setTaxRate] = useState<number | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -65,15 +66,15 @@ export default function NewPOPage() {
     setBusy(true);
     try {
       const data = await postFinancial<{ id: number; number: string }>("/api/purchase-orders", {
-          supplier_id: Number(supplierId),
+          supplier_id: supplierId==='custom'?null:Number(supplierId),supplier_name:supplierId==='custom'?customSupplier.trim():undefined,requester_name:requesterName,urgency,requirements,
           expected_date: expected || null,
           shipping: totals.shipping,
           expected_total: totals.total,
           notes,
           send,
-          items: pricedLines.filter((l) => l.part_id && l.qty > 0).map((l) => {
+          items: pricedLines.map((l) => {
             const p = parts.find((x) => String(x.id) === l.part_id);
-            return { part_id: Number(l.part_id), name: p?.name ?? "قطعه", qty: l.qty, unit_cost: l.unit_cost };
+            return { part_id: l.part_id?Number(l.part_id):null, name: p?.name ?? l.name?.trim(), qty: l.qty, unit_cost: l.unit_cost };
           }),
       });
       toast(`${data.number} ثبت شد`);
@@ -95,13 +96,16 @@ export default function NewPOPage() {
             <label className="label" htmlFor="sup">تأمین‌کننده *</label>
             <SearchableSelect id="sup" className="input" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
               <option value="">انتخاب تأمین‌کننده…</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              <option value="custom">ورود نام تأمین‌کنندهٔ جدید…</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </SearchableSelect>
           </div>
-          <div><label className="label" htmlFor="exp">تحویل مورد انتظار</label><input id="exp" type="date" className="input" value={expected} onChange={(e) => setExpected(e.target.value)} /></div>
+          <div><label className="label" htmlFor="exp">تحویل مورد انتظار (اختیاری)</label><input id="exp" type="date" className="input" value={expected} onChange={(e) => setExpected(e.target.value)} /></div>
           <div><label className="label" htmlFor="ship">حمل و نقل ({getCurrencyUnit() === "toman" ? "تومان" : "ریال"})</label><input id="ship" type="number" min="0" step="0.1" className="input" value={shipping} onChange={(e) => setShipping(e.target.value)} /></div>
         </div>
 
+        {supplierId==='custom'&&<label className="block"><span className="label">نام تأمین‌کنندهٔ جدید *</span><input aria-label="نام تأمین‌کنندهٔ جدید *" className="input" value={customSupplier} maxLength={200} onChange={e=>setCustomSupplier(e.target.value)}/><span className="text-xs text-zinc-500">همراه سفارش در فهرست تأمین‌کنندگان ذخیره می‌شود تا دریافت کالا و حسابداری به یک طرف حساب معتبر متصل بماند.</span></label>}
+        <div className="grid gap-3 sm:grid-cols-2"><label><span className="label">نام درخواست‌کننده (اختیاری)</span><input aria-label="نام درخواست‌کننده (اختیاری)" className="input" maxLength={120} value={requesterName} onChange={e=>setRequesterName(e.target.value)} placeholder="پیش‌فرض: نام حساب واردشده"/><span className="text-xs text-zinc-500">حساب ثبت‌کننده مستقل از این نام، به‌صورت خودکار در سابقه حفظ می‌شود.</span></label><label><span className="label">فوریت سفارش</span><select aria-label="فوریت سفارش" className="input" value={urgency} onChange={e=>setUrgency(e.target.value)}><option value="normal">معمولی</option><option value="high">مهم</option><option value="urgent">فوری</option></select></label></div>
+        <label className="block"><span className="label">شرح نیاز خرید</span><textarea aria-label="شرح نیاز خرید" className="input min-h-20" maxLength={4000} value={requirements} onChange={e=>setRequirements(e.target.value)} placeholder="مشخصات، کاربرد، مدل یا اقلامی که در کاتالوگ ثبت نشده‌اند…"/></label>
         <div>
           <div className="flex items-center justify-between mb-2">
             <span className="label !mb-0">اقلام</span>
@@ -116,9 +120,10 @@ export default function NewPOPage() {
                     const p = parts.find((x) => String(x.id) === e.target.value);
                     setLine(i, { part_id: e.target.value, unit_cost: p ? p.purchase_price || Math.round((p.avg_cost ?? 0)) : 0,unit_cost_input:undefined });
                   }}>
-                  <option value="">انتخاب قطعه…</option>
+                  <option value="">قلم دستی؛ شرح را وارد کنید…</option>
                   {parts.map((p) => <option key={p.id} value={p.id}>{p.name} — موجودی {toFaDigits(p.stock)}</option>)}
                 </SearchableSelect>
+                {!l.part_id&&<input className="input flex-1 min-w-32" maxLength={200} aria-label="شرح قلم دستی" placeholder="شرح کالای خارج از فهرست *" value={l.name??''} onChange={e=>setLine(i,{name:e.target.value})}/>}
                 <input type="number" min={1} className="input !w-20" value={l.qty} aria-label="تعداد" onChange={(e) => setLine(i, { qty: Number(e.target.value) })} />
                 <input type="text" inputMode="decimal" className="input !w-28" value={l.unit_cost_input??moneyDisplayValue(l.unit_cost)} aria-label="قیمت واحد" onChange={(e) => setLine(i,{unit_cost_input:e.target.value})} />
                 <button className="btn-ghost btn-sm text-red-600" onClick={() => removeLine(i)} aria-label="حذف ردیف"><X size={13} /></button>
@@ -134,9 +139,9 @@ export default function NewPOPage() {
 
         <textarea className="input min-h-16" placeholder="یادداشت برای تأمین‌کننده…" value={notes} onChange={(e) => setNotes(e.target.value)} aria-label="یادداشت‌ها" />
 
-        <div className="flex justify-end gap-2">
-          <button className="btn-secondary" disabled={busy || taxRate == null || !!loadError || !totals || !supplierId || lines.length === 0} onClick={() => submit(false)}>ذخیره پیش‌نویس</button>
-          <button className="btn-primary" disabled={busy || taxRate == null || !!loadError || !totals || !supplierId || lines.length === 0} onClick={() => submit(true)}>ذخیره و ارسال به تأمین‌کننده</button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button className="btn-secondary" disabled={busy || taxRate == null || !!loadError || !totals || !supplierId || (supplierId==='custom'&&!customSupplier.trim()) || lines.length === 0||lines.some(l=>(!l.part_id&&!l.name?.trim())||l.qty<=0)} onClick={() => submit(false)}>ذخیره پیش‌نویس</button>
+          <button className="btn-primary" disabled={busy || taxRate == null || !!loadError || !totals || !supplierId || (supplierId==='custom'&&!customSupplier.trim()) || lines.length === 0||lines.some(l=>(!l.part_id&&!l.name?.trim())||l.qty<=0)} onClick={() => submit(true)}>ثبت سفارش</button>
         </div>
       </div>
     </div>

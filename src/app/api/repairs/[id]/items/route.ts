@@ -1,4 +1,5 @@
 import {enforceRepairWorkflow} from '@/lib/repair-workflow';
+import {managedCase} from '@/lib/managed-repair';
 import { requireRepairAccess } from "@/lib/repair-access";
 import { NextRequest } from "next/server";
 import { getDb } from "@/lib/db/schema";
@@ -65,7 +66,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         if (!Number.isSafeInteger(warranty) || warranty < 0) throw new HttpError(400, "مدت ضمانت معتبر نیست.");
         multiplyRial(price, qty); multiplyRial(cost, qty);
         const itemId = Number(insert.run(ticketId, kind, ref, name, qty, price, cost, warranty, session.user.id).lastInsertRowid);
-        if (kind === "part") moveStock({ part_id: ref!, qty: -qty, type: "repair_consumption", ref_type: "ticket_item", ref_id: itemId,
+        const quoted=managedCase(db,ticketId)?.stage==='diagnosis';
+        if(quoted)db.prepare('UPDATE ticket_items SET consumed=0 WHERE id=?').run(itemId);
+        if (kind === "part"&&!quoted) moveStock({ part_id: ref!, qty: -qty, type: "repair_consumption", ref_type: "ticket_item", ref_id: itemId,
           unit_cost: cost, user_id: session.user.id, branch_id: Number(ticket.branch_id), note: `مصرف پذیرش ${ticketId}` });
         audit(session, "add", "ticket_item", itemId, null, { ticket_id: ticketId, kind, ref_id: ref, qty, unit_price: price, cost, branch_id: ticket.branch_id });
         ids.push(itemId);

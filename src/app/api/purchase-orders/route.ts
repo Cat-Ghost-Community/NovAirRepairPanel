@@ -23,9 +23,9 @@ export async function GET(req: NextRequest) {
     const scope = branchWhere(activeBranch(session, req.cookies.get(BRANCH_COOKIE)?.value), "po");
     const pos = db
       .prepare(
-        `SELECT po.*, s.name supplier_name,
+        `SELECT po.*, s.name supplier_name,COALESCE(po.creator_name,u.name) creator_display_name,
           (SELECT COUNT(*) FROM purchase_order_items i WHERE i.po_id = po.id) item_count
-         FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE ${scope.sql} ORDER BY po.created_at DESC LIMIT 100`
+         FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id LEFT JOIN users u ON u.id=po.created_by WHERE ${scope.sql} ORDER BY po.created_at DESC LIMIT 100`
       )
       .all(...scope.params) as any[];
     return ok({ purchase_orders: pos });
@@ -43,11 +43,17 @@ export async function POST(req: NextRequest) {
     requirePerm(session, "purchasing.manage");
     const b = await readJson(req);
     const db = getDb();
-    if (!b.supplier_id || !Array.isArray(b.items) || b.items.length === 0) {
+    if ((!b.supplier_id&&!b.supplier_name) || !Array.isArray(b.items) || b.items.length === 0) {
       return Response.json({ error: "تأمین‌کننده و حداقل یک قلم کالا الزامی است." }, { status: 400 });
     }
     if (b.items.length > 200) throw new HttpError(400, "تعداد اقلام خرید بیش از حد مجاز است.");
-    b.supplier_id = validate.id(b.supplier_id, "تأمین‌کننده");
+    if(b.supplier_id&&b.supplier_name)throw new HttpError(400,'فقط یک روش انتخاب تأمین‌کننده را مشخص کنید.');
+    b.supplier_id = b.supplier_id?validate.id(b.supplier_id, "تأمین‌کننده"):null;
+    const customSupplier=b.supplier_id?null:validate.maxLength(validate.required(b.supplier_name,'نام تأمین‌کننده'),200,'نام تأمین‌کننده');
+    const requesterName=b.requester_name==null||b.requester_name===''?session.user.name:validate.maxLength(validate.required(b.requester_name,'نام درخواست‌کننده'),120,'نام درخواست‌کننده');
+    const urgency=b.urgency??'normal';if(!['normal','high','urgent'].includes(urgency))throw new HttpError(400,'فوریت سفارش معتبر نیست.');
+    const requirements=b.requirements==null?null:validate.maxLength(String(b.requirements).trim(),4000,'شرح نیاز خرید');
+    if(b.expected_date==='')b.expected_date=null;
     for (const item of b.items) {
       if (!item) throw new HttpError(400, "قلم خرید معتبر نیست.");
       item.qty = quantityValue(item.qty);
@@ -64,19 +70,21 @@ export async function POST(req: NextRequest) {
     const branchId = recordBranchId(session, req.cookies.get(BRANCH_COOKIE)?.value);
     return durableJsonResponse(db, { actorId: session.user.id, branchId, operation: "purchase_order_create",
       key: req.headers.get("idempotency-key"), payload: b }, () => {
-    if (!db.prepare("SELECT id FROM suppliers WHERE id=?").get(b.supplier_id)) throw new HttpError(400, "تأمین‌کننده یافت نشد.");
+    let supplierId=b.supplier_id;
+    if(customSupplier){supplierId=Number(db.prepare('INSERT INTO suppliers(name) VALUES(?)').run(customSupplier).lastInsertRowid);audit(session,'create','supplier',supplierId,null,{name:customSupplier,source:'purchase_order'});}
+    if (!db.prepare("SELECT id FROM suppliers WHERE id=? AND is_archived=0").get(supplierId)) throw new HttpError(400, "تأمین‌کننده یافت نشد.");
     const tax = percentRial(itemsTotal - discount, taxRatePct());
     const total = sumRial([itemsTotal - discount, tax, shipping]);
     if (b.expected_total != null && validate.amount(b.expected_total) !== total) throw new HttpError(409, "جمع سفارش تغییر کرده است؛ نرخ مالیات و مبلغ‌ها را تازه‌سازی کنید.");
     const number = nextSeq("po", "PO-");
     const id = db
       .prepare(
-        `INSERT INTO purchase_orders(number, supplier_id, branch_id, date, expected_date, status, items_total, discount, tax, shipping, total, notes, created_by)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        `INSERT INTO purchase_orders(number, supplier_id, branch_id, date, expected_date, status, items_total, discount, tax, shipping, total, notes, created_by,creator_name,requester_name,urgency,requirements,creator_username)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
       .run(
-        number, b.supplier_id, recordBranchId(session, req.cookies.get("repaid_branch")?.value), new Date().toISOString().slice(0, 10), b.expected_date ?? null,
-        b.send ? "sent" : "draft", itemsTotal, discount, tax, shipping, total, b.notes ?? null, session.user.id
+        number, supplierId, branchId, new Date().toISOString().slice(0, 10), b.expected_date ?? null,
+        b.send ? "sent" : "draft", itemsTotal, discount, tax, shipping, total, b.notes ?? null, session.user.id,session.user.name,requesterName,urgency,requirements,session.user.email
       ).lastInsertRowid as number;
     const ins = db.prepare("INSERT INTO purchase_order_items(po_id, part_id, name, qty, unit_cost, total) VALUES(?,?,?,?,?,?)");
     for (const i of b.items) {

@@ -16,7 +16,7 @@ export type Tone = keyof typeof TONES;
 /** پهنای هر ویجت در شبکهٔ ۶ ستونی داشبورد (کلاس ثابت تا Tailwind آن را بسازد) */
 export const WIDGET_SPAN: Record<string, string> = {
   quick: "lg:col-span-6",
-  queue: "lg:col-span-4",
+  queue: "lg:col-span-6",
   charts: "lg:col-span-4",
   shopStats: "lg:col-span-4",
   money: "lg:col-span-2",
@@ -53,12 +53,12 @@ export function Panel({
 }) {
   return (
     <section className={`card flex h-full flex-col overflow-hidden ${className}`}>
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-100 px-4 sm:px-5 dark:border-zinc-800/70">
+      <header className="flex min-h-12 flex-wrap shrink-0 items-center justify-between gap-2 py-3 border-b border-zinc-100 px-4 sm:px-5 dark:border-zinc-800/70">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${TONES[tone]}`} aria-hidden>
             <Icon name={icon} size={15} />
           </span>
-          <h2 className="truncate text-[14px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">{title}</h2>
+          <h2 className="min-w-0 break-words text-[14px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">{title}</h2>
           {badge != null && badge !== "" && <span className="badge-gray tabular-nums">{badge}</span>}
         </div>
         {href && (

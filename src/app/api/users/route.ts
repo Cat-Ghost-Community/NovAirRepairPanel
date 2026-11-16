@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
     const password = String(b.password ?? "");
     if (password.length < 12 || password.length > 1024) throw new HttpError(400, "گذرواژه باید بین ۱۲ تا ۱۰۲۴ نویسه باشد.");
     const role = String(b.role ?? "technician");
-    if (!["owner", "manager", "technician", "reception", "inventory", "accountant", "sales"].includes(role))
+    if (!["owner", "manager", "repair_manager", "technician", "reception", "inventory", "accountant", "sales"].includes(role))
       throw new HttpError(400, "نقش نامعتبر است.");
     const branchId = b.branch_id == null || b.branch_id === "" ? null : Number(b.branch_id);
     if (branchId == null && !["owner","admin"].includes(role)) throw new HttpError(400, "شعبه کاربر الزامی است.");

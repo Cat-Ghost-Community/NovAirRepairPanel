@@ -14,6 +14,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 export type SessionUser = { id: number; name: string; email: string; role: string; branch_id: number | null; avatar_color: string };
 
 const ROLE_FA: Record<string, string> = {
+  repair_manager: "مدیر تعمیرات",
   owner: "مالک", admin: "مدیر سیستم", manager: "مدیر", reception: "پذیرش",
   technician: "تعمیرکار", inventory: "انباردار", accountant: "حسابدار", sales: "فروشنده",
 };
@@ -30,7 +31,7 @@ function faCount(n: number): string {
 const NAV: NavGroup[] = [
   {
     section: "مرور کلی",
-    items: [{ href: "/", label: "داشبورد", icon: "dashboard" }],
+    items: [{href:'/workspace',label:'کارتابل شخصی',icon:'dashboard',perm:'dashboard.view'},{href:'/dashboard',label:'نمای مدیریتی',icon:'board',perm:'dashboard.view'}],
   },
   {
     section: "عملیات",
@@ -38,7 +39,7 @@ const NAV: NavGroup[] = [
       { href: "/repairs", label: "پذیرش‌ها", icon: "wrench", perm: "repairs.view" },
       { href: "/repairs/bulk", label: "پذیرش گروهی", icon: "boxes", perm: "repairs.create" },
       { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
-      { href: "/repairs/assignment", label: "کارتابل ارجاع", icon: "clipboard", perm: "repairs.assign" },
+      { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
       { href: "/repairs/queue", label: "کارتابل من", icon: "timer", roles: ["technician"] },
       { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
       { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },
@@ -276,6 +277,8 @@ export function Shell({
 
   const active = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
+  function selectBranch(value:string){setBranchSel(value);document.cookie=`repaid_branch=${value}; path=/; max-age=31536000; samesite=lax`;setSidebarOpen(false);startBranchTransition(()=>router.refresh());}
+
   const sidebar = (
     <nav aria-label="ناوبری اصلی" className="flex h-full min-h-0 flex-col gap-3 px-3 py-4">
       <Link href="/" className="flex items-center gap-2 px-2">
@@ -283,6 +286,8 @@ export function Shell({
         <span className="text-[15px] font-bold tracking-tight">تعمیرکار</span>
         <span className="badge-blue badge hidden lg:inline">نسخه ۱</span>
       </Link>
+
+      {canSwitchBranch&&<div className="sm:hidden"><p className="label">شعبهٔ فعال</p><BranchSelect branches={branches} value={branchSel} pending={branchPending} onChange={selectBranch}/></div>}
 
       <span className="select-wrap px-1">
         <input
@@ -337,7 +342,7 @@ export function Shell({
   );
 
   if (isPublicPage) {
-    return <ThemeInitEffect>{children}</ThemeInitEffect>;
+    return <ThemeInitEffect><main id="main-content" tabIndex={-1} className="public-shell">{children}</main></ThemeInitEffect>;
   }
 
   const myBranchName = branches.find((b) => b.id === user.branch_id)?.name;
@@ -353,7 +358,7 @@ export function Shell({
       {/* منوی کشویی موبایل */}
       <Dialog.Root open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 lg:hidden" />
+          <Dialog.Overlay className="glass-scrim fixed inset-0 z-50 bg-black/40 lg:hidden" />
           <Dialog.Content asChild aria-describedby={undefined} onCloseAutoFocus={(event) => { event.preventDefault(); (menuButtonRef.current?.getClientRects().length ? menuButtonRef.current : searchButtonRef.current)?.focus(); }}>
             <aside id="mobile-navigation" className="fixed right-0 top-0 z-50 h-dvh w-72 max-w-[85vw] bg-white shadow-xl dark:bg-zinc-900 lg:hidden">
               <Dialog.Title className="sr-only">منوی اصلی</Dialog.Title>
@@ -365,7 +370,7 @@ export function Shell({
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* نوار بالا */}
-        <header className="flex h-14 shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2 sm:gap-2 sm:px-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <header className="shell-toolbar flex h-14 shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2 sm:gap-2 sm:px-4 dark:border-zinc-800 dark:bg-zinc-900">
           <button ref={menuButtonRef} className="btn-ghost btn-sm btn-icon lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="باز کردن منو" aria-controls="mobile-navigation" aria-expanded={sidebarOpen}><Icon name="menu" size={18} /></button>
           <button
             ref={searchButtonRef}
@@ -387,16 +392,7 @@ export function Shell({
             )}
 
             {canSwitchBranch ? (
-              <BranchSelect
-                branches={branches}
-                value={branchSel}
-                pending={branchPending}
-                onChange={(v) => {
-                  setBranchSel(v);
-                  document.cookie = `repaid_branch=${v}; path=/; max-age=31536000; samesite=lax`;
-                  startBranchTransition(()=>router.refresh());
-                }}
-              />
+              <div className="hidden sm:block"><BranchSelect branches={branches} value={branchSel} pending={branchPending} onChange={selectBranch}/></div>
             ) : (
               myBranchName && (
                 <span className="hidden items-center gap-1.5 rounded-lg border border-zinc-200 px-2 py-1.5 text-xs text-zinc-500 md:inline-flex dark:border-zinc-800 dark:text-zinc-400">
@@ -492,10 +488,10 @@ export function Shell({
         )}
 
         {/* تنها ناحیهٔ اسکرول عمودی برنامه — صفحه‌ها نباید اسکرول تودرتو بسازند */}
-        <NotificationAnnouncements userId={user.id} branch={activeBranchId}/><main id="main-content" className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+        <NotificationAnnouncements userId={user.id} branch={activeBranchId}/><main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">{children}</main>
 
         {/* ناوبری پایین موبایل */}
-        <nav className="lg:hidden flex h-14 shrink-0 items-stretch border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900" aria-label="ناوبری موبایل">
+        <nav className="shell-mobile-nav lg:hidden flex h-14 shrink-0 items-stretch border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900" aria-label="ناوبری موبایل">
           {mobileNav.map((item) => (
             <Link key={item.href} href={item.href} className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 text-xs ${active(item.href) ? "text-brand-600 dark:text-brand-400" : "text-zinc-500"}`}>
               <Icon name={item.icon} size={20} className="shrink-0" />

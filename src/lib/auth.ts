@@ -156,6 +156,7 @@ export function canForUser(role: string, perm: string, userId: number | null | u
 /** قالب‌های آماده دسترسی — رشته‌های perm جدا شده با فاصله */
 const CHAT_BASE = ["chat.view", "chat.dm", "chat.files", "chat.presence"];
 export const PERM_TEMPLATES: Record<string, { label: string; perms: string[] }> = {
+  repair_manager:{label:'مدیر تعمیرات',perms:ROLE_PERMISSIONS.repair_manager},
   accountant: { label: "حسابدار", perms: ["invoices.*", "payments.*", "expenses.*", "reports.view", "finance.*", "customers.view", "repairs.view", "sales.view", "dashboard.view", ...CHAT_BASE] },
   warehouse: { label: "انباردار", perms: ["inventory.*", "suppliers.*", "purchasing.*", "parts.view", "reports.view", "dashboard.view", "devices.view", ...CHAT_BASE] },
   reception: { label: "پذیرش", perms: ["repairs.view", "repairs.create", "repairs.edit", "repairs.status", "repairs.deliver", "customers.*", "devices.*", "estimates.*", "invoices.view", "invoices.create", "payments.*", "sales.*", "communication.*", "appointments.*", "complaints.view", "complaints.manage", "warranty.view", "warranty.create", "dashboard.view", "chat.group.create", "chat.pin", ...CHAT_BASE] },

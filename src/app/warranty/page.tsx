@@ -99,7 +99,7 @@ export default async function WarrantyPage({ searchParams }: { searchParams: Pro
               {toFaDigits(active)} گارانتی فعال · {toFaDigits(openClaims)} درخواست در انتظار رسیدگی
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <NewWarrantyButton customers={customers} tickets={tickets} />
             <ClaimButton warranties={activeWarranties} />
           </div>

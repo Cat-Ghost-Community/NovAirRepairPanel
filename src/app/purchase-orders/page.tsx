@@ -28,10 +28,10 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
   if (!canUser(session, "purchasing.view")) redirect("/");
   const sp = await searchParams;
   const db = getDb();
-  let sql = `SELECT po.*, s.name supplier_name,
+  let sql = `SELECT po.*, s.name supplier_name,COALESCE(po.creator_name,u.name) creator_display_name,
         (SELECT COALESCE(SUM(qty),0) FROM purchase_order_items i WHERE i.po_id = po.id) total_qty,
         (SELECT COALESCE(SUM(received_qty),0) FROM purchase_order_items i WHERE i.po_id = po.id) received_qty
-       FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE 1=1`;
+       FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id LEFT JOIN users u ON u.id=po.created_by WHERE 1=1`;
   const params: any[] = [];
   { const bs = branchWhere(activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value), "po");
     if (bs.sql !== "1=1") { sql += ` AND ${bs.sql}`; params.push(...bs.params); } }
@@ -69,7 +69,7 @@ export default async function PurchaseOrdersPage({ searchParams }: { searchParam
               {pos.map((po) => (
                 <tr key={po.id} className="row-hover">
                   <td className="td"><Link href={`/purchase-orders/${po.id}`} className="font-mono text-[13px] font-semibold text-brand-600 hover:underline">{po.number}</Link></td>
-                  <td className="td">{po.supplier_name}</td>
+                  <td className="td">{po.supplier_name}<p className="text-xs text-zinc-500">{po.requester_name??po.creator_display_name??'—'} · {({normal:'معمولی',high:'مهم',urgent:'فوری'} as Record<string,string>)[po.urgency]??'معمولی'}</p></td>
                   <td className="td text-zinc-500">{fmtDate(po.expected_date)}</td>
                   <td className="td">
                     <span className={po.received_qty >= po.total_qty && po.total_qty > 0 ? "text-emerald-600" : ""}>{po.received_qty}/{po.total_qty}</span>

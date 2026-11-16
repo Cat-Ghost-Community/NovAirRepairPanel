@@ -1,5 +1,5 @@
 /** Existing domestic adapters; deployment approval is separate from geographic reachability. */
-export const DOMESTIC_SERVICE_HOSTS=['tracking.post.ir','api.kavenegar.com','rest.payamak-panel.com','api.ghasedak.me','gateway.ghasedak.me'] as const;
+export const DOMESTIC_SERVICE_HOSTS=['tracking.post.ir','api.kavenegar.com','rest.payamak-panel.com','api.ghasedak.me','gateway.ghasedak.me','api.sms.ir'] as const;
 export const PRINT_FONT_ROOT='/fonts/vazirmatn/33.003';
 export function isPublicFont(path:string){return /^\/fonts\/vazirmatn\/33\.003\/(Vazirmatn-(Regular|Bold)\.woff2|OFL\.txt)$/.test(path);}
 type Environment=Readonly<Record<string,string|undefined>>;

@@ -1,4 +1,6 @@
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
+import {ManagedRepairPanel} from '@/components/managed-repair-panel';
+import {managedCase} from '@/lib/managed-repair';
 import {deviceTypeLabel} from '@/lib/device-catalog';
 import {NativeRepairStatusButton} from './native-status-button';
 import {postgresIntegration} from '@/lib/db/pg-integration-config';
@@ -267,7 +269,9 @@ export default async function RepairDetailPage({ params,searchParams }: { params
       </div>
 
       <RepairCancellation ticketId={t.id} cancelled={t.status_name==='Cancelled'} canCancel={!nativeReadOnly&&canStatus&&!t.delivered_at&&t.status_name!=='Cancelled'} requiresReview={!nativeReadOnly&&t.status_name==='Cancelled'?cancellationPosition(getDb(),t.id).requiresReview:false}/>
+      {!nativeReadOnly&&(managedCase(getDb(),ticketId)||repairWorkflow(getDb(),Number(t.branch_id)).mode==='managed')&&<ManagedRepairPanel ticketId={ticketId}/>}
       <RepairWorkspaceClient
+        quoteOnly={!nativeReadOnly&&managedCase(getDb(),ticketId)?.stage==='diagnosis'}
         key={t.id}
         ticket={JSON.parse(JSON.stringify({
           id: t.id,

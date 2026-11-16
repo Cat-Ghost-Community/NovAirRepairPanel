@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { canUser, getSessionByToken } from "@/lib/auth";
 import { AssignmentClient } from "./assignment-client";
 import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+import Link from 'next/link';
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ export default async function AssignmentPage() {
   })();
   return (
     <div className="h-full">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4"><div><h1 className="font-bold">داشبورد عمومی تعمیرات</h1><p className="text-xs text-zinc-500">پذیرش‌های بدون تعمیرکار در صف عمومی‌اند؛ بررسی برآورد و تأیید هزینه از کارتابل مسئول پیگیری می‌شود.</p></div><Link className="btn-secondary btn-sm" href="/workspace">کارتابل شخصی</Link></div>
       <AssignmentClient native={native} key={branch ?? "all"} />
     </div>
   );

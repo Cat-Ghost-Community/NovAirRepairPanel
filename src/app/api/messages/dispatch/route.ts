@@ -1,10 +1,11 @@
 import { NextRequest } from "next/server";
 import { getDb } from "@/lib/db/schema";
 import { requireSession, requirePerm, fail, ok, readJson, audit, HttpError } from "@/lib/api";
-import { assertOutboundUrl } from "@/lib/outbound";
-import { decryptCredential } from "@/lib/secrets";
+import {dispatchSms,refreshSmsReport} from "@/lib/sms-delivery";
+
 import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
 import { assertBranchResource } from "@/lib/branch-access";
+import {atomic} from '@/lib/db/transaction';
 
 export const dynamic = "force-dynamic";
 
@@ -47,13 +48,18 @@ export async function PATCH(req: NextRequest) {
       const source = db.prepare("SELECT channel FROM messages WHERE id=?").get(Number(b.id)) as { channel: string };
       if (source.channel !== "sms") throw new HttpError(410, "این مسیر ارتباطی در دسترس نیست.");
     }
+    if(b.action==='confirm_not_sent'){
+      requirePerm(session,'communication.manage');
+      if(!['owner','admin'].includes(session.user.role)||b.confirmed!==true||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>2000)throw new HttpError(403,'تأیید مدیر ارشد و شرح مستند بررسی درگاه (حداقل ۱۰ نویسه) لازم است.');
+      return atomic(db,()=>{
+        if(!db.prepare("UPDATE messages SET status='queued',last_error=NULL WHERE id=? AND status='unknown' AND provider_message_id IS NULL RETURNING id").get(Number(b.id)))throw new HttpError(409,'فقط پیام نامشخص بدون شناسهٔ درگاه قابل بررسی برای ارسال مجدد است.');
+        audit(session,'reconcile_not_sent','message',Number(b.id),{status:'unknown'},{status:'queued',reason:b.reason.trim()});return ok({done:true});
+      });
+    }
+    if(b.action=== "report"){return ok({done:await refreshSmsReport(db,Number(b.id))});}
     if (b.action === "retry" || b.action === "send_now") {
-      const msg = db.prepare("UPDATE messages SET status='sending' WHERE id=? AND direction='out' AND status IN ('queued','failed') RETURNING *").get(Number(b.id)) as any;
-      if (!msg) throw new HttpError(409, "پیام قابل ارسال نیست؛ وضعیت صف را تازه‌سازی کنید.");
-      const result = await trySend(db, msg);
-      db.prepare("UPDATE messages SET status = ? WHERE id = ?").run(result.ok ? "sent" : result.uncertain ? "unknown" : "failed", msg.id);
-      audit(session, "edit", "message", msg.id, null, { action: b.action, result: result.ok ? "sent" : result.error });
-      return ok({ done: true, sent: result.ok, error: result.ok ? undefined : result.error });
+      const result=await dispatchSms(db,Number(b.id));
+      return ok({done:true,sent:result.ok,error:result.error});
     }
     if (b.action === "cancel") {
       const changed = db.prepare("UPDATE messages SET status = 'cancelled' WHERE id = ? AND status = 'queued' RETURNING id").get(Number(b.id));
@@ -67,10 +73,7 @@ export async function PATCH(req: NextRequest) {
         AND (? IS NULL OR COALESCE(m.branch_id,t.branch_id,c.branch_id,(SELECT MIN(a.branch_id) FROM customer_branch_access a WHERE a.customer_id=m.customer_id HAVING COUNT(*)=1))=?) LIMIT 50`).all(branch, branch) as any[];
       let sent = 0;
       for (const f of failed) {
-        const msg = db.prepare("UPDATE messages SET status='sending' WHERE id=? AND status='failed' RETURNING *").get(f.id) as any;
-        if (!msg) continue;
-        const r = await trySend(db, msg);
-        db.prepare("UPDATE messages SET status = ? WHERE id = ?").run(r.ok ? "sent" : r.uncertain ? "unknown" : "failed", msg.id);
+        const r=await dispatchSms(db,Number(f.id));
         if (r.ok) sent++;
       }
       return ok({ done: true, retried: failed.length, sent });
@@ -78,70 +81,5 @@ export async function PATCH(req: NextRequest) {
     return fail(new Error("عملیات نامعتبر"));
   } catch (e) {
     return fail(e);
-  }
-}
-
-/**
- * تلاش ارسال واقعی پیام از طریق درگاه تعریف‌شده در تنظیمات.
- * اگر provider = none یا کلید نباشد، خطا برمی‌گردد تا پیام در صف بماند.
- */
-async function trySend(db: any, msg: any): Promise<{ ok: boolean; error?: string; uncertain?: boolean }> {
-  const get = (k: string) => (db.prepare("SELECT value FROM settings WHERE key = ?").get(k) as any)?.value ?? "";
-  const provider = get("sms_provider");
-  const mobile = msg.customer_id
-    ? (db.prepare("SELECT mobile FROM customers WHERE id = ?").get(msg.customer_id) as any)?.mobile
-    : null;
-  if (!mobile) return { ok: false, error: "شماره موبایل مشتری ثبت نشده است" };
-  if (!msg.body?.trim()) return { ok: false, error: "متن پیام خالی است" };
-
-  if (provider === "none" || !provider) {
-    return { ok: false, error: "درگاه پیامک تنظیم نشده — از تنظیمات درگاه را پیکربندی کنید" };
-  }
-
-  const storedKey = get("sms_api_key");
-  let apiKey: string;
-  try { apiKey = storedKey.startsWith("v2.") ? decryptCredential(storedKey) : storedKey; }
-  catch { return { ok: false, error: "کلید درگاه قابل بازیابی نیست. تنظیمات کلید رمزگذاری را بررسی کنید." }; }
-  const sender = get("sms_sender");
-  if (!apiKey) return { ok: false, error: "کلید API درگاه پیامک ثبت نشده است" };
-
-  try {
-    let url = "", payload: any = null;
-    if (provider === "kavenegar") {
-      url = `https://api.kavenegar.com/v1/${encodeURIComponent(apiKey)}/sms/send.json?receptor=${encodeURIComponent(mobile)}&sender=${encodeURIComponent(sender)}&message=${encodeURIComponent(msg.body)}`;
-    } else if (provider === "melipayamak") {
-      url = "https://rest.payamak-panel.com/api/SendSMS/SendSMS";
-      payload = { username: apiKey.split("|")[0] ?? "", password: apiKey.split("|")[1] ?? "", to: mobile, from: sender, text: msg.body };
-    } else if (provider === "ghasedak") {
-      url = "https://gateway.ghasedak.me/rest/api/v1/WebService/SendSingleSMS";
-      payload = { receptor: mobile, lineNumber: sender, message: msg.body, clientReferenceId: String(msg.id), udh: true };
-    } else if (provider === "custom") {
-      url = get("sms_webhook_url");
-      if (!url) return { ok: false, error: "آدرس وب‌هوک درگاه سفارشی تنظیم نشده است" };
-      payload = { to: mobile, from: sender, text: msg.body };
-    } else {
-      return { ok: false, error: "درگاه پیامک ناشناخته است" };
-    }
-
-    let target: URL;
-    try { target = assertOutboundUrl(url); }
-    catch { return { ok: false, error: "دامنه درگاه مجاز نیست. تنظیمات امن استقرار را بررسی کنید." }; }
-    const res = await fetch(target, {
-      redirect: "error",
-      method: payload ? "POST" : "GET",
-      headers: { "Content-Type": provider === "melipayamak" ? "application/x-www-form-urlencoded" : "application/json", ...(provider === "ghasedak" ? { ApiKey: apiKey } : provider === "custom" ? { Authorization: `Bearer ${apiKey}` } : {}) },
-      body: payload ? provider === "melipayamak" ? new URLSearchParams(payload).toString() : JSON.stringify(payload) : undefined,
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return { ok: false, uncertain: res.status >= 500, error: `درگاه پاسخ ${res.status} داد` };
-    const result = await res.json();
-    const accepted = provider === "kavenegar" ? result?.return?.status === 200 && Array.isArray(result.entries) && result.entries.length > 0
-      : provider === "melipayamak" ? Number(result?.RetStatus) === 1 && Number(result?.Value) > 0
-      : provider === "ghasedak" ? result?.IsSuccess === true && result?.StatusCode === 200 && Boolean(result?.Data?.MessageId)
-      : result?.ok === true;
-    if (!accepted) return { ok: false, error: "درگاه پذیرش پیام را تأیید نکرد. گزارش درگاه را بررسی کنید." };
-    return { ok: true };
-  } catch {
-    return { ok: false, uncertain: true, error: "پاسخ معتبر از درگاه دریافت نشد. پیش از تلاش مجدد، وضعیت پیام را نزد درگاه بررسی کنید." };
   }
 }

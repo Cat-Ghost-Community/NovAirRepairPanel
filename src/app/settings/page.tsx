@@ -1,4 +1,5 @@
 import {readDeviceCatalog} from '@/lib/device-catalog-store';
+import {SmsSettings} from './sms-settings';
 import {RepairWorkflowSettings} from './repair-workflow-settings';
 import { requirePageAccess } from "@/lib/page-access";
 import {DeviceTypesManager} from './device-types/device-types-manager';
@@ -26,6 +27,7 @@ export const dynamic = "force-dynamic";
 
 /** فهرست بخش‌های تنظیمات — همین ترتیب در ناوبری و صفحه رندر می‌شود */
 const SECTIONS: ShellItem[] = [
+  {id:'sms',title:'درگاه و ارسال خودکار پیامک',icon:'chat',group:'کسب‌وکار',keywords:'sms.ir پیامک کلید API ارسال قالب'},
   { id: "biz", title: "نمایه کسب‌وکار و مالیات", icon: "settings", group: "کسب‌وکار", keywords: "نام کسب‌وکار، مالیات، ارزش افزوده، واحد پول، شماره‌گذاری، پیش‌شماره، عیب‌یابی، سقف اعتبار، آدرس عمومی" },
   {id:'print',title:'چاپ و ظاهر اسناد',icon:'settings',group:'کسب‌وکار',keywords:'چاپ PDF فاکتور رسید برآورد سربرگ رنگ حاشیه فونت امضا'},
   { id: "branches", title: "شعبه‌ها", icon: "landmark", group: "کسب‌وکار", keywords: "شعبه، آدرس، تلفن، شهر، فعال" },
@@ -96,6 +98,7 @@ export default async function SettingsPage() {
       <SettingsShell
         items={SECTIONS}
         panes={Object.fromEntries([
+          <SettingsSection key="sms" id="sms" index={13} icon="chat" title="درگاه و ارسال خودکار پیامک" desc="اتصال sms.ir، کلید امن و ارسال خودکار صف پیامک.">{['owner','admin'].includes(session.user.role)?<SmsSettings canEdit={canEdit} keyConfigured={!!getSetting('sms_api_key')} values={Object.fromEntries(['sms_provider','sms_sender','sms_auto_send','sms_webhook_url'].map(key=>[key,getSetting(key)]))}/>:<p className="text-sm text-zinc-500">تنظیم درگاه سراسری توسط مالک یا مدیر سیستم انجام می‌شود.</p>}</SettingsSection>,
           <SettingsSection key="print" id="print" index={12} icon="settings" title="چاپ و ظاهر اسناد" desc="سربرگ، کاغذ، حاشیه، قلم و متن پایانی فاکتور، رسید و برآورد.">
             <fieldset disabled={!canEdit}><PrintSettingsForm key={JSON.stringify(printValues)} values={{...printValues}} name={values.business_name??''}/></fieldset>
           </SettingsSection>,

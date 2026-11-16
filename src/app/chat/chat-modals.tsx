@@ -7,6 +7,7 @@ import { type ChatUserBrief } from "@/lib/chat-shared";
 import { chatFetch, colorFor, dayLabel, fmtClock } from "./chat-helpers";
 
 const ROLE_FA: Record<string, string> = {
+  repair_manager: "مدیر تعمیرات",
   owner: "مالک", admin: "مدیر سیستم", manager: "مدیر", reception: "پذیرش",
   technician: "تعمیرکار", inventory: "انباردار", accountant: "حسابدار", sales: "فروشنده",
 };

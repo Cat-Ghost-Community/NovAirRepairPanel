@@ -132,13 +132,13 @@ export function Field({ label, children, hint }: { label: string; children: Reac
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && dismissible && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/45 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+        <Dialog.Overlay className="glass-scrim fixed inset-0 z-50 bg-black/45 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
         <Dialog.Content
           onEscapeKeyDown={event=>{const dropdown=document.querySelector<HTMLElement>('.search-select-panel:popover-open');if(dropdown){event.preventDefault();dropdown.hidePopover();}else if(!dismissible)event.preventDefault();}}
           onPointerDownOutside={event=>{if(!dismissible)event.preventDefault();}}
           onOpenAutoFocus={()=>{returnFocus.current=document.activeElement instanceof HTMLElement?document.activeElement:null;}}
           onCloseAutoFocus={event=>{event.preventDefault();if(returnFocus.current?.isConnected)returnFocus.current.focus({preventScroll:true});}}
-          className={`fixed z-50 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] ${fullWidth ? "max-w-none" : wide ? "max-w-3xl" : "max-w-lg"} max-h-[92vh] overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl focus:outline-none`}
+          className={`glass-dialog fixed z-50 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] ${fullWidth ? "max-w-none" : wide ? "max-w-3xl" : "max-w-lg"} max-h-[92vh] overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl focus:outline-none`}
         >
           <div className="sticky top-0 z-10 bg-white/95 dark:bg-zinc-900/95 backdrop-blur border-b border-zinc-200 dark:border-zinc-800 px-5 py-3.5 flex items-center justify-between rounded-t-xl">
             <Dialog.Title className="text-[15px] font-semibold">{title}</Dialog.Title>

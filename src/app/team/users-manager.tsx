@@ -11,6 +11,7 @@ import { Pencil } from "lucide-react";
 type Branch = { id: number; name: string };
 
 const ROLE_FA: Record<string, string> = {
+  repair_manager: "مدیر تعمیرات",
   owner: "مدیر ارشد",
   manager: "مدیر",
   technician: "تعمیرکار",

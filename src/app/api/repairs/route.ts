@@ -1,4 +1,5 @@
 import {requireAssignmentAuthority,changeRepairAssignment,repairWorkflow} from '@/lib/repair-workflow';
+import {registerManagedCase} from '@/lib/managed-repair';
 import {repairReadAssignedOnly} from '@/lib/repair-workflow';
 import {postgresIntegration} from '@/lib/db/pg-integration-config';
 import {postgresRepairsHttp} from '@/lib/db/pg-repair-http';
@@ -7,7 +8,7 @@ import { captureFinancialDocument } from "@/lib/accounting-events";
 import { getDb, nextSeq } from "@/lib/db/schema";
 import {requireReceptionCustomerName} from '@/lib/reception-validation';
 import { requireSession, requirePerm, fail, ok, readJson, audit, validate, HttpError } from "@/lib/api";
-import { getStatusByName, addCustomerEvent, encryptSecret, notifyUser } from "@/lib/repair";
+import { getStatusByName, addCustomerEvent, encryptSecret, notifyUser,queueStatusNotification } from "@/lib/repair";
 import { BRANCH_COOKIE, recordBranchId, activeBranch, branchWhere } from "@/lib/branch";
 import { atomic } from "@/lib/db/transaction";
 
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
         JSON.stringify(b.inspection ?? {}), JSON.stringify(b.checklist ?? []), answers, groupId, session.user.id
       ).lastInsertRowid as number;
 
+    registerManagedCase(db,id,session.user.id);
     if(b.technician_id)changeRepairAssignment(db,session,{ticketId:id,targetId:Number(b.technician_id),expect:null,version:0,workflowRevision:repairWorkflow(db,branch).revision});
     // بیعانه: ثبت سند دریافت در صورت ورود مبلغ
     const dep = deposit;
@@ -125,6 +127,7 @@ export async function POST(req: NextRequest) {
     db.prepare("INSERT INTO repair_status_history(ticket_id, from_status, to_status, user_id, note) VALUES(?,?,?,?,?)").run(
       id, null, statusNew!.id, session.user.id, "پذیرش ثبت شد"
     );
+    queueStatusNotification(Number(id),statusNew!,session.user.id);
     audit(session, "create", "repair_ticket", id, null, { number });
     addCustomerEvent(b.customer_id, "repair", `پذیرش ${number} ثبت شد`, b.problem ?? null, session.user.id, id);
     if (b.technician_id) notifyUser(b.technician_id, "پذیرش جدید", `پذیرش ${number} به شما ارجاع شد.`, `/repairs/${id}`);

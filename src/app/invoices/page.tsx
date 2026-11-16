@@ -127,7 +127,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
               مانده مطالبات: <span className="font-medium text-amber-600">{fmtMoney(dueRow.due)}</span> در {toFaDigits(dueRow.c)} فاکتور
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Link href="/payments/new" className="btn-secondary">ثبت پرداخت</Link>
             {canPurchase && <Link href="/invoices/new?type=purchase" className="btn-secondary">فاکتور خرید</Link>}
             {canCreate && <Link href="/invoices/new" className="btn-primary">فاکتور جدید</Link>}

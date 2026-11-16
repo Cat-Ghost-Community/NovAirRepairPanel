@@ -1,3 +1,4 @@
+import {TableScroll} from '@/components/table-scroll';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -103,7 +104,7 @@ export default async function VatReportPage({ searchParams }: { searchParams: Pr
             {JALALI_MONTHS[jm - 1]} {toFaDigits(jy)} · از {fmtDate(from)} تا {fmtDate(to)}
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Link href={`/reports/vat?jy=${prevJy}&jm=${prevJm}`} className="btn-secondary btn-sm">ماه قبل</Link>
           <Link href={`/reports/vat?jy=${nextJy}&jm=${nextJm}`} className="btn-secondary btn-sm">ماه بعد</Link>
           <Link href="/reports/vat" className="btn-ghost btn-sm">ماه جاری</Link>
@@ -145,7 +146,7 @@ export default async function VatReportPage({ searchParams }: { searchParams: Pr
           {byBranch.length === 0 ? (
             <p className="text-sm text-zinc-400">در این ماه فاکتوری صادر نشده است.</p>
           ) : (
-            <table className="w-full">
+            <TableScroll label="جزئیات مالیات شعبه‌ها"><table className="w-full">
               <thead className="border-b border-zinc-200 dark:border-zinc-800">
                 <tr>
                   <th className="th">شعبه</th>
@@ -166,7 +167,7 @@ export default async function VatReportPage({ searchParams }: { searchParams: Pr
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></TableScroll>
           )}
         </div>
 

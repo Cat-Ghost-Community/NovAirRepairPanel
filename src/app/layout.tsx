@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/estedad";
 import "./globals.css";
-import { ToastProvider } from "@/components/ui";
+import { ToastProvider,ThemeInitEffect } from "@/components/ui";
 import { Shell } from "@/components/shell";
 import { Toaster } from "sonner";
 import { effectivePermissions, getSessionByToken } from "@/lib/auth";
@@ -76,7 +76,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <Toaster position="bottom-right" dir="rtl" richColors closeButton />
           </ToastProvider>
         ) : (
-          children
+          <ThemeInitEffect><main id="main-content" tabIndex={-1} className="public-shell">{children}</main></ThemeInitEffect>
         )}
       </body>
     </html>

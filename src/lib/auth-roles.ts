@@ -3,6 +3,7 @@ export const ROLE_LABELS: Record<string, string> = {
   owner: "صاحب کسب‌وکار",
   admin: "مدیر سیستم",
   manager: "مدیر",
+  repair_manager: "مدیر تعمیرات",
   reception: "پذیرش",
   technician: "تعمیرکار",
   inventory: "مسئول انبار",
@@ -22,6 +23,10 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     "repairs.assign",
     "chat.view", "chat.dm", "chat.group.create", "chat.group.manage", "chat.channel.create",
     "chat.channel.post", "chat.files", "chat.moderate", "chat.pin", "chat.presence",
+  ],
+  repair_manager: [
+    'repairs.view','repairs.assign','repairs.notes','customers.view','devices.view',
+    'estimates.view','dashboard.view','team.view','chat.view','chat.dm','chat.group.create','chat.files','chat.presence',
   ],
   reception: [
     "repairs.view", "repairs.create", "repairs.edit", "repairs.status", "repairs.deliver",

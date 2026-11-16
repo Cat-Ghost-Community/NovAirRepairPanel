@@ -5,6 +5,7 @@ import { transitionTicket, addCustomerEvent } from "@/lib/repair";
 import { atomic } from "@/lib/db/transaction";
 import {limitPublicEstimate,trustedClientIp} from '@/lib/public-request-security';
 import { signatureValidationError } from "@/lib/signature-validation";
+import {assertManagedCustomerResponse,managedCustomerResponse} from '@/lib/managed-repair';
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,6 +19,7 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: "پاسخ این برآورد قبلاً ثبت شده است." }, { status: 409 });
     }
     if (est.valid_until && String(est.valid_until).slice(0,10) < new Date().toISOString().slice(0,10)) return Response.json({ error: "مهلت تأیید این برآورد پایان یافته است. از تعمیرگاه برآورد تازه بخواهید." }, { status: 410 });
+    const managed=assertManagedCustomerResponse(db,est);
 
     if (b.action === "approve") {
       // ─── اعتبارسنجی امضای حقوقی ───
@@ -39,7 +41,8 @@ export async function POST(req: NextRequest) {
       ).run(signature, signedName, trustedClientIp(req), req.headers.get("user-agent")?.slice(0, 300) ?? null, est.id);
 
       const ticket = db.prepare("SELECT * FROM repair_tickets WHERE id = ?").get(est.ticket_id) as any;
-      if (ticket) {
+      if(managed)managedCustomerResponse(db,est,true,signedName);
+      else if (ticket) {
         transitionTicket(ticket.id, "Approved", null as any, `برآورد توسط مشتری آنلاین تأیید و امضا شد — امضاکننده: ${signedName}`);
       }
       addCustomerEvent(est.customer_id, "estimate", `برآورد ${est.number} توسط مشتری تأیید شد`, null, null, est.ticket_id);
@@ -51,7 +54,8 @@ export async function POST(req: NextRequest) {
       db.prepare("UPDATE estimates SET status = 'rejected', rejected_at = datetime('now'), rejection_reason = ? WHERE id = ?")
         .run(String(b.reason ?? "") || null, est.id);
       const ticket = db.prepare("SELECT * FROM repair_tickets WHERE id = ?").get(est.ticket_id) as any;
-      if (ticket) {
+      if(managed)managedCustomerResponse(db,est,false,String(b.reason??'').slice(0,2000));
+      else if (ticket) {
         transitionTicket(ticket.id, "Cancelled", null as any, "رد برآورد توسط مشتری");
       }
       addCustomerEvent(est.customer_id, "estimate", `برآورد ${est.number} توسط مشتری رد شد`, String(b.reason ?? "").slice(0,2000), null, est.ticket_id);

@@ -3,6 +3,7 @@ import {deviceTypeLabel,type DeviceCatalog} from './device-catalog';
 import {resolvePaging,countOf} from './pagination';
 import {changeRepairAssignment,requireAssignmentAuthority,currentWorkflowActor,enforceRepairWorkflow,repairWorkflow} from './repair-workflow';
 import {atomic} from './db/transaction';
+import {managedCase,activateManagedItems} from './managed-repair';
 /**
  * هستهٔ ارجاع دستگاه به تعمیرکار — سمت سرور.
  *
@@ -277,10 +278,11 @@ export function startRepair(session: Session, ticketId: number, cookieValue?: st
       let current=db.prepare('SELECT s.name FROM repair_tickets t JOIN repair_statuses s ON s.id=t.status_id WHERE t.id=?').get(ticketId)!;
       if(current.name==='New'&&getStatusByName('New')?.allowed_next.includes('Received')){transitionTicket(ticketId,'Received',session.user.id,'دریافت دستگاه ارجاع‌شده توسط تعمیرکار');current={name:'Received'};}
       const status=getStatusByName(String(current.name));
-      targetStatus=status?.allowed_next.includes('Diagnosing')?'Diagnosing':String(current.name);
+      targetStatus=managedCase(db,ticketId)?.stage==='repair'?'In Repair':status?.allowed_next.includes('Diagnosing')?'Diagnosing':String(current.name);
       if(!['Diagnosing','In Repair','Quality Control','Returned for Rework','Warranty'].includes(targetStatus))throw new HttpError(409,'در وضعیت فعلی شروع کار مجاز نیست؛ مرحلهٔ مجاز بعدی را طی کنید.');
     }
     transitionTicket(ticketId,targetStatus,session.user.id,'شروع کار از کارتابل');
+    activateManagedItems(db,ticketId,session.user.id);
   } catch (e) {
     if (e instanceof StatusError) throw new HttpError(400, "شروع تعمیر از وضعیت فعلی مجاز نیست — ابتدا وضعیت‌های میانی مجاز را طی کنید.");
     throw e;

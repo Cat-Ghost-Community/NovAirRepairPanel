@@ -28,7 +28,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (b.name !== undefined) { sets.push("name = ?"); vals.push(validate.required(b.name, "نام کاربر")); }
     if (b.role !== undefined) {
       const role = String(b.role);
-      if (!["owner", "manager", "technician", "reception", "inventory", "accountant", "sales"].includes(role))
+      if (!["owner", "manager", "repair_manager", "technician", "reception", "inventory", "accountant", "sales"].includes(role))
         throw new HttpError(400, "نقش نامعتبر است.");
       if (role === "owner" && session.user.role !== "owner") throw new HttpError(403, "فقط مدیر ارشد می‌تواند نقش مدیر ارشد بدهد.");
       if (user.role === "owner" && role !== "owner") {

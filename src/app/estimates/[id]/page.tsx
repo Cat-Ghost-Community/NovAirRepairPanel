@@ -1,3 +1,4 @@
+import {TableScroll} from '@/components/table-scroll';
 import { SignatureView } from "@/components/signature-pad";
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
@@ -38,7 +39,7 @@ export default async function EstimateDetailPage({ params }: { params: Promise<{
 
   return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
-      <div className="no-print flex items-center justify-between mb-4">
+      <div className="document-actions no-print flex flex-wrap items-center justify-between gap-2 mb-4">
         <Link href="/estimates" className="btn-ghost btn-sm">← همه برآوردها</Link>
         <div className="flex gap-2">
           <EstimateActions estimateId={e.id} status={e.status} token={e.public_token} />
@@ -47,7 +48,7 @@ export default async function EstimateDetailPage({ params }: { params: Promise<{
       </div>
 
       <div className="card card-pad">
-        <div className="flex items-start justify-between gap-4">
+        <div className="document-head flex items-start justify-between gap-4">
           <div>
             <h1 className="font-mono text-xl font-bold">{e.number} <span className="text-sm text-zinc-400 font-sans">نسخهٔ {toFaDigits(e.version)}</span></h1>
             <div className="mt-1"><EstStatusBadge status={e.status} /></div>
@@ -62,7 +63,7 @@ export default async function EstimateDetailPage({ params }: { params: Promise<{
           </div>
         </div>
 
-        <table className="mt-5 w-full border-t border-zinc-200 dark:border-zinc-800">
+        <TableScroll label="اقلام برآورد"><table className="mt-5 w-full border-t border-zinc-200 dark:border-zinc-800">
           <thead>
             <tr className="border-b border-zinc-200 dark:border-zinc-800">
               <th className="th">قلم</th><th className="th">نوع</th><th className="th text-right">تعداد</th><th className="th text-right">قیمت فروش</th><th className="th text-right">جمع کل</th>
@@ -79,7 +80,7 @@ export default async function EstimateDetailPage({ params }: { params: Promise<{
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
 
         <div className="mt-4 ml-auto max-w-56 text-sm space-y-1">
           <div className="flex justify-between"><span className="text-zinc-500">جمع کل</span><span>{fmtMoney(e.subtotal)}</span></div>

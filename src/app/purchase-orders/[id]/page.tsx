@@ -1,3 +1,4 @@
+import {TableScroll} from '@/components/table-scroll';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -22,7 +23,7 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
   const db = getDb();
   const poId = Number(id);
   const po = db
-    .prepare(`SELECT po.*, s.name supplier_name FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id WHERE po.id = ?`)
+    .prepare(`SELECT po.*, s.name supplier_name,COALESCE(po.creator_name,u.name) creator_display_name,COALESCE(po.creator_username,u.email) creator_account FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id LEFT JOIN users u ON u.id=po.created_by WHERE po.id = ?`)
     .get(poId) as any;
   if (!po) notFound();
   if (!scope.all && po.branch_id !== scope.branchId) notFound();
@@ -49,7 +50,7 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
             <h1 className="font-mono text-lg font-bold">{po.number}</h1>
             <div className="text-sm text-zinc-500">
               <Link href={`/suppliers/${po.supplier_id}`} className="hover:underline">{po.supplier_name}</Link>
-              {" · "}ثبت {fmtDate(po.date)}{" · "}تحویل مورد انتظار {fmtDate(po.expected_date)}
+              {" · "}ثبت {fmtDate(po.date)}{" · "}تحویل مورد انتظار {po.expected_date?fmtDate(po.expected_date):'تعیین نشده'}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {linkedInvoice ? (
@@ -69,9 +70,10 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
         {canInvoice && <PoActions poId={po.id} status={po.status} openItems={JSON.parse(JSON.stringify(open.map((i) => ({ id: i.id, name: i.part_name ?? i.name, remaining: addQuantity(i.qty, -i.received_qty) }))))} />}
       </div>
 
+      <section className="card card-pad space-y-2 text-sm"><p>ثبت‌کننده: <strong>{po.creator_display_name??'حساب تاریخی'}</strong>{po.creator_account&&<bdi dir="ltr" className="ms-2 text-xs text-zinc-500">{po.creator_account}</bdi>}</p><p>درخواست‌کننده: {po.requester_name??po.creator_display_name??'—'}</p><p>فوریت: <strong>{({normal:'معمولی',high:'مهم',urgent:'فوری'} as Record<string,string>)[po.urgency]??'معمولی'}</strong></p>{po.requirements&&<p className="whitespace-pre-wrap break-words leading-7">شرح نیاز خرید: {po.requirements}</p>}{po.notes&&<p className="whitespace-pre-wrap break-words leading-7">یادداشت: {po.notes}</p>}</section>
       <section className="card">
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800"><h2 className="section-title">اقلام</h2></div>
-        <table className="w-full">
+        <TableScroll label="اقلام سفارش خرید"><table className="w-full">
           <thead className="border-b border-zinc-200 dark:border-zinc-800">
             <tr><th className="th">قطعه</th><th className="th">سفارش‌داده‌شده</th><th className="th">دریافت‌شده</th><th className="th">قیمت واحد</th><th className="th">جمع کل</th></tr>
           </thead>
@@ -89,7 +91,7 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
         <div className="px-5 py-3 text-right text-sm text-zinc-500 border-t border-zinc-200 dark:border-zinc-800">
           کالاها {fmtMoney(po.items_total)} · مالیات {fmtMoney(po.tax)} · حمل‌ونقل {fmtMoney(po.shipping)} · <span className="font-semibold text-zinc-900 dark:text-zinc-100">جمع کل {fmtMoney(po.total)}</span>
         </div>

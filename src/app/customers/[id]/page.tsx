@@ -86,7 +86,7 @@ export default async function CustomerDetailPage({ params,searchParams }: { para
               {c.is_blacklisted ? <span className="badge-red">لیست سیاه{c.blacklist_reason ? `: ${c.blacklist_reason}` : ""}</span> : null}
               {c.is_blacklisted ? <span className="badge-red">لیست سیاه{c.blacklist_reason ? `: ${c.blacklist_reason}` : ""}</span> : null}
             </div>
-            <div className="mt-1 text-sm text-zinc-500 space-x-3">
+            <div className="contact-details mt-1 flex flex-wrap gap-x-3 gap-y-1 text-sm text-zinc-500">
               {c.nickname && <span className="font-medium text-zinc-700 dark:text-zinc-300">«{c.nickname}»</span>}
               {c.mobile && <span>{c.mobile}</span>}
               {c.phone && <span>{c.phone}</span>}
@@ -94,7 +94,7 @@ export default async function CustomerDetailPage({ params,searchParams }: { para
               {c.city && <span>{c.city}</span>}
               {c.postal_code && <span>کد پستی: <span dir="ltr" className="num">{toFaDigits(c.postal_code)}</span></span>}
             </div>
-            <div className="mt-1 text-xs text-zinc-400 space-x-3">
+            <div className="contact-details mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-400">
               {c.national_id && <span>کد ملی: <span dir="ltr" className="num">{toFaDigits(c.national_id)}</span></span>}
               {c.customer_type === "organization" && c.organization_name && <span>سازمان: {c.organization_name}</span>}
               {c.job && <span>شغل: {c.job}</span>}

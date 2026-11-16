@@ -1,3 +1,4 @@
+import {TableScroll} from '@/components/table-scroll';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -84,7 +85,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       <div className="no-print">
         <Breadcrumb items={[{ label: "فاکتورها", href: "/invoices" }, { label: inv.number }]} />
       </div>
-      <div className="no-print mb-4 flex flex-wrap items-center gap-2">
+      <div className="document-actions no-print mb-4 flex flex-wrap items-center gap-2">
         <Link href="/invoices" className="btn-ghost btn-sm">← فاکتورها</Link>
         {canEdit&&inv.status!=='draft'&&inv.status!=='cancelled'&&<Link href={`/returns?invoice_id=${inv.id}`} className="btn-secondary btn-sm">مرجوعی و اعتبارنامه</Link>}
         {canEdit&&inv.type!=='purchase'&&inv.status!=='draft'&&inv.status!=='cancelled'&&<Link href={`/returns/services?invoice_id=${inv.id}`} className="btn-secondary btn-sm">اصلاح مالی خدمات</Link>}
@@ -103,7 +104,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       </div>
 
       <div className="card card-pad print-area document-sheet" data-document="invoice">
-        <div className="flex items-start justify-between gap-4">
+        <div className="document-head flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
             <DocumentBrand name={shop} settings={documentSettings}/>
             {inv.branch_name && <div className="mt-2 text-xs text-zinc-500">{inv.branch_name}</div>}
@@ -154,7 +155,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           </div>
         </div>
 
-        <table className="mt-5 w-full border-t border-zinc-200 dark:border-zinc-800">
+        <TableScroll label="اقلام فاکتور"><table className="mt-5 w-full border-t border-zinc-200 dark:border-zinc-800">
           <thead className="print-repeat">
             <tr className="hidden print:table-row"><th colSpan={lineDiscTotal>0?5:4} className="text-right text-xs">{TYPE_FA[type]??type} · <bdi dir="ltr">{inv.number}</bdi></th></tr>
             <tr className="border-b border-zinc-200 dark:border-zinc-800">
@@ -181,7 +182,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
 
         <div className="document-totals print-avoid-break mt-4 mr-auto max-w-56 space-y-1 text-sm">
           <div className="flex justify-between"><span className="text-zinc-500">جمع اقلام</span><span>{fmtMoney(inv.subtotal)}</span></div>

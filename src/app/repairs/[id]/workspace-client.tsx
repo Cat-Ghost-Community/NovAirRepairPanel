@@ -18,6 +18,7 @@ import {RepairServiceCard} from '@/components/repair-service-card';
 import {chargeKindLabel} from '@/lib/charge-category';
 
 type Props = {
+  quoteOnly?:boolean;
   ticket: any;
   statuses: Array<{ id: number; name: string; color: string; category: string }>;
   statusName: string;
@@ -152,7 +153,7 @@ export function RepairWorkspaceClient(p: Props) {
               </div>
             </div>
             {p.items.length === 0 ? (
-              <EmptyState icon="package-plus" title="هنوز قطعه یا خدماتی نیست" body="قطعات از انبار و خدمات قابل‌قبض را اضافه کنید. قطعات هنگام افزودن خودکار از موجودی کسر می‌شوند." />
+              <EmptyState icon="package-plus" title="هنوز قطعه یا خدماتی نیست" body={p.quoteOnly?'اقلام برآورد را ثبت کنید؛ تا تأیید هزینه و شروع تعمیر، موجودی کسر نمی‌شود.':'قطعات از انبار و خدمات قابل‌قبض را اضافه کنید. قطعات هنگام افزودن خودکار از موجودی کسر می‌شوند.'} />
             ) : (
               <table className="w-full">
                 <thead className="border-b border-zinc-200 dark:border-zinc-800">
@@ -183,7 +184,7 @@ export function RepairWorkspaceClient(p: Props) {
           </div>
           {p.flags.canEdit&&p.statusName!=='Cancelled' && (
             <div className="grid md:grid-cols-2 gap-4">
-              <AddPartCard ticketId={ticket.id} parts={p.parts} busy={busy} call={call} />
+              <AddPartCard ticketId={ticket.id} parts={p.parts} busy={busy} call={call} quoteOnly={p.quoteOnly}/>
               <RepairServiceCard ticketId={ticket.id} services={p.services} tariffs={p.tariffs??[]} busy={busy} call={call} hidePrices={!!p.flags.hidePrices}/>
             </div>
           )}
@@ -617,7 +618,7 @@ function FilesSection({ ticketId, attachments, busy,canEdit,onUploaded,readOnly 
   );
 }
 
-function AddPartCard({ ticketId, parts, busy, call }: any) {
+function AddPartCard({ ticketId, parts, busy, call,quoteOnly=false }: any) {
   const [partId, setPartId] = useState("");
   const [qty, setQty] = useState(1);
   const sel = parts.find((x: any) => String(x.id) === partId);
@@ -641,7 +642,7 @@ function AddPartCard({ ticketId, parts, busy, call }: any) {
       {outOfStock && <p className="text-xs text-amber-600">تعداد بیشتر از موجودی انبار ({sel?.stock}) — می‌توانید ثبت کنید و قطعه بعداً دریافت شود.</p>}
       <button className="btn-primary btn-sm w-full" disabled={!partId || busy}
         onClick={() => call(`/api/repairs/${ticketId}/items`, { kind: "part", ref_id: Number(partId), qty }, "قطعه اضافه شد — از موجودی کسر شد")}>
-        افزودن قطعه (از موجودی کسر می‌شود)
+        {quoteOnly?'افزودن قطعه به برآورد (بدون کسر موجودی)':'افزودن قطعه (از موجودی کسر می‌شود)'}
       </button>
     </div>
   );

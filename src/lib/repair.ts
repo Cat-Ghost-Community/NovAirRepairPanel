@@ -1,6 +1,8 @@
 import {DEFAULT_STATUSES} from './repair-status-definitions';
+import {enqueueStatusSms} from './sms-events';
 import { getDb } from "@/lib/db/schema";
 import { computeTechnicianCommission } from "@/lib/payroll";
+import {assertManagedStatus} from './managed-repair';
 import { encryptCredential, decryptCredential } from "./secrets";
 import { atomic } from "./db/transaction";
 import { statusFa } from "./status-fa";
@@ -89,6 +91,7 @@ export function transitionTicket(
   const from = statuses.find((s) => s.id === ticket.status_id);
   const to = statuses.find((s) => s.name.toLowerCase() === toStatusName.toLowerCase() || statusFa(s.name) === toStatusName);
   if (!to) throw new StatusError(`Unknown status "${toStatusName}".`);
+  assertManagedStatus(db,ticketId,to.name);
   if (from?.id === to.id) return { ok: true };
   const cancellation=to.name==='Cancelled';
   if(cancellation){
@@ -122,7 +125,7 @@ export function transitionTicket(
     "INSERT INTO repair_status_history(ticket_id, from_status, to_status, user_id, note) VALUES(?,?,?,?,?)"
   ).run(ticketId, from?.id ?? null, to.id, userId, note ?? null);
 
-  if (to.notify_customer) queueStatusNotification(ticketId, to, userId);
+  queueStatusNotification(ticketId, to, userId);
 
   // customer timeline
   if (ticket.customer_id) {
@@ -134,32 +137,8 @@ export function transitionTicket(
   });
 }
 
-export function queueStatusNotification(ticketId: number, status: StatusDef, userId: number) {
-  const db = getDb();
-  const t = db.prepare(
-    `SELECT t.*, c.first_name, c.last_name, c.mobile, c.email, d.brand, d.model
-     FROM repair_tickets t JOIN customers c ON c.id = t.customer_id JOIN devices d ON d.id = t.device_id
-     WHERE t.id = ?`
-  ).get(ticketId) as any;
-  if (!t) return;
-  const tpl = db.prepare("SELECT * FROM message_templates WHERE event = ? AND is_active = 1").get(status.name) as any;
-  const shop = getSetting("business_name", "RePaird");
-  const trackUrl = `${getSetting("public_base_url", "")}/track/${t.number}`;
-  const body = renderTemplate(
-    tpl?.body || `{{customer_name}} عزیز، وضعیت {{device}} شما (پذیرش {{ticket}}) به «{{status}}» تغییر کرد. پیگیری: {{link}} — {{shop}}`,
-    {
-      customer_name: `${t.first_name ?? ""} ${t.last_name ?? ""}`.trim(),
-      ticket: t.number,
-      device: `${t.brand ?? ""} ${t.model ?? ""}`.trim(),
-      status: status.name,
-      amount: "",
-      link: trackUrl,
-      shop,
-    }
-  );
-  db.prepare(
-    "INSERT INTO messages(ticket_id, customer_id, direction, channel, body, status, user_id) VALUES(?,?,?,?,?,?,?)"
-  ).run(ticketId, t.customer_id, "out", tpl?.channel || "sms", body, "queued", userId);
+export function queueStatusNotification(ticketId: number, status: StatusDef, userId: number|null) {
+  enqueueStatusSms(getDb(),ticketId,status,userId);
 }
 
 export function renderTemplate(tpl: string, vars: Record<string, string>): string {

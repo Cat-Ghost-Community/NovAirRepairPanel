@@ -20,6 +20,7 @@ const PERM_CATALOG: Array<{ group: string; perms: Array<{ key: string; label: st
       { key: "repairs.parts.add", label: "ثبت قطعه و اجرت" },
       { key: "repairs.notes", label: "نوشتن شرح کار" },
       { key: "repairs.assign", label: "ارجاع به تعمیرکار" },
+      { key: 'approvals.repair_estimate', label: 'تأیید مستقل هزینهٔ برآورد تعمیر' },
     ],
   },
   {

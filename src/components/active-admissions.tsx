@@ -1,0 +1,12 @@
+import Link from 'next/link';
+import {StatusBadge,PriorityBadge} from './ui';
+import {customerDisplayName} from '@/lib/customer-identity';
+import {fmtDate,toFaDigits} from '@/lib/format';
+export type ActiveAdmission={id:number;number:string;first_name:string|null;last_name:string;salutation:string|null;mobile:string|null;brand:string|null;model:string|null;device_label:string;problem:string|null;priority:string;status_name:string;status_color:string;tech_name:string|null;helper_name:string|null;branch_name:string|null;estimated_completion:string|null;created_at:string};
+export function ActiveAdmissions({tickets,total}:{tickets:ActiveAdmission[];total:number}){
+ return <div><ol className="admissions-list" aria-label="جزئیات پذیرش‌های فعال">{tickets.map(ticket=><li className="admission-row" key={ticket.id}>
+  <div className="admission-heading"><div className="min-w-0"><Link className="text-sm font-semibold text-brand-600 dark:text-brand-300" href={'/repairs/'+ticket.id}><bdi dir="ltr">{ticket.number}</bdi></Link><h3 className="font-semibold">{[ticket.brand,ticket.model].filter(Boolean).join(' ')||ticket.device_label}</h3><p className="text-xs text-zinc-500">{ticket.device_label} · {ticket.branch_name??'شعبهٔ پرونده'}</p></div><div className="flex flex-wrap items-center gap-2"><StatusBadge name={ticket.status_name} color={ticket.status_color}/><PriorityBadge p={ticket.priority}/></div></div>
+  <dl className="admission-facts"><div><dt>مشتری</dt><dd>{customerDisplayName(ticket)}{ticket.mobile&&<a className="block w-fit text-xs text-zinc-500" dir="ltr" href={'tel:'+ticket.mobile}>{ticket.mobile}</a>}</dd></div><div><dt>مسئول تعمیر</dt><dd>{ticket.tech_name??'در انتظار ارجاع'}{ticket.helper_name&&<span className="block text-xs text-zinc-500">همکار: {ticket.helper_name}</span>}</dd></div><div><dt>زمان پذیرش</dt><dd>{fmtDate(ticket.created_at)}</dd></div><div><dt>موعد تحویل</dt><dd>{ticket.estimated_completion?fmtDate(ticket.estimated_completion):'تعیین نشده'}</dd></div></dl>
+  <p className="admission-problem"><span className="font-medium">شرح ایراد: </span>{ticket.problem?.trim()||'شرحی ثبت نشده است.'}</p><div className="admission-footer"><span className="text-xs text-zinc-500">اطلاعات و ادامهٔ کار در پروندهٔ پذیرش</span><Link href={'/repairs/'+ticket.id} className="btn-secondary btn-sm">مشاهدهٔ پرونده</Link></div>
+ </li>)}</ol><p className="admissions-summary">نمایش {toFaDigits(tickets.length)} از {toFaDigits(total)} پذیرش · فهرست کامل در بخش پرونده‌ها</p></div>;
+}

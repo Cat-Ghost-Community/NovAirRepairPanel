@@ -3,6 +3,9 @@ import { notFound } from "next/navigation";
 import { getDb } from "@/lib/db/schema";
 import { fmtMoney, fmtDate, fmtDateTime } from "@/lib/format";
 import { TrackActions } from "../../[token]/track-actions";
+import {managedCase,assertManagedCustomerResponse} from '@/lib/managed-repair';
+import {customerDisplayName} from '@/lib/customer-identity';
+import {HttpError} from '@/lib/api';
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +14,7 @@ export default async function TrackEstimatePage({ params }: { params: Promise<{ 
   const db = getDb();
   const e = db
     .prepare(
-      `SELECT e.*, c.first_name, c.last_name, d.brand, d.model, t.number ticket_number
+      `SELECT e.*, c.first_name, c.last_name, c.salutation, d.brand, d.model, t.number ticket_number
        FROM estimates e
        JOIN customers c ON c.id = e.customer_id
        LEFT JOIN devices d ON d.id = e.device_id
@@ -20,6 +23,7 @@ export default async function TrackEstimatePage({ params }: { params: Promise<{ 
     )
     .get(token) as any;
   if (!e) notFound();
+  if(managedCase(db,Number(e.ticket_id))){if(e.status==='draft')notFound();if(['sent','viewed'].includes(e.status))try{assertManagedCustomerResponse(db,e);}catch(error){if(error instanceof HttpError)notFound();throw error;}}
   const items = db.prepare("SELECT * FROM estimate_items WHERE estimate_id = ? ORDER BY id").all(e.id) as any[];
   const shop = (db.prepare("SELECT value FROM settings WHERE key = 'business_name'").get() as any)?.value ?? "تعمیرگاه الکترونیک ریپرد";
 
@@ -49,7 +53,7 @@ export default async function TrackEstimatePage({ params }: { params: Promise<{ 
           <div className="mt-2 text-lg font-bold">{shop}</div>
           <div className="text-sm text-zinc-500">برآورد برای پذیرش <span className="font-mono">{e.ticket_number ?? e.number}</span></div>
         </div>
-        <h1 className="font-semibold">{e.first_name} عزیز، برآورد هزینه شما آماده است</h1>
+        <h1 className="font-semibold">{customerDisplayName(e)}، برآورد هزینه شما آماده است</h1>
         {e.brand && <p className="text-sm text-zinc-500">{e.brand} {e.model}</p>}
         <div className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-800/60">
           {items.map((i) => (
