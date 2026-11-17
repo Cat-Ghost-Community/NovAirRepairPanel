@@ -37,9 +37,10 @@ const NAV: NavGroup[] = [
     section: "عملیات",
     items: [
       { href: "/repairs", label: "پذیرش‌ها", icon: "wrench", perm: "repairs.view" },
+      { href: "/repairs/completed", label: "سفارش‌های تکمیل‌شده", icon: "check", perm: "repairs.view" },
       { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
       { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
-      { href: "/repairs/queue", label: "کارتابل من", icon: "timer", roles: ["technician"] },
+      { href: "/repairs/queue", label: "کارتابل من", icon: "timer", roles: ["technician", "repair_manager", "owner", "admin"] },
       { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
       { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },
       { href: "/tariffs", label: "تعرفه تعمیرات", icon: "calculator", perm: "repairs.view" },
@@ -166,7 +167,7 @@ export function Shell({
     const roleOk = (i: NavItem) => !i.roles || i.roles.includes(user.role);
     return NAV.map((g) => ({
       ...g,
-      items: g.items.map(i=>integrationMode&&i.href==='/settings'?{...i,href:'/settings/repair-workflow',label:'تنظیمات ارجاع'}:i).filter((i) => (!integrationMode||['/customers','/devices','/chat','/repairs','/repairs/assignment','/repairs/queue','/settings/repair-workflow','/appointments','/complaints'].includes(i.href)) && roleOk(i) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
+      items: g.items.map(i=>integrationMode&&i.href==='/settings'?{...i,href:'/settings/repair-workflow',label:'تنظیمات ارجاع'}:i).filter((i) => (!integrationMode||['/customers','/devices','/chat','/repairs','/repairs/completed','/repairs/assignment','/repairs/queue','/settings/repair-workflow','/appointments','/complaints'].includes(i.href)) && roleOk(i) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
     })).filter((g) => g.items.length > 0);
   }, [perms, navQuery, user.role,integrationMode]);
 

@@ -14,7 +14,7 @@ export default async function BulkRepairsPage() {
   const branch=recordBranchId(session,(await cookies()).get(BRANCH_COOKIE)?.value);
   const db = getDb();
   const statuses = db.prepare("SELECT id, name FROM repair_statuses WHERE is_open = 1 ORDER BY sort LIMIT 1").all() as any[];
-  const technicians = db.prepare("SELECT id, name, role FROM users WHERE is_active = 1 AND role = 'technician' AND branch_id=? ORDER BY name").all(branch) as any[];
+  const technicians = db.prepare("SELECT id, name, role FROM users WHERE is_active = 1 AND role IN ('technician','repair_manager') AND branch_id=? ORDER BY name").all(branch) as any[];
   return (
     <div className="mx-auto max-w-4xl p-4 sm:p-6 space-y-5">
       <div>

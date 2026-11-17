@@ -35,7 +35,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
     JOIN devices d ON d.id = t.device_id
     LEFT JOIN users u ON u.id = t.technician_id
     LEFT JOIN branches b ON b.id = t.branch_id
-    WHERE (s.category != 'closed' OR s.name IN ('Ready for Pickup','آماده تحویل')) AND ${branch.sql}`;
+    WHERE t.delivered_at IS NULL AND s.name!='Delivered' AND (s.category != 'closed' OR s.name IN ('Ready for Pickup','آماده تحویل')) AND ${branch.sql}`;
   const params: (string | number)[] = [...branch.params];
   if (session.user.role === 'technician' && (repairWorkflow(db,Number(session.user.branch_id)).mode==='legacy'||repairReadAssignedOnly(session))) {
     from += " AND (t.technician_id=? OR t.technician2_id=?)";
@@ -61,7 +61,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
     ? db.prepare(`${INVOICE_BALANCES_CTE} ${projection}${from} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params,paging.perPage,paging.offset)
     : db.prepare(`${INVOICE_BALANCES_CTE}, board_ranking AS (SELECT t.id,ROW_NUMBER() OVER(PARTITION BY t.status_id ORDER BY ${order}) stage_rank ${from}) ${projection}${from} AND t.id IN (SELECT id FROM board_ranking WHERE stage_rank<=?) ORDER BY ${order}`).all(...params,...params,previewLimit)) as any[];
 
-  const technicians = db.prepare("SELECT id,name FROM users WHERE role='technician' AND is_active=1 AND (? IS NULL OR branch_id=?) ORDER BY name").all(scope.branchId, scope.branchId) as any[];
+  const technicians = db.prepare("SELECT id,name FROM users WHERE role IN ('technician','repair_manager') AND is_active=1 AND (? IS NULL OR branch_id=?) ORDER BY name").all(scope.branchId, scope.branchId) as any[];
 
   return (
     <div className="mx-auto flex min-w-0 max-w-[1800px] flex-col gap-4 p-4 sm:p-6">

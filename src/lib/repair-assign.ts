@@ -177,7 +177,7 @@ export function technicianOptions(session: Session, scopeOverride?: BranchScope,
                 WHERE t.technician_id = u.id AND t.branch_id=u.branch_id AND s2.name IN ('Diagnosing','In Repair','Waiting for Parts','Parts Available','Quality Control','Returned for Rework','Warranty')) in_progress_count
        FROM users u
        LEFT JOIN branches b ON b.id = u.branch_id
-       WHERE u.is_active = 1 AND u.role = 'technician' AND ${techScope.sql}
+       WHERE u.is_active = 1 AND u.role IN ('technician','repair_manager') AND ${techScope.sql}
        ORDER BY active_count, u.name`
     )
     .all(...techScope.params) as any[];
@@ -201,7 +201,7 @@ export function assignTickets(
   cookieValue?: string | null
 ): { results: AssignResult[]; summary: { ok: number; skipped: number; failed: number } } {
   const scope = requireAssignAccess(session, cookieValue), db=getDb();
-  const target=db.prepare("SELECT branch_id FROM users WHERE id=? AND is_active=1 AND role='technician'").get(input.technician_id);
+  const target=db.prepare("SELECT branch_id FROM users WHERE id=? AND is_active=1 AND role IN ('technician','repair_manager')").get(input.technician_id);
   if(!target)throw new HttpError(400,'تعمیرکار فعال معتبر انتخاب کنید.');
   if(!inScope(scope,Number(target.branch_id)))throw new HttpError(403,'تعمیرکار انتخاب‌شده خارج از شعبهٔ مجاز است.');
   const results:AssignResult[]=[];

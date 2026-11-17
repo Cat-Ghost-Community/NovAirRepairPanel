@@ -32,7 +32,7 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(['/api/repairs/assign','/api/repairs/claim'].includes(path))return method==='POST';
  if(path==='/api/settings/repair-workflow'||/^\/api\/repairs\/[1-9][0-9]*\/notes$/.test(path))return ['GET','HEAD','POST'].includes(method);
  if(['/repairs/assignment','/repairs/queue','/settings/repair-workflow'].includes(path))return ['GET','HEAD'].includes(method);
- if(path==='/repairs'||/^\/repairs\/[1-9][0-9]*$/.test(path))return ['GET','HEAD'].includes(method);
+ if(path==='/repairs/completed'||path==='/repairs'||/^\/repairs\/[1-9][0-9]*$/.test(path))return ['GET','HEAD'].includes(method);
  if(['/api/devices/check','/api/devices/service-reminders'].includes(path))return ['GET','HEAD','POST'].includes(method);
  if(path==='/api/devices/blacklist')return ['GET','HEAD','DELETE'].includes(method);
  if(path==='/chat')return ['GET','HEAD'].includes(method);

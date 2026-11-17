@@ -11,7 +11,7 @@ export async function GET(req:NextRequest,{params}:{params:Promise<{id:string}>}
  try{
   const session=requireSession(req);requirePerm(session,'repairs.view');const id=validate.id((await params).id),db=getDb(),ticket=requireRepairAccess(session,id,req.cookies.get('repaid_branch')?.value),state=managedCase(db,id);
   const controller=managedController(db,session,Number(ticket.branch_id));
-  const technicians=controller?db.prepare("SELECT id,name FROM users WHERE branch_id=? AND is_active=1 AND role='technician' ORDER BY name LIMIT 500").all(Number(ticket.branch_id)):[];
+  const technicians=controller?db.prepare("SELECT id,name FROM users WHERE branch_id=? AND is_active=1 AND role IN ('technician','repair_manager') ORDER BY name LIMIT 500").all(Number(ticket.branch_id)):[];
   const approvers=controller?db.prepare("SELECT id,name,role FROM users WHERE is_active=1 AND (branch_id=? OR role IN ('owner','admin')) ORDER BY name LIMIT 500").all(Number(ticket.branch_id)).filter(user=>canForUser(String(user.role),'approvals.repair_estimate',Number(user.id))&&canForUser(String(user.role),'repairs.view',Number(user.id))&&user.id!==ticket.technician_id&&user.id!==ticket.technician2_id):[];
   const estimate=state?.estimate_id?db.prepare('SELECT id,number,status,total FROM estimates WHERE id=?').get(Number(state.estimate_id)):null;
   const token=state?.stage==='customer_approval'&&(controller||state.approver_id===session.user.id)?db.prepare('SELECT public_token FROM estimates WHERE id=?').get(Number(state.estimate_id))?.public_token:null;

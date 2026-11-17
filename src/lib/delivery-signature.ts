@@ -45,7 +45,7 @@ export function signTrackedDelivery(db:DatabaseSync,id:number,input:Record<strin
  const session={user:actor} as Session;requireRepairAccess(session,id);
  transitionTicket(id,'Delivered',Number(actor.id),'تأیید تحویل و امضا توسط مشتری در صفحهٔ پیگیری');
  const signedAt=new Date().toISOString();
- db.prepare('UPDATE repair_tickets SET delivery_signature=?,delivery_signed_name=?,delivery_signed_at=?,updated_at=? WHERE id=?').run(signature,name,signedAt,signedAt,id);
+ db.prepare('UPDATE repair_tickets SET delivery_signature=?,delivery_signed_name=?,delivery_signed_at=?,delivered_by=?,updated_at=? WHERE id=?').run(signature,name,signedAt,Number(actor.id),signedAt,id);
  db.prepare('UPDATE repair_delivery_requests SET fulfilled_at=?,signed_ip=?,consent_text=? WHERE ticket_id=?').run(signedAt,ip,DELIVERY_CONSENT,id);
  db.prepare("INSERT INTO audit_logs(action,entity,entity_id,\"after\",branch_id) VALUES('customer_signature','repair_ticket',?,?,?)").run(id,JSON.stringify({source:'tracking',signed_name:name,requested_by:actor.id,consent:DELIVERY_CONSENT}),ticket.branch_id);
  return {ok:true,duplicate:false};

@@ -127,7 +127,7 @@ export default function NewRepairPage() {
 
   useEffect(() => {
     const controller=new AbortController();
-    fetch('/api/repairs/workflow',{signal:controller.signal}).then(r=>{if(!r.ok)throw Error('Workflow unavailable');return r.json();}).then(caps=>{setCanAssign(caps.can_assign);if(caps.can_assign)return fetch('/api/users?role=technician',{signal:controller.signal}).then(r=>r.json()).then(d=>setTechnicians((d.users??[]).filter((u:{branch_id:number})=>u.branch_id===caps.branch_id)));}).catch(error=>{if(error.name!=='AbortError'){setCanAssign(false);setAssignmentError('بررسی اختیار ارجاع ممکن نشد. پذیرش بدون تعمیرکار قابل ثبت است؛ برای ارجاع صفحه را تازه کنید.');}});
+    fetch('/api/repairs/workflow',{signal:controller.signal}).then(r=>{if(!r.ok)throw Error('Workflow unavailable');return r.json();}).then(caps=>{setCanAssign(caps.can_assign);if(caps.can_assign)return fetch('/api/repairs/technicians',{signal:controller.signal}).then(r=>r.json()).then(d=>setTechnicians((d.technicians??[]).filter((u:{branch_id:number})=>u.branch_id===caps.branch_id)));}).catch(error=>{if(error.name!=='AbortError'){setCanAssign(false);setAssignmentError('بررسی اختیار ارجاع ممکن نشد. پذیرش بدون تعمیرکار قابل ثبت است؛ برای ارجاع صفحه را تازه کنید.');}});
     fetch("/api/repair-templates").then((r) => r.json()).then((d) => setTemplates(d.templates ?? [])).catch(() => {});
     fetch("/api/intake-questions").then((r) => r.json()).then((d) => setCustomQuestions(d.questions ?? [])).catch(() => {});
     return ()=>controller.abort();

@@ -127,7 +127,7 @@ export function guard(session: Session | null | undefined, perm?: string): boole
 
 /**
  * بررسی دسترسی: اول دسترسی شخصی کاربر (user_permissions)، بعد نقش.
- * deny شخصی همیشه برنده است؛ allow شخصی نقش را override می‌کند؛
+ * برای نقش‌های غیر از صاحب کسب‌وکار، deny شخصی همیشه برنده است؛ allow شخصی نقش را override می‌کند؛
  * wildcard شخصی (مثل repairs.*) هم پشتیبانی می‌شود.
  */
 /**
@@ -136,6 +136,8 @@ export function guard(session: Session | null | undefined, perm?: string): boole
  * دقیقاً مثل سرور فیلتر شوند.
  */
 export function effectivePermissions(role: string, userId: number | null | undefined): string[] {
+  // The business owner retains full access even if an old personal deny remains.
+  if (role === 'owner') return ['*'];
   const base = new Set<string>(ROLE_PERMISSIONS[role] ?? []);
   if (userId == null) return [...base];
   const db=getDb();

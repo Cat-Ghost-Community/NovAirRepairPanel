@@ -73,7 +73,7 @@ export function assertManagedWrite(db:DatabaseSync,session:Session,id:number,pat
  if(!/\/(start|time|diagnosis|checklist|items|qc|estimate)(\/|$)/.test(path))return;
  if(!['diagnosis','repair'].includes(String(row.stage)))throw new HttpError(409,'پرونده تحویل مرحلهٔ دیگری شده است؛ تغییر فنی یا هزینه در این مرحله مجاز نیست.');
  const ticket=db.prepare('SELECT technician_id,technician2_id FROM repair_tickets WHERE id=?').get(id);
- if(ticket?.technician_id!==session.user.id&&ticket?.technician2_id!==session.user.id)throw new HttpError(403,'ثبت کار فنی و هزینه فقط برای تعمیرکار ارجاع‌شده مجاز است.');
+ if(session.user.role!=='owner'&&ticket?.technician_id!==session.user.id&&ticket?.technician2_id!==session.user.id)throw new HttpError(403,'ثبت کار فنی و هزینه فقط برای تعمیرکار ارجاع‌شده مجاز است.');
  if(row.stage==='repair'){
   assertManagedQuote(db,id,true);
   if(/\/(items|estimate)(\/|$)/.test(path))throw new HttpError(409,'هزینهٔ مصوب قفل است؛ برای کار اضافی، بازبینی برآورد را درخواست کنید.');

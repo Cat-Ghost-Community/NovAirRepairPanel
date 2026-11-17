@@ -106,13 +106,13 @@ export function changeRepairAssignment(db:DatabaseSync,session:Session,input:Ass
   if(input.expect!==row.technician_id)throw new HttpError(409,'ارجاع این دستگاه هم‌اکنون تغییر کرده است؛ صفحه را تازه کنید.');
   if(row.status_category==='closed'||['Delivered','Cancelled'].includes(String(row.status_name))||policy.mode!=='legacy'&&row.delivered_at!=null)throw new HttpError(409,'پذیرش بسته یا تحویل‌شده از مسیر اصلاح یا گارانتی بررسی می‌شود؛ ارجاع عادی مجاز نیست.');
   if(policy.mode!=='legacy'&&row.technician_id!==input.targetId&&db.prepare('SELECT 1 FROM payroll_runs WHERE source_ticket_id=? AND earned_commission>0 LIMIT 1').get(input.ticketId))throw new HttpError(409,'کمیسیون ثبت‌شده وجود دارد؛ پیش از تغییر تعمیرکار، اصلاح جبران خدمت باید از مسیر مجاز بررسی شود.');
-  const target=db.prepare("SELECT id,name FROM users WHERE id=? AND role='technician' AND is_active=1 AND branch_id=?").get(input.targetId,branch);
+  const target=db.prepare("SELECT id,name FROM users WHERE id=? AND role IN ('technician','repair_manager') AND is_active=1 AND branch_id=?").get(input.targetId,branch);
   if(!target)throw new HttpError(400,'تعمیرکار فعال همین شعبه را انتخاب کنید.');
   let helper=input.helperId===undefined?(input.clearHelper?null:row.technician2_id):input.helperId;
   if(input.helperId!=null&&(!Number.isSafeInteger(input.helperId)||input.helperId===input.targetId))throw new HttpError(400,'تعمیرکار دوم باید با تعمیرکار اصلی متفاوت باشد.');
   if(input.helperId===undefined&&row.technician_id!==input.targetId&&(helper===row.technician_id||helper===input.targetId))helper=null;
   if(helper===session.user.id&&session.user.role==='technician'&&policy.mode!=='legacy'&&row.technician2_id!==helper)throw new HttpError(403,'سرپرست تعمیرکار نمی‌تواند خودش را به‌عنوان تعمیرکار دوم انتخاب کند.');
-  if(helper!=null&&!db.prepare("SELECT 1 FROM users WHERE id=? AND role='technician' AND is_active=1 AND branch_id=?").get(helper,branch))throw new HttpError(409,'تعمیرکار دوم در این شعبه فعال نیست؛ حذف تعمیرکار دوم را انتخاب کنید.');
+  if(helper!=null&&!db.prepare("SELECT 1 FROM users WHERE id=? AND role IN ('technician','repair_manager') AND is_active=1 AND branch_id=?").get(helper,branch))throw new HttpError(409,'تعمیرکار دوم در این شعبه فعال نیست؛ حذف تعمیرکار دوم را انتخاب کنید.');
   const unchanged=row.technician_id===input.targetId&&helper===row.technician2_id;
   const phaseAssignment=['general','approved_queue'].includes(String(managedCase(db,input.ticketId)?.stage));
   if(unchanged&&!input.pauseTimers&&!phaseAssignment)return {ticket_id:input.ticketId,ok:true,skipped:true};

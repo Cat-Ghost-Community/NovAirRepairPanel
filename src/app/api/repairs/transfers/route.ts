@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     const ticket = db.prepare("SELECT * FROM repair_tickets WHERE id = ?").get(ticketId) as any;
     if(ticket&&repairWorkflow(db,Number(ticket.branch_id)).mode!=='legacy')return Response.json({error:'در این مسیر، تغییر تعمیرکار فقط از کارتابل ارجاع مدیر یا سرپرست انجام می‌شود.'},{status:409});
     if (!ticket) return Response.json({ error: "پذیرش یافت نشد." }, { status: 404 });
-    const target = db.prepare("SELECT id, name,branch_id FROM users WHERE id = ? AND is_active = 1 AND role='technician' AND branch_id=?").get(toUserId,ticket.branch_id) as any;
+    const target = db.prepare("SELECT id, name,branch_id FROM users WHERE id = ? AND is_active = 1 AND role IN ('technician','repair_manager') AND branch_id=?").get(toUserId,ticket.branch_id) as any;
     if (!target) return Response.json({ error: "کاربر مقصد یافت نشد." }, { status: 400 });
     if (toUserId === session.user.id) return Response.json({ error: "ارسال به خودتان مجاز نیست." }, { status: 400 });
 

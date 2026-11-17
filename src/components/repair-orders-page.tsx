@@ -1,0 +1,179 @@
+import {listRepairOrders,type RepairOrder} from '@/lib/repair-orders';
+import {OrderFilters} from '@/components/repair-order-filters';
+import {canUser} from '@/lib/auth';
+import {customerDisplayName} from '@/lib/customer-identity';
+import {currentDeviceCatalog} from '@/lib/current-device-catalog';
+import {deviceTypeLabel} from '@/lib/device-catalog';
+import {postgresIntegration} from '@/lib/db/pg-integration-config';
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {listPostgresRepairs} from '@/lib/db/pg-repair-read';
+import { requirePageAccess } from "@/lib/page-access";
+import Link from "next/link";
+import { cookies } from "next/headers";
+import { getDb } from "@/lib/db/schema";
+import { BRANCH_COOKIE } from "@/lib/branch";
+import { StatusBadge, PriorityBadge, Avatar, EmptyState } from "@/components/ui";
+import { Icon } from "@/components/icon";
+import { fmtDate, timeAgo, faNum } from "@/lib/format";
+import { statusFa } from "@/lib/repair";
+import { sourceFa } from "@/lib/status-fa";
+import { Pagination } from "@/components/pagination";
+
+/** نشان «روش دریافت» — حضوری یا ارسال‌شده */
+function sourceMeta(value?: string | null): { label: string; icon: string | null; cls: string } {
+  const label = sourceFa(value);
+  if (label === "ارسال شده") return { label, icon: "truck", cls: "badge-blue" };
+  if (label === "حضوری") return { label, icon: "store", cls: "badge-gray" };
+  if (label === "از نوبت") return { label, icon: "calendar", cls: "badge-gray" };
+  return { label: label || "—", icon: null, cls: "badge-gray" };
+}
+
+export async function RepairOrdersPage({ searchParams, completed=false }: { searchParams: Promise<Record<string, string | undefined>>; completed?:boolean }) {
+  const base=completed?"/repairs/completed":"/repairs";
+  const session=await requirePageAccess(base);
+  const deviceCatalog=await currentDeviceCatalog();
+  const cookieStore = await cookies();
+  const sp = await searchParams;
+  const {tickets:rawTickets,statuses,total,page,perPage,totalPages,invalidDates}=await(async()=>{
+   if(postgresIntegration()){
+    const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
+    return listPostgresRepairs(database,schema,token,state.scope?.branchId??null,{page:Number(sp.page??1),perPage:Number(sp.perPage??50),q:sp.q,status:sp.status,mine:sp.mine==='1',delayed:sp.delayed==='1',completed,from:sp.from,to:sp.to});
+   }
+  return listRepairOrders(getDb(),session,cookieStore.get(BRANCH_COOKIE)?.value,sp,completed);
+  })();
+  const tickets=rawTickets as RepairOrder[];
+  const savedViews = [
+    { label: "همهٔ جاری", href: "/repairs", active: !sp.status && sp.delayed !== "1" && sp.mine !== "1" },
+    { label: "در انتظار تأیید", href: "/repairs?status=Waiting+for+Customer+Approval", active: sp.status === "Waiting for Customer Approval" },
+    { label: "انتظار قطعه", href: "/repairs?status=Waiting+for+Parts", active: sp.status === "Waiting for Parts" },
+    { label: "آماده تحویل", href: "/repairs?status=Ready+for+Pickup", active: sp.status === "Ready for Pickup" },
+    { label: "معوق", href: "/repairs?delayed=1", active: sp.delayed === "1" },
+    { label: "پذیرش‌های من", href: "/repairs?mine=1", active: sp.mine === "1" },
+  ];
+
+
+  return (
+    <div className="mx-auto max-w-7xl p-4 sm:p-6">
+      <div className="page-head">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="page-title">{completed?"سفارش‌های تکمیل‌شده":"پذیرش‌ها"}</h1>
+            <p className="page-sub">
+              {faNum(total)} {completed?"سفارش تحویل‌شده":"پذیرش"}
+              {!completed&&sp.status ? ` · ${statusFa(sp.status)}` : ""}
+            </p>
+          </div>
+          {!completed&&!postgresIntegration()&&canUser(session,"repairs.create")&&<Link href="/repairs/new" className="btn-primary">+ پذیرش جدید</Link>}
+        </div>
+
+        <nav className="mt-3 flex gap-1.5 overflow-x-auto pb-0.5" aria-label="فهرست سفارش‌ها">
+          <Link href={completed?"/repairs":"/repairs/completed"} className="filter-chip filter-chip-idle">{completed?"پذیرش‌های جاری":"سفارش‌های تکمیل‌شده"}</Link>
+          {!completed&&savedViews.map((v) => (
+            <Link key={v.label} href={v.href} className={`filter-chip ${v.active ? "filter-chip-active" : "filter-chip-idle"}`}>
+              {v.label}
+            </Link>
+          ))}
+          <span className="flex-1" />
+          {!completed&&(postgresIntegration()?<button className="filter-chip border border-zinc-300 dark:border-zinc-700" disabled title="نمای تابلو در انتظار یکپارچه‌سازی است.">▦ نمای تابلو</button>:<Link href="/repairs/board" className="filter-chip border border-zinc-300 dark:border-zinc-700">▦ نمای تابلو</Link>)}
+        </nav>
+        {completed&&<p className="mt-3 text-sm text-zinc-500">سفارش‌ها پس از تحویل به مشتری به‌صورت خودکار اینجا نمایش داده می‌شوند. سوابق، رسیدها و پروندهٔ اصلی حفظ می‌شوند.</p>}
+        <OrderFilters key={JSON.stringify(sp)} completed={completed} base={base} sp={sp} statuses={statuses.map(status=>({name:String(status.name)}))}/>
+      </div>
+
+      {invalidDates&&<p role="alert" className="mb-4 text-sm text-red-600">بازهٔ تاریخ معتبر نیست؛ فیلترهای تاریخ را اصلاح کنید.</p>}
+      {tickets.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            icon=""
+            title={completed?"سفارش تحویل‌شده‌ای پیدا نشد":"پذیرشی پیدا نشد"}
+            body={completed?"فیلترها را تغییر دهید. سفارش‌های آمادهٔ تحویل تا زمان تحویل به مشتری در فهرست جاری می‌مانند.":"نمایه دیگری انتخاب کنید یا اولین پذیرش را ثبت کنید."}
+
+          />
+        </div>
+      ) : (
+        <>
+          {/* Desktop table */}
+          <div className="card hidden overflow-hidden md:block">
+            <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="border-b border-zinc-200 dark:border-zinc-800">
+                <tr>
+                  <th className="th">شماره</th>
+                  <th className="th">مشتری</th>
+                  <th className="th">دستگاه</th>
+                  <th className="th">روش دریافت</th>
+                  <th className="th">وضعیت</th>
+                  <th className="th">{completed?"شعبه":"اولویت"}</th>
+                  <th className="th">تعمیرکار</th>
+                  <th className="th">{completed?"تحویل":"ثبت"}</th>
+                  <th className="th">{completed?"تحویل‌دهنده":"موعد"}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+                {tickets.map((t) => {
+                  const overdue = t.estimated_completion && t.estimated_completion < new Date().toISOString().slice(0, 19).replace("T", " ") && !["Delivered", "Cancelled", "Unrepairable", "No Fault Found"].includes(t.status_name);
+                  const sm = sourceMeta(t.source);
+                  return (
+                    <tr key={t.id} className="row-hover">
+                      <td className="td">
+                        <Link href={`/repairs/${t.id}`} className="font-mono text-[13px] font-semibold text-brand-600 hover:underline">{t.number}</Link>
+                        {completed&&!postgresIntegration()&&<div><Link href={`/repairs/${t.id}/receipt`} className="text-xs text-brand-600 hover:underline">رسید پذیرش</Link></div>}
+                        <div className="max-w-[200px] truncate text-xs text-zinc-400">{t.problem}</div>
+                        {t.group_receipt_id && (
+                          postgresIntegration()?<span className="text-xs text-zinc-400" title="چاپ قبض گروهی در انتظار یکپارچه‌سازی است.">قبض گروهی</span>:<Link href={`/repairs/group-receipt/${t.group_receipt_id}`} className="text-xs text-brand-600 hover:underline" title="چاپ قبض گروهی همه دستگاه‌های این پذیرش">قبض گروهی</Link>
+                        )}
+                      </td>
+                      <td className="td whitespace-nowrap">{customerDisplayName(t)}{completed&&<div dir="ltr" className="text-xs text-zinc-500">{t.mobile}</div>}</td>
+                      <td className="td whitespace-nowrap">{[t.brand,t.model].filter(Boolean).join(" ")||"دستگاه"}<div className="text-xs text-zinc-400">{deviceTypeLabel(deviceCatalog,t.type)}{completed&&(t.serial||t.imei)&&<span dir="ltr" className="block font-mono">{t.serial||t.imei}</span>}</div></td>
+                      <td className="td whitespace-nowrap">
+                        <span className={`${sm.cls} inline-flex items-center gap-1`}>{sm.icon && <Icon name={sm.icon} size={13} className="opacity-70" />}{sm.label}</span>
+                      </td>
+                      <td className="td"><StatusBadge name={t.status_name} color={t.status_color} /></td>
+                      <td className="td">{completed?t.branch_name:<PriorityBadge p={t.priority} />}</td>
+                      <td className="td">
+                        {t.tech_name ? <span className="inline-flex items-center gap-1.5"><Avatar name={t.tech_name} color={t.avatar_color} size={22} />{t.tech_name}</span> : <span className="text-zinc-400">—</span>}
+                      </td>
+                      <td className="td whitespace-nowrap text-zinc-500 text-[13px]">{completed?(t.delivered_at?fmtDate(t.delivered_at):"زمان تحویل ثبت نشده"):timeAgo(t.created_at)}</td>
+                      <td className="td whitespace-nowrap">
+                        {completed?(t.delivered_by_name??"ثبت نشده"):t.estimated_completion ? <span className={overdue ? "text-red-600 font-medium" : ""}>{fmtDate(t.estimated_completion)}</span> : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            </div>
+            <Pagination base={base} sp={sp} page={page} totalPages={totalPages} total={total} perPage={perPage} unit="پذیرش" />
+          </div>
+
+          {/* Mobile cards */}
+          <div className="space-y-2 md:hidden">
+            {tickets.map((t) => {
+              const sm = sourceMeta(t.source);
+              return (
+              <Link key={t.id} href={`/repairs/${t.id}`} className="card card-pad block">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[13px] font-semibold text-brand-600">{t.number}</span>
+                  <StatusBadge name={t.status_name} color={t.status_color} />
+                </div>
+                <div className="text-sm font-medium">{[t.brand,t.model].filter(Boolean).join(" ")||"دستگاه"}</div>
+                <div className="text-xs text-zinc-500">{customerDisplayName(t)} · {completed?(t.delivered_at?fmtDate(t.delivered_at):"زمان تحویل ثبت نشده"):timeAgo(t.created_at)}</div>
+                {completed&&<p className="mt-1 text-xs text-zinc-500">تحویل‌دهنده: {t.delivered_by_name??"ثبت نشده"}{(t.serial||t.imei)&&<span dir="ltr" className="ms-2 inline-block break-all font-mono">{t.serial||t.imei}</span>}</p>}
+                <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                  {completed?<span className="chip">{t.branch_name}</span>:<PriorityBadge p={t.priority} />}
+                  <span className="chip inline-flex items-center gap-1">{sm.icon && <Icon name={sm.icon} size={12} className="opacity-70" />}{sm.label}</span>
+                  {t.tech_name && <span className="chip">{t.tech_name}</span>}
+                </div>
+              </Link>
+              );
+            })}
+            <div className="card overflow-hidden">
+              <Pagination base={base} sp={sp} page={page} totalPages={totalPages} total={total} perPage={perPage} unit="پذیرش" />
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

@@ -78,10 +78,10 @@ it('rejects changed quote sources and revoked business approval without granting
  await add(request(4,'/api/repairs/'+id+'/items',{kind:'service',ref_id:1}),context);await quote(request(4,'/api/repairs/'+id+'/estimate',{}),context);
  db.prepare('UPDATE ticket_items SET unit_price=20000 WHERE ticket_id=?').run(id);assert.equal((await act(4,'submit_estimate',{},id)).status,409);db.prepare('UPDATE ticket_items SET unit_price=10000 WHERE ticket_id=?').run(id);
  await act(4,'submit_estimate',{},id);await act(2,'forward',{approver_id:1},id);await act(1,'approve_cost',{},id);
- db.prepare("INSERT INTO user_permissions(user_id,perm,effect) VALUES(1,'approvals.repair_estimate','deny')").run();
+ db.prepare('UPDATE users SET is_active=0 WHERE id=1').run();
  const {POST:portal}=await import('../src/app/api/track/estimate/route'),estimate=db.prepare('SELECT public_token FROM estimates WHERE ticket_id=?').get(id)!;
  assert.equal((await portal(request(1,'/api/track/estimate',{token:estimate.public_token,action:'approve',signature,signed_name:'Customer One'}))).status,409);
- assert.equal((await state(id)).stage,'customer_approval');db.prepare("DELETE FROM user_permissions WHERE user_id=1 AND perm='approvals.repair_estimate'").run();
+ assert.equal((await state(id)).stage,'customer_approval');db.prepare('UPDATE users SET is_active=1 WHERE id=1').run();
  assert.equal((await act(2,'recall',{note:'Business approver unavailable'},id)).status,200);
 });
 it('blocks direct status bypass and customer responses to a closed managed case',async()=>{

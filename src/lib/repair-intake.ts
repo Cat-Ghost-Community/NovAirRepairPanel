@@ -34,7 +34,7 @@ export function createRepairTicket(db:DatabaseSync,session:Session,input:Record<
     if (deposit > 0) requirePerm(session, "payments.create");
     if (b.technician_id) {
       requireAssignmentAuthority(db,session,branch,Number(b.technician_id));
-      const technician = db.prepare("SELECT id FROM users WHERE id=? AND is_active=1 AND role='technician' AND branch_id=?").get(b.technician_id, branch);
+      const technician = db.prepare("SELECT id FROM users WHERE id=? AND is_active=1 AND role IN ('technician','repair_manager') AND branch_id=?").get(b.technician_id, branch);
       if (!technician) throw new HttpError(400, "تعمیرکار فعال این شعبه را انتخاب کنید.");
     }
     return atomic(db, () => {
