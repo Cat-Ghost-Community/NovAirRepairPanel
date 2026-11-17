@@ -7,6 +7,7 @@
  * بنابراین هرگز «رویداد موفق الکی» نمی‌سازد و با حذف/تغییر دادهٔ اصلی، سابقه جعل نمی‌شود.
  */
 import { getDb } from "@/lib/db/schema";
+import {MANAGED_STAGES,type ManagedStage} from './managed-repair-shared';
 
 export type JourneyEvent = {
   key: string;
@@ -119,6 +120,13 @@ export function ticketJourney(ticketId: number, viewer: { id: number; privileged
       actor_color: a.by_color ?? null,
       meta: { from_user_id: a.from_user_id ?? null, to_user_id: a.to_user_id ?? null, reason: a.reason ?? null },
     });
+  }
+
+  // Managed handoffs retain the names captured at the time, independently of later profile edits.
+  const handoffs=db.prepare("SELECT e.*,COALESCE(e.actor_name,u.name) initiator_name FROM managed_repair_events e LEFT JOIN users u ON u.id=e.actor_id WHERE e.ticket_id=? AND e.action NOT IN ('intake','assign') ORDER BY e.id").all(ticketId);
+  for(const event of handoffs){
+    const stage=MANAGED_STAGES[String(event.to_stage) as ManagedStage]??String(event.to_stage);
+    push(events,{key:'handoff-'+event.id,kind:'transfer',at:String(event.created_at),title:'تحویل پرونده: '+stage,actor_name:event.initiator_name==null?null:String(event.initiator_name),detail:[event.recipient_name?'گیرنده: '+String(event.recipient_name):null,event.note].filter(Boolean).join('\n')||null,meta:{actor_id:event.actor_id,actor_role:event.actor_role,recipient_id:event.recipient_id,recipient_role:event.recipient_role,from_stage:event.from_stage,to_stage:event.to_stage,estimate_id:event.estimate_id}});
   }
 
   // C/E) تاریخچهٔ وضعیت + انتقال‌های دستی بین تعمیرکاران
@@ -355,7 +363,7 @@ export function ticketJourney(ticketId: number, viewer: { id: number; privileged
       at: String(w.created_at ?? ""),
       title: "گارانتی ثبت شد",
       detail: w.end_date ? `تا ${w.end_date}` : null,
-      meta: { warranty_id: w.id, end_date: w.end_date, status: w.status },
+      meta: { warranty_id: w.id, end_date: w.end_date, status: w.status, deleted_at:w.deleted_at, deletion_reason:w.deletion_reason },
     });
   }
 

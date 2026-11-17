@@ -19,9 +19,12 @@ export function managedController(db:DatabaseSync,session:Session,branch:number)
 }
 function event(db:DatabaseSync,id:number,actor:number|null,action:string,from:unknown,to:ManagedStage,note:string|null){
  const row=managedCase(db,id);
- db.prepare('INSERT INTO managed_repair_events(ticket_id,actor_id,action,from_stage,to_stage,note,estimate_id) VALUES(?,?,?,?,?,?,?)').run(id,actor,action,from==null?null:String(from),to,note,row?.estimate_id==null?null:Number(row.estimate_id));
  const ticket=db.prepare('SELECT branch_id,number,technician_id,technician2_id FROM repair_tickets WHERE id=?').get(id);
- if(!ticket)return;
+ if(!ticket)throw new HttpError(404,'ثبت سابقهٔ تحویل بدون پروندهٔ معتبر ممکن نیست.');
+ const initiator=actor==null?null:db.prepare('SELECT name,role FROM users WHERE id=?').get(actor);
+ const recipientId=to==='diagnosis'||to==='repair'?ticket.technician_id:to==='owner_review'?row?.approver_id:['manager_review','approved_queue'].includes(to)?row?.manager_id:null;
+ const recipient=recipientId==null?null:db.prepare('SELECT id,name,role FROM users WHERE id=?').get(Number(recipientId));
+ db.prepare('INSERT INTO managed_repair_events(ticket_id,actor_id,actor_name,actor_role,action,from_stage,to_stage,note,estimate_id,recipient_id,recipient_name,recipient_role) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(id,actor,initiator?.name==null?null:String(initiator.name),initiator?.role==null?null:String(initiator.role),action,from==null?null:String(from),to,note,row?.estimate_id==null?null:Number(row.estimate_id),recipient?.id==null?null:Number(recipient.id),recipient?.name==null?null:String(recipient.name),recipient?.role==null?null:String(recipient.role));
  const recipients=to==='diagnosis'||to==='repair'?[ticket.technician_id,ticket.technician2_id]:to==='owner_review'||to==='customer_approval'?[row?.approver_id]:to==='reception'?db.prepare("SELECT id FROM users WHERE branch_id=? AND is_active=1 AND role='reception'").all(Number(ticket.branch_id)).map(user=>user.id):row?.manager_id!=null?[row.manager_id]:db.prepare("SELECT id FROM users WHERE branch_id=? AND is_active=1 AND role IN ('repair_manager','manager')").all(Number(ticket.branch_id)).map(user=>user.id);
  for(const user of new Set(recipients.filter(value=>value!=null).map(Number))){
   const recipient=db.prepare('SELECT role FROM users WHERE id=? AND is_active=1').get(user);

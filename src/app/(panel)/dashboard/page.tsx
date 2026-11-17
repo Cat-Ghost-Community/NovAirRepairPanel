@@ -1,6 +1,3 @@
-import {ActiveAdmissions,type ActiveAdmission} from '@/components/active-admissions';
-import {readDeviceCatalog} from '@/lib/device-catalog-store';
-import {deviceTypeLabel} from '@/lib/device-catalog';
 import { requirePageAccess } from "@/lib/page-access";
 import {TehranGreeting} from '@/components/tehran-greeting';
 import { getDb } from "@/lib/db/schema";
@@ -11,7 +8,6 @@ import { redirect } from "next/navigation";
 import { Icon } from "@/components/icon";
 import { fmtMoney, fmtDate, faNum, toFaDigits, rialToDisplay, getCurrencyUnit } from "@/lib/format";
 import Link from "next/link";
-import { EmptyState } from "@/components/ui";
 import {DeferredDashboardCharts} from '@/components/deferred-dashboard-charts';
 import { statusFa } from "@/lib/status-fa";
 import { CASH_EVENTS_CTE, INVOICE_BALANCES_CTE, SETTLED_PAYMENT } from "@/lib/payment-state";
@@ -132,7 +128,7 @@ export default async function Dashboard() {
     const warr = db.prepare(
       `SELECT w.*, p.name pn FROM warranties w LEFT JOIN parts p ON p.id = w.part_id
        LEFT JOIN invoices wi ON wi.id=w.invoice_id LEFT JOIN repair_tickets wt ON wt.id=w.ticket_id LEFT JOIN sales ws ON ws.id=w.sale_id
-       WHERE w.end_date >= ? AND w.end_date <= ? AND w.status = 'active' AND (? IS NULL OR COALESCE(w.branch_id,wi.branch_id,wt.branch_id,ws.branch_id)=?) ORDER BY w.end_date LIMIT 6`
+       WHERE w.deleted_at IS NULL AND w.end_date >= ? AND w.end_date <= ? AND w.status = 'active' AND (? IS NULL OR COALESCE(w.branch_id,wi.branch_id,wt.branch_id,ws.branch_id)=?) ORDER BY w.end_date LIMIT 6`
     ).all(todayISO,g7ISO,scope.branchId,scope.branchId) as any[];
     for (const w of warr) upcomingDue.push({ kind: "warranty", title: `پایان گارانتی — ${w.pn ?? "کالا"}`, href: "/warranty", jdate: fmtJ(String(w.end_date)) });
     upcomingDue.sort((a, b) => a.jdate.localeCompare(b.jdate, "fa"));
@@ -145,17 +141,7 @@ export default async function Dashboard() {
     `SELECT date(created_at) d, COUNT(*) c FROM repair_tickets t WHERE ${bw("t").sql} AND created_at>=datetime('now','-29 days') GROUP BY d ORDER BY d`
   ).all(...bw("t").params) as any[];
 
-  // Keep the same role/branch scope while exposing complete admission details.
-  const queueTitle=isTech?'پذیرش‌های من':isReception?'نیاز به توجه':'پذیرش‌های فعال';
-  const queueScope=bw('t');
-  const queueFilter=isTech?'(t.technician_id=? OR t.technician2_id=?) AND s.is_open=1':isReception?'t.status_id IN '+inStatuses(['Waiting for Customer Approval','Ready for Pickup']):'s.is_open=1';
-  const queueParams=[...queueScope.params,...(isTech?[user.id,user.id]:[])];
-  const queueFrom=`FROM repair_tickets t JOIN repair_statuses s ON s.id=t.status_id JOIN customers c ON c.id=t.customer_id JOIN devices d ON d.id=t.device_id LEFT JOIN users u ON u.id=t.technician_id LEFT JOIN users helper ON helper.id=t.technician2_id LEFT JOIN branches b ON b.id=t.branch_id WHERE ${queueScope.sql} AND ${queueFilter}`;
-  const canViewAdmissions=canUser(session,'repairs.view');
-  const queueTotal=canViewAdmissions?Number(db.prepare('SELECT COUNT(*) c '+queueFrom).get(...queueParams)?.c??0):0;
-  const queueOrder=isReception?'t.ready_at DESC,t.updated_at DESC':"CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,t.estimated_completion,t.id";
-  const catalog=readDeviceCatalog(db);
-  const queue=canViewAdmissions?(db.prepare(`SELECT t.id,t.number,t.priority,t.problem,t.estimated_completion,t.created_at,s.name status_name,s.color status_color,c.first_name,c.last_name,c.salutation,c.mobile,d.brand,d.model,d.type,u.name tech_name,helper.name helper_name,b.name branch_name ${queueFrom} ORDER BY ${queueOrder} LIMIT 8`).all(...queueParams) as unknown as Array<Omit<ActiveAdmission,'device_label'>&{type:string}>).map(row=>({...row,mobile:canUser(session,'customers.view')?row.mobile:null,device_label:deviceTypeLabel(catalog,row.type)})):[];
+  const assignedToMe=isTech&&canUser(session,'repairs.view')?q1(`SELECT COUNT(*) c FROM repair_tickets t JOIN repair_statuses s ON s.id=t.status_id WHERE ${bw('t').sql} AND (t.technician_id=? OR t.technician2_id=?) AND s.is_open=1`,[...bw('t').params,user.id,user.id]).c:0;
 
   // Unclaimed devices
   const unclaimed = q1(
@@ -165,7 +151,7 @@ export default async function Dashboard() {
   type KpiRow = { label: string; value: string | number; href: string; icon: string; tone: Tone; alert?: boolean };
   const kpis: KpiRow[] = isTech
     ? [
-        { label: "ارجاع‌شده به من", value: queueTotal, href: "/repairs?mine=1", icon: "user-check", tone: "brand" },
+        { label: "ارجاع‌شده به من", value: assignedToMe, href: "/repairs?mine=1", icon: "user-check", tone: "brand" },
         { label: "در حال عیب‌یابی", value: diagnosing, href: "/repairs?status=Diagnosing", icon: "search", tone: "purple" },
         { label: "انتظار قطعه", value: waitingParts, href: "/repairs?status=Waiting+for+Parts", icon: "package-search", tone: "amber" },
         { label: "سررسید گذشته", value: delayed, href: "/repairs?delayed=1", icon: "clock", tone: "red", alert: delayed > 0 },
@@ -251,11 +237,6 @@ export default async function Dashboard() {
         />
       </Panel>
     ),
-    queue: canViewAdmissions ? (
-      <Panel title={queueTitle} icon="wrench" tone="brand" href="/repairs" hrefLabel="همهٔ پرونده‌ها" badge={faNum(queueTotal)} bodyClassName="min-w-0">
-        {queue.length===0?<EmptyState icon="award" title="پذیرش بازی وجود ندارد" body="پذیرش‌های جدید و مسئولیت‌های جاری در این بخش نمایش داده می‌شوند."/>:<ActiveAdmissions tickets={queue} total={queueTotal}/>}
-      </Panel>
-    ) : null,
     secondary: (
       <Panel title="نگاه امروز" icon="calendar" tone="zinc">
         <div className="grid grid-cols-2 gap-2.5">
@@ -446,7 +427,6 @@ export default async function Dashboard() {
 
 type WidgetId =
   | "charts"
-  | "queue"
   | "secondary"
   | "money"
   | "upcoming"
@@ -459,15 +439,15 @@ type WidgetId =
 /** ترتیب ویجت‌های هر نقش — «دسترسی سریع» همیشه اول، بعد کار جاری، بعد هشدارها و مالی، آخر آمار */
 const DASHBOARD_LAYOUT: Record<string, WidgetId[]> = {
   // صاحب کسب‌وکار، مدیر سیستم و مدیر
-  default: ["quick", "queue", "money", "charts", "statusChart", "upcoming", "inventory", "secondary", "recentPayments", "shopStats"],
+  default: ["quick", "money", "charts", "statusChart", "upcoming", "inventory", "secondary", "recentPayments", "shopStats"],
   // حسابدار: پول و سررسیدها جلوتر
-  accountant: ["quick", "queue", "money", "charts", "recentPayments", "upcoming", "shopStats"],
+  accountant: ["quick", "money", "charts", "recentPayments", "upcoming", "shopStats"],
   // تعمیرکار: صف کار و وضعیت‌ها، بدون بخش مالی
-  technician: ["quick", "queue", "secondary", "statusChart", "shopStats"],
+  technician: ["quick", "secondary", "statusChart", "shopStats"],
   // پذیرش: صف کار، آماده‌تحویل‌ها و سررسیدهای کاری
-  reception: ["quick", "queue", "secondary", "upcoming", "recentPayments", "statusChart"],
+  reception: ["quick", "secondary", "upcoming", "recentPayments", "statusChart"],
   // انباردار: هشدارهای انبار اول
-  inventory: ["quick", "inventory", "queue", "secondary", "statusChart", "shopStats"],
+  inventory: ["quick", "inventory", "secondary", "statusChart", "shopStats"],
 };
 
 const METHOD_FA: Record<string, string> = { cash: "نقدی", pos: "کارتخوان", card: "کارت", transfer: "حواله", check: "چک", credit: "نسیه" };

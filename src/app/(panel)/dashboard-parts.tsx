@@ -16,7 +16,6 @@ export type Tone = keyof typeof TONES;
 /** پهنای هر ویجت در شبکهٔ ۶ ستونی داشبورد (کلاس ثابت تا Tailwind آن را بسازد) */
 export const WIDGET_SPAN: Record<string, string> = {
   quick: "lg:col-span-6",
-  queue: "lg:col-span-6",
   charts: "lg:col-span-4",
   shopStats: "lg:col-span-4",
   money: "lg:col-span-2",

@@ -61,7 +61,7 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
 
   const invoice = db.prepare("SELECT number, total, paid, status FROM invoices WHERE ticket_id = ? AND status != 'draft' ORDER BY id DESC LIMIT 1").get(ticketId) as any;
 
-  const warranty = db.prepare("SELECT end_date, terms FROM warranties WHERE ticket_id = ? AND status = 'active'").get(ticketId) as any;
+  const warranty = db.prepare("SELECT end_date, terms FROM warranties WHERE ticket_id = ? AND deleted_at IS NULL AND status = 'active'").get(ticketId) as any;
 
   // شرح کارهای عمومی (قابل نمایش به مشتری) — شرح داخلی و خصوصی هرگز نمایش داده نمی‌شود
   const publicNotes = db

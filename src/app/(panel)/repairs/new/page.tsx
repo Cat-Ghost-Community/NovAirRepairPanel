@@ -1,20 +1,21 @@
 "use client";
+import {postFinancial} from '@/lib/financial-client';
 import {customerDisplayName} from '@/lib/customer-identity';
 
 import { SearchableSelect } from "@/components/searchable-select";
 
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
-import { useToast } from "@/components/ui";
+import { useToast, Modal } from "@/components/ui";
 import { CameraCapture } from "@/components/camera-capture";
 import { JalaliDatePicker } from "@/components/jalali-date-picker";
 import { Check } from "lucide-react";
 import { Icon } from "@/components/icon";
 import { PatternLock } from "@/components/pattern-lock";
-import { toFaDigits } from "@/lib/format";
+import { toFaDigits,parseMoneyInput } from "@/lib/format";
 import {DeviceRegistrationFields,useDeviceCatalog} from '@/components/device-registration-fields';
-import {deviceFormComplete,deviceFormPayload,deviceTypeLabel} from '@/lib/device-catalog';
+import {deviceFormPayload,deviceTypeLabel} from '@/lib/device-catalog';
 import { customerTypeFa, customerTypeBadge } from "@/lib/customer-type";
 import { CustomerForm, EMPTY_CUSTOMER_FORM } from "@/components/customer-form";
 
@@ -37,7 +38,7 @@ function splitOpts(s: string): string[] {
 }
 
 type Customer = { salutation?:string|null; id: number; first_name: string; last_name: string; company: string; mobile: string; email: string; code: string; is_vip: number; is_blacklisted: number; blacklist_reason: string | null; nickname: string | null; customer_type?: string; organization_name?: string | null };
-type Device = { id: number; type: string; brand: string; model: string; serial: string; imei: string };
+import {emptyIntakeDraft,intakeRegistration,intakeDeviceComplete,type IntakeDraft,type IntakeDevice as Device} from '@/lib/intake-draft';
 type Technician = { id: number; name: string; role: string; branch_id: number | null };
 type Template = { id: number; name: string; device_type: string | null; brand: string | null; model: string | null; repair_type: string | null; problem: string | null; est_cost: number | null };
 type CustomQuestion = { id: number; label: string; type: string; options: string; is_required: number };
@@ -65,40 +66,49 @@ export default function NewRepairPage() {
 
   // device
   const [devices, setDevices] = useState<Device[]>([]);
-  const [device, setDevice] = useState<Device | null>(null);
-  const [deviceDraft, setNewDev] = useState<Record<string, any>>({ type: "mobile", brand: "", model: "", condition: "good" });
-  const newDev:Record<string,any>={...deviceDraft,type:catalog?.types.some(t=>t.id===deviceDraft.type&&t.active)?deviceDraft.type:catalog?.types.find(t=>t.active)?.id??deviceDraft.type};
+  const [intake,setIntake]=useState<IntakeDraft[]>(()=>[emptyIntakeDraft(1)]);
+  const [activeDevice,setActiveDevice]=useState(0),[removeIndex,setRemoveIndex]=useState<number|null>(null);
+  const nextDeviceKey=useRef(2),inflight=useRef(false);
+  const draft=intake[activeDevice];
+  const previousCustomer=useRef<number|null>(null);
+  function selectCustomer(next:Customer){if(previousCustomer.current!==null&&previousCustomer.current!==next.id){setIntake(rows=>rows.map(row=>({...row,device:null})));toast('مشتری تغییر کرد؛ دستگاه‌های ثبت‌شده را برای مشتری تازه دوباره انتخاب کنید.');}previousCustomer.current=next.id;setCustomer(next);setCustResults([]);}
+
+  function change<K extends keyof IntakeDraft>(key:K,value:SetStateAction<IntakeDraft[K]>){setIntake(rows=>rows.map((row,index)=>index===activeDevice?{...row,[key]:typeof value==='function'?(value as (previous:IntakeDraft[K])=>IntakeDraft[K])(row[key]):value}:row));}
+  const device=draft.device, setDevice=(value:SetStateAction<IntakeDraft['device']>)=>change('device',value);
+  const deviceDraft=draft.registration, setNewDev=(value:SetStateAction<IntakeDraft['registration']>)=>change('registration',value);
+  const problem=draft.problem, setProblem=(value:SetStateAction<IntakeDraft['problem']>)=>change('problem',value);
+  const repairType=draft.repairType, setRepairType=(value:SetStateAction<IntakeDraft['repairType']>)=>change('repairType',value);
+  const source=draft.source, setSource=(value:SetStateAction<IntakeDraft['source']>)=>change('source',value);
+  const conditionNotes=draft.conditionNotes, setConditionNotes=(value:SetStateAction<IntakeDraft['conditionNotes']>)=>change('conditionNotes',value);
+  const accessories=draft.accessories, setAccessories=(value:SetStateAction<IntakeDraft['accessories']>)=>change('accessories',value);
+  const securityType=draft.securityType, setSecurityType=(value:SetStateAction<IntakeDraft['securityType']>)=>change('securityType',value);
+  const securityValue=draft.securityValue, setSecurityValue=(value:SetStateAction<IntakeDraft['securityValue']>)=>change('securityValue',value);
+  const securityHint=draft.securityHint, setSecurityHint=(value:SetStateAction<IntakeDraft['securityHint']>)=>change('securityHint',value);
+  const inspection=draft.inspection, setInspection=(value:SetStateAction<IntakeDraft['inspection']>)=>change('inspection',value);
+  const customAnswers=draft.customAnswers, setCustomAnswers=(value:SetStateAction<IntakeDraft['customAnswers']>)=>change('customAnswers',value);
+  const priority=draft.priority, setPriority=(value:SetStateAction<IntakeDraft['priority']>)=>change('priority',value);
+  const technicianId=draft.technicianId, setTechnicianId=(value:SetStateAction<IntakeDraft['technicianId']>)=>change('technicianId',value);
+  const diagnosticFee=draft.diagnosticFee, setDiagnosticFee=(value:SetStateAction<IntakeDraft['diagnosticFee']>)=>change('diagnosticFee',value);
+  const estCompletion=draft.estCompletion, setEstCompletion=(value:SetStateAction<IntakeDraft['estCompletion']>)=>change('estCompletion',value);
+  const photos=draft.photos, setPhotos=(value:SetStateAction<IntakeDraft['photos']>)=>change('photos',value);
+  const newDev=intakeRegistration(catalog,deviceDraft);
+  const [cashConfirmed,setCashConfirmed]=useState(false),[cashReference,setCashReference]=useState('');
   const [devDupes, setDevDupes] = useState<any[] | null>(null);
   const [devBlacklisted, setDevBlacklisted] = useState<{ serial: string; imei: string; reason: string } | null>(null);
   const [serialWarn, setSerialWarn] = useState<string | null>(null);
 
   // problem
-  const [problem, setProblem] = useState("");
-  const [repairType, setRepairType] = useState("");
   const [templates, setTemplates] = useState<Template[]>([]);
 
   // check-in
-  const [source, setSource] = useState("حضوری");
-  const [conditionNotes, setConditionNotes] = useState("");
-  const [accessories, setAccessories] = useState("");
-  const [securityType, setSecurityType] = useState("");
-  const [securityValue, setSecurityValue] = useState("");
-  const [securityHint, setSecurityHint] = useState("");
-  const [inspection, setInspection] = useState<Record<string, boolean>>({});
-  const [customAnswers, setCustomAnswers] = useState<Record<number, string>>({});
   const [customQuestions, setCustomQuestions] = useState<CustomQuestion[]>([]);
 
   // review
-  const [priority, setPriority] = useState("normal");
   const [canAssign,setCanAssign]=useState(false);
   const [assignmentError,setAssignmentError]=useState('');
-  const [technicianId, setTechnicianId] = useState("");
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [deposit, setDeposit] = useState("");
-  const [diagnosticFee, setDiagnosticFee] = useState("");
-  const [estCompletion, setEstCompletion] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [photos, setPhotos] = useState<Blob[]>([]);
 
   useEffect(() => {
     if (!custQuery.trim()) { setCustResults([]); return; }
@@ -125,19 +135,21 @@ export default function NewRepairPage() {
 
   /** هشدار سریال/IMEI تکراری در حین تایپ */
   useEffect(() => {
-    const s = (newDev.serial ?? "").trim();
-    const im = (newDev.imei ?? "").trim();
+    const s = String(newDev.serial ?? "").trim();
+    const im = String(newDev.imei ?? "").trim();
     if (s.length < 4 && im.length < 8) { setSerialWarn(null); setDevBlacklisted(null); return; }
+    const controller=new AbortController();
     const t = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/devices/check?serial=${encodeURIComponent(s)}&imei=${encodeURIComponent(im)}`);
+        const res = await fetch(`/api/devices/check?serial=${encodeURIComponent(s)}&imei=${encodeURIComponent(im)}`,{signal:controller.signal});
         const d = await res.json();
+        if(controller.signal.aborted)return;
         setSerialWarn(d.exists ? "دستگاهی با این سریال/IMEI قبلاً پذیرش شده است" : null);
         setDevBlacklisted(d.blacklisted ? d.blacklisted : null);
       } catch {}
     }, 300);
-    return () => clearTimeout(t);
-  }, [newDev.serial, newDev.imei]);
+    return () => {clearTimeout(t);controller.abort();};
+  }, [newDev.serial, newDev.imei, activeDevice]);
 
   const INSPECTION_AREAS = ["صفحه‌نمایش", "درب پشت", "فریم", "دوربین", "سوکت شارژ", "دکمه‌ها", "اسپیکر", "کیبورد", "تاچ‌پد", "لولاها", "پورت‌ها", "بدنه"];
   const toggleArea = (a: string) => setInspection((s) => ({ ...s, [a]: !s[a] }));
@@ -152,88 +164,49 @@ export default function NewRepairPage() {
   };
 
   const submit = async () => {
-    setSubmitting(true);
+    if(inflight.current)return;
+    if(!catalog||!intake.every(row=>intakeDeviceComplete(catalog,row))){setStep(1);toast('اطلاعات همهٔ دستگاه‌ها را کامل کنید.','error');return;}
+    if(!intake.every(row=>row.problem.trim().length>3)){setStep(2);toast('شرح ایراد هر دستگاه الزامی است.','error');return;}
+    if(!intake.every(row=>customQuestions.filter(q=>q.is_required).every(q=>(row.customAnswers[q.id]??'').trim()))){setStep(3);toast('پرسش‌های الزامی هر دستگاه را کامل کنید.','error');return;}
+    let amount:number;try{amount=parseMoneyInput(deposit||'0',undefined,true);}catch(error){toast(error instanceof Error?error.message:'مبلغ معتبر نیست.','error');return;}
+    if(intake.length>1&&amount>0&&(!cashConfirmed||cashReference.trim().length<5)){toast('دریافت نقدی و مرجع مستند آن را تأیید کنید.','error');return;}
+    inflight.current=true;setSubmitting(true);let completed=false;
     try {
-      let customerId = customer?.id;
-      if (!customerId) {
-        const res = await fetch("/api/customers", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...newCust, force: custDupes ? true : false }),
-        });
-        const data = await res.json();
-        if (res.status === 409 && data.duplicate) {
-          setCustDupes(data.duplicates);
-          setSubmitting(false);
-          return;
-        }
-        if (!res.ok) throw new Error(data.error);
-        customerId = data.id;
+      let customerId=customer?.id;
+      if(!customerId){
+        const response=await fetch('/api/customers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...newCust,force:!!custDupes})});const data=await response.json();
+        if(response.status===409&&data.duplicate){setCustDupes(data.duplicates);setStep(0);return;}
+        if(!response.ok)throw Error(data.error??'ثبت مشتری انجام نشد.');customerId=Number(data.id);previousCustomer.current=customerId;setCustomer({...newCust,id:customerId});
       }
-
-      let deviceId = device?.id;
-      if (!deviceId) {
-        const res = await fetch("/api/devices", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...deviceFormPayload(catalog!,String(newDev.type),newDev), customer_id: customerId, force: devDupes ? true : false }),
-        });
-        const data = await res.json();
-        if (res.status === 409 && data.duplicate) {
-          setDevDupes(data.duplicates);
-          setSubmitting(false);
-          return;
-        }
-        if (!res.ok) throw new Error(data.error);
-        deviceId = data.id;
-      }
-
-      const res = await fetch("/api/repairs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customer_id: customerId,
-          device_id: deviceId,
-          repair_type: repairType,
-          problem,
-          source,
-          condition_notes: conditionNotes,
-          accessories,
-          security_type: securityType,
-          security_value: securityValue || undefined,
-          security_hint: securityHint,
-          inspection,
-          priority,
-          technician_id: canAssign?(technicianId || null):null,
-          deposit: deposit ? Number(deposit.replace(/[^\d]/g, "")) : 0,
-          diagnostic_fee: diagnosticFee ? Number(diagnosticFee.replace(/[^\d]/g, "")) : undefined,
-          estimated_completion: estCompletion || undefined,
-          custom_answers: customAnswers,
-        }),
+      const records=intake.map(row=>{
+        const values=intakeRegistration(catalog,row.registration);
+        return {...(row.device?{device_id:row.device.id}:deviceFormPayload(catalog,values.type,values)),repair_type:row.repairType,problem:row.problem,source:row.source,condition_notes:row.conditionNotes,accessories:row.accessories,security_type:row.securityType,security_value:row.securityValue||undefined,security_hint:row.securityHint,inspection:row.inspection,priority:row.priority,technician_id:canAssign&&row.technicianId?Number(row.technicianId):null,diagnostic_fee:row.diagnosticFee?parseMoneyInput(row.diagnosticFee,undefined,true):undefined,estimated_completion:row.estCompletion||undefined,custom_answers:row.customAnswers};
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      // آپلود عکس‌های وبکم به عنوان پیوست "قبل از تعمیر"
-      for (const photo of photos) {
-        const fd = new FormData();
-        fd.append("file", photo, `webcam-${Date.now()}.jpg`);
-        fd.append("phase", "before");
-        try { await fetch(`/api/repairs/${data.id}/attachments`, { method: "POST", body: fd }); } catch {}
+      let endpoint='/api/repairs/bulk',body:Record<string,unknown>={customer_id:customerId,devices:records,...(amount>0?{cash_receipt:{amount,method:'cash',confirmed:cashConfirmed,reference:cashReference.trim()}}:{})};
+      if(intake.length===1){
+        let deviceId=intake[0].device?.id;
+        if(!deviceId){
+          const response=await fetch('/api/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...deviceFormPayload(catalog,newDev.type,newDev),customer_id:customerId})});const data=await response.json();
+          if(response.status===409&&data.duplicate){setDevDupes(data.duplicates);setStep(1);return;}
+          if(!response.ok)throw Error(data.error??'ثبت دستگاه انجام نشد.');deviceId=Number(data.id);setDevice({id:deviceId,type:newDev.type,brand:String(newDev.brand??''),model:String(newDev.model??''),serial:String(newDev.serial??''),imei:String(newDev.imei??'')});
+        }
+        endpoint='/api/repairs';body={...records[0],customer_id:customerId,device_id:deviceId,deposit:amount};
       }
-
-      toast(`پذیرش ${data.number} ثبت شد`);
-      router.push(`/repairs/${data.id}`);
-    } catch (e: any) {
-      toast(e.message ?? "ثبت پذیرش ناموفق بود. دوباره تلاش کنید.", "error");
-      setSubmitting(false);
-    }
+      const result=await postFinancial<{id:number;number:string;group_id:string;tickets:Array<{id:number;number:string}>}>(endpoint,body);
+      const tickets:Array<{id:number;number:string}>=intake.length===1?[result]:result.tickets;
+      let failedPhotos=0;
+      for(let index=0;index<tickets.length;index++)for(const photo of intake[index].photos){const form=new FormData();form.append('file',photo,photo instanceof File?photo.name:'intake-photo.jpg');form.append('phase','before');try{const upload=await fetch('/api/repairs/'+tickets[index].id+'/attachments',{method:'POST',body:form});if(!upload.ok)failedPhotos++;}catch{failedPhotos++;}}
+      completed=true;toast(failedPhotos?'پذیرش ثبت شد؛ '+toFaDigits(failedPhotos)+' عکس بارگذاری نشد. عکس‌ها را از پروندهٔ دستگاه اضافه کنید.':toFaDigits(tickets.length)+' دستگاه پذیرش شد',failedPhotos?'error':'success');
+      router.push(intake.length===1?'/repairs/'+tickets[0].id:'/repairs/group-receipt/'+result.group_id);
+    }catch(error){toast(error instanceof Error?error.message:'ثبت پذیرش انجام نشد؛ برای تکرار امن دوباره تلاش کنید.','error');}
+    finally{if(!completed){inflight.current=false;setSubmitting(false);}}
   };
 
   const canNext = () => {
     if (step === 0) return customer ? !!customer.last_name?.trim() : !!newCust.last_name?.trim();
-    if (step === 1) return !!device || (catalog && deviceFormComplete(catalog,String(newDev.type),newDev));
-    if (step === 2) return problem.trim().length > 3;
-    if (step === 3) return customQuestions.filter((q) => q.is_required).every((q) => (customAnswers[q.id] ?? "").trim() !== "");
+    if (step === 1) return intake.every(row=>intakeDeviceComplete(catalog,row))&&new Set(intake.flatMap(row=>row.device?[row.device.id]:[])).size===intake.filter(row=>row.device).length;
+    if (step === 2) return intake.every(row=>row.problem.trim().length>3);
+    if (step === 3) return intake.every(row=>customQuestions.filter(q=>q.is_required).every(q=>(row.customAnswers[q.id]??'').trim()!==''));
     return true;
   };
 
@@ -242,6 +215,8 @@ export default function NewRepairPage() {
       <h1 className="text-xl font-bold tracking-tight">پذیرش جدید</h1>
       <p className="text-sm text-zinc-500 mt-0.5">پذیرش دستگاه در کمتر از یک دقیقه — فقط موارد ضروری الزامی است.</p>
 
+      {step>0&&<section className="card card-pad mt-4 space-y-3" aria-label="دستگاه‌های این پذیرش"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">دستگاه‌های این پذیرش · {toFaDigits(intake.length)}</h2>{step===1&&<button type="button" className="btn-secondary btn-sm" disabled={submitting||intake.length>=100} onClick={()=>{const added=emptyIntakeDraft(nextDeviceKey.current++);setIntake(rows=>[...rows,added]);setActiveDevice(intake.length);setDevDupes(null);setSerialWarn(null);setDevBlacklisted(null);}}>+ افزودن دستگاه دیگر</button>}</div><div className="flex flex-wrap gap-2" role="tablist" aria-label="انتخاب دستگاه پذیرش">{intake.map((row,index)=><div key={row.key} className="flex items-center gap-1"><button type="button" id={'intake-device-'+row.key} role="tab" aria-controls="intake-step-panel" tabIndex={activeDevice===index?0:-1} onKeyDown={event=>{const delta=event.key==='ArrowLeft'?1:event.key==='ArrowRight'?-1:0;if(delta||event.key==='Home'||event.key==='End'){event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?intake.length-1:(index+delta+intake.length)%intake.length;setActiveDevice(next);event.currentTarget.closest('[role=tablist]')?.querySelectorAll<HTMLElement>('[role=tab]')[next]?.focus();}}} aria-selected={activeDevice===index} disabled={submitting} className={activeDevice===index?'btn-primary btn-sm':'btn-secondary btn-sm'} onClick={()=>{setActiveDevice(index);setDevDupes(null);setSerialWarn(null);setDevBlacklisted(null);}}>دستگاه {toFaDigits(index+1)} · {row.device?.model||String(row.registration.model??'جدید')}</button>{step===1&&intake.length>1&&<button type="button" className="btn-ghost btn-sm" aria-label={'حذف دستگاه '+toFaDigits(index+1)+' از پذیرش'} disabled={submitting} onClick={()=>setRemoveIndex(index)}>حذف</button>}</div>)}</div><p className="text-xs text-zinc-500">ایراد، لوازم همراه، اطلاعات امنیتی، عکس‌ها و ارجاع هر دستگاه جداگانه ثبت می‌شود. در هر مرحله دستگاه موردنظر را انتخاب کنید.</p></section>}
+      <Modal open={removeIndex!==null} onClose={()=>setRemoveIndex(null)} title="حذف دستگاه از پیش‌نویس"><p className="text-sm leading-7">اطلاعات واردشدهٔ این دستگاه از پیش‌نویس پذیرش حذف می‌شود. دستگاه ثبت‌شدهٔ مشتری حذف نخواهد شد.</p><div className="mt-4 flex flex-wrap gap-2"><button className="btn-secondary" onClick={()=>setRemoveIndex(null)}>انصراف</button><button className="btn-danger" onClick={()=>{if(removeIndex!==null){setIntake(rows=>rows.filter((_,index)=>index!==removeIndex));setActiveDevice(index=>index>removeIndex?index-1:Math.min(index,intake.length-2));setRemoveIndex(null);}}}>تأیید حذف از پیش‌نویس</button></div></Modal>
       {/* هشدار لیست سیاه دستگاه */}
       {devBlacklisted && (
         <div className="card card-pad border-red-400 bg-red-50 dark:bg-red-500/15 dark:border-red-500/40 mt-3">
@@ -291,7 +266,7 @@ export default function NewRepairPage() {
         </div>
       )}
 
-      <div className="card card-pad min-h-[380px]">
+      <div id="intake-step-panel" role={step>0?'tabpanel':undefined} aria-labelledby={step>0?'intake-device-'+draft.key:undefined} className="card card-pad min-h-[380px]" inert={submitting}>
         {step === 0 && (
           <div className="space-y-4">
             <fieldset>
@@ -327,7 +302,7 @@ export default function NewRepairPage() {
               {custResults.length > 0 && !customer && (
                 <div className="mt-1 border border-zinc-200 dark:border-zinc-800 rounded-lg divide-y divide-zinc-100 dark:divide-zinc-800 max-h-48 overflow-y-auto">
                   {custResults.map((c) => (
-                    <button key={c.id} onClick={() => { setCustomer(c); setCustResults([]); }} className="w-full text-right px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 flex items-center justify-between">
+                    <button key={c.id} onClick={() => { selectCustomer(c); }} className="w-full text-right px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 flex items-center justify-between">
                       <span>
                         <span className="text-sm font-medium">{customerDisplayName(c)}</span>
                         {c.nickname && <span className="text-xs text-brand-600"> «{c.nickname}»</span>}
@@ -461,8 +436,7 @@ export default function NewRepairPage() {
               {photos.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-2">
                   {photos.map((b, i) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={i} src={URL.createObjectURL(b)} alt={`عکس ${i + 1}`} className="h-16 w-16 object-cover rounded-lg border border-zinc-200 dark:border-zinc-700" />
+                    <IntakePhoto key={i} photo={b} index={i}/>
                   ))}
                 </div>
               )}
@@ -586,10 +560,11 @@ export default function NewRepairPage() {
                 <input id="dfee" className="input num" dir="ltr" placeholder="پیش‌فرض از تنظیمات" value={diagnosticFee} onChange={(e) => setDiagnosticFee(e.target.value)} />
               </div>
               <div>
-                <label className="label" htmlFor="dep">بیعانه (تومان)</label>
+                <label className="label" htmlFor="dep">{intake.length>1?'بیعانهٔ کل پذیرش (تومان)':'بیعانه (تومان)'}</label>
                 <input id="dep" className="input num" dir="ltr" placeholder="۰" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
               </div>
             </div>
+            {intake.length>1&&<section className="space-y-3" aria-label="خلاصهٔ همهٔ دستگاه‌ها">{intake.map((row,index)=><div key={row.key} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"><h3 className="font-semibold">دستگاه {toFaDigits(index+1)} · {row.device?.model||String(row.registration.model??'')}</h3><p className="mt-2 whitespace-pre-wrap break-words text-sm">{row.problem}</p><p className="mt-2 text-xs text-zinc-500">اولویت: {PRIORITY_FA[row.priority]} · {row.accessories||'بدون لوازم همراه'} · {row.photos.length?toFaDigits(row.photos.length)+' عکس':'بدون عکس'} · {row.securityType?'اطلاعات امنیتی جداگانه و رمزگذاری‌شده':'بدون اطلاعات امنیتی'}</p></div>)}{deposit.trim()!==''&&deposit.trim()!=='0'&&<div className="rounded-xl border border-amber-300 p-3 space-y-3"><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={cashConfirmed} onChange={event=>setCashConfirmed(event.target.checked)}/>دریافت واقعی این وجه نقد را تأیید می‌کنم؛ یک رسید مشترک و بدون تقسیم خودکار بین دستگاه‌ها ثبت شود.</label><label><span className="label">مرجع مستند دریافت نقدی</span><input className="input" minLength={5} maxLength={500} value={cashReference} onChange={event=>setCashReference(event.target.value)}/></label></div>}</section>}
             <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800 text-sm">
               <ReviewRow label="مشتری" value={customer ? customerDisplayName(customer) : customerDisplayName(newCust)+" (جدید)"} />
               <ReviewRow label="دستگاه" value={device ? `${device.brand} ${device.model}` : `${newDev.brand} ${newDev.model} (جدید)`} />
@@ -607,11 +582,12 @@ export default function NewRepairPage() {
         )}
       </div>
 
+      {intake.length>1&&step>0&&step<4&&!canNext()&&<p role="status" className="mt-3 text-sm text-amber-700 dark:text-amber-300">اطلاعات این مرحله را برای تمام دستگاه‌ها کامل کنید. هر دستگاه ثبت‌شده فقط یک‌بار قابل انتخاب است.</p>}
       <div className="sticky bottom-4 mt-4 flex items-center justify-between card card-pad shadow-lg">
-        <button className="btn-secondary" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0}>→ قبلی</button>
+        <button className="btn-secondary" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={submitting||step === 0}>→ قبلی</button>
         <div className="flex gap-2">
           {step < STEPS.length - 1 ? (
-            <button className="btn-primary" onClick={() => setStep((s) => s + 1)} disabled={!canNext()}>بعدی ←</button>
+            <button className="btn-primary" onClick={() => setStep((s) => s + 1)} disabled={submitting||!canNext()}>بعدی ←</button>
           ) : (
             <button type="button" className="btn-primary btn-lg min-w-36" onClick={submit} disabled={submitting} aria-busy={submitting}>
               {submitting ? "در حال ثبت…" : "ثبت پذیرش"}
@@ -630,4 +606,11 @@ function ReviewRow({ label, value }: { label: string; value: string }) {
       <span className="text-[13px]">{value}</span>
     </div>
   );
+}
+
+function IntakePhoto({photo,index}:{photo:Blob;index:number}){
+ const image=useRef<HTMLImageElement>(null);
+ useEffect(()=>{const url=URL.createObjectURL(photo),element=image.current;if(element)element.src=url;return()=>{if(element)element.removeAttribute('src');URL.revokeObjectURL(url);};},[photo]);
+ // eslint-disable-next-line @next/next/no-img-element
+ return <img ref={image} width={64} height={64} alt={'عکس '+toFaDigits(index+1)} className="h-16 w-16 object-cover rounded-lg border border-zinc-200 dark:border-zinc-700"/>;
 }

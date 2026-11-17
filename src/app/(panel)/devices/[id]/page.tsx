@@ -55,7 +55,7 @@ export default async function DeviceDetailPage({ params,searchParams }: { params
     )
     .all(deviceId, scope.branchId, scope.branchId,repairReadAssignedOnly(session)?1:0,session.user.id,session.user.id) as any[];
 
-  const warranties = db.prepare("SELECT * FROM warranties WHERE ticket_id IN (SELECT id FROM repair_tickets WHERE device_id = ? AND (? IS NULL OR branch_id=?)) AND status = 'active'").all(deviceId,scope.branchId,scope.branchId) as any[];
+  const warranties = db.prepare("SELECT * FROM warranties WHERE ticket_id IN (SELECT id FROM repair_tickets WHERE device_id = ? AND (? IS NULL OR branch_id=?)) AND deleted_at IS NULL AND status = 'active'").all(deviceId,scope.branchId,scope.branchId) as any[];
    return {d,repairs,warranties,history:null,catalog:readDeviceCatalog(getDb())};
   })();
 

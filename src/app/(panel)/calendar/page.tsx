@@ -104,7 +104,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     .prepare(`SELECT w.*, p.name part_name, cu.first_name || ' ' || cu.last_name cust_name FROM warranties w
               LEFT JOIN parts p ON p.id = w.part_id LEFT JOIN customers cu ON cu.id = w.customer_id
               LEFT JOIN invoices wi ON wi.id=w.invoice_id LEFT JOIN repair_tickets wt ON wt.id=w.ticket_id LEFT JOIN sales ws ON ws.id=w.sale_id
-              WHERE w.end_date >= ? AND w.end_date <= ? AND w.status = 'active' AND (? IS NULL OR COALESCE(wi.branch_id,wt.branch_id,ws.branch_id)=?) ORDER BY w.end_date,w.id LIMIT 500`)
+              WHERE w.deleted_at IS NULL AND w.end_date >= ? AND w.end_date <= ? AND w.status = 'active' AND (? IS NULL OR COALESCE(wi.branch_id,wt.branch_id,ws.branch_id)=?) ORDER BY w.end_date,w.id LIMIT 500`)
     .all(startISO,endISO,branch,branch) as any[];
   for (const w of warr) {
     events.push({

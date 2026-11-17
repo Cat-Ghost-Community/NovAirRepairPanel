@@ -1,8 +1,9 @@
+import {createRepairTicket} from '@/lib/repair-intake';
 import {insertRegisteredDevice} from '@/lib/device-registration';
-import {requireAssignmentAuthority,changeRepairAssignment,repairWorkflow} from '@/lib/repair-workflow';
+import {requireAssignmentAuthority} from '@/lib/repair-workflow';
 import {assertBranchResource} from '@/lib/branch-access';
 import { NextRequest } from "next/server";
-import { getDb, nextSeq } from "@/lib/db/schema";
+import { getDb } from "@/lib/db/schema";
 import { requireSession, requirePerm, fail, ok, readJson, audit, HttpError,validate,assertRequestSession } from "@/lib/api";
 import crypto from "node:crypto";
 import { BRANCH_COOKIE, recordBranchId } from "@/lib/branch";
@@ -36,9 +37,11 @@ export async function POST(req: NextRequest) {
     const branch = recordBranchId(session, req.cookies.get(BRANCH_COOKIE)?.value);
     if (b.branch_id != null && Number(b.branch_id) !== branch) throw new HttpError(403, "شعبه ثبت باید با شعبه فعال یکسان باشد.");
     const technicianFor=(item:{technician_id?:unknown})=>{const value=item.technician_id??b.technician_id;return value==null?null:validate.id(value);};
+    const existingDevices=new Set<number>();
     for(const item of b.devices){
       if(!item||typeof item!=='object'||Array.isArray(item))throw new HttpError(400,'اطلاعات هر دستگاه باید معتبر باشد.');
-      if(item.device_id!=null)validate.id(item.device_id);
+      if(item.device_id!=null){const id=validate.id(item.device_id);if(existingDevices.has(id))throw new HttpError(400,'یک دستگاه را دوبار به همین پذیرش اضافه نکنید.');existingDevices.add(id);}
+      if(item.deposit!=null&&validate.amount(item.deposit)>0)throw new HttpError(409,'دریافت وجه گروه باید یک رسید نقدی مستند داشته باشد.');
       for(const [field,label,max] of [['brand','برند',200],['model','مدل',200],['serial','سریال',200],['imei','شناسهٔ دستگاه',32],['type','نوع دستگاه',100],['problem','شرح ایراد',8000],['condition_notes','وضعیت ظاهری',4000],['accessories','لوازم همراه',2000]] as const){if(item[field]!=null&&(typeof item[field]!=='string'||item[field].length>max))throw new HttpError(400,`${label} باید متن معتبر و حداکثر ${max} نویسه باشد.`);}
       const target=technicianFor(item);if(target!=null)requireAssignmentAuthority(db,session,branch,target);
     }
@@ -51,25 +54,13 @@ export async function POST(req: NextRequest) {
       if(deviceId)assertBranchResource(db,session,req.cookies.get(BRANCH_COOKIE)?.value,'device',deviceId);
       if (deviceId && !db.prepare("SELECT id FROM devices WHERE id=? AND customer_id=?").get(deviceId,b.customer_id)) throw new HttpError(400, "دستگاه متعلق به مشتری انتخاب‌شده نیست.");
       if (!deviceId) {
+        if((item.serial||item.imei)&&db.prepare("SELECT id FROM devices WHERE (?!='' AND serial=?) OR (?!='' AND imei=?) LIMIT 1").get(item.serial??'',item.serial??'',item.imei??'',item.imei??''))throw new HttpError(409,'دستگاهی با این سریال یا شناسه قبلاً ثبت شده است؛ دستگاه ثبت‌شدهٔ مشتری را انتخاب کنید.');
         deviceId=insertRegisteredDevice(db,Number(b.customer_id),item.type==='phone'?'mobile':item.type??'other',item,branch);
+        audit(session,'create','device',Number(deviceId),null,{customer_id:Number(b.customer_id),type:item.type==='phone'?'mobile':item.type??'other',branch_id:branch});
       }
-      let number = nextSeq("ticket", "R");
-      while (db.prepare("SELECT 1 FROM repair_tickets WHERE number = ?").get(number)) {
-        number = nextSeq("ticket", "R");
-      }
-      const id = db
-        .prepare(`INSERT INTO repair_tickets(number, branch_id, customer_id, device_id, repair_type, priority, source, technician_id, status_id, problem, condition_notes, accessories, group_receipt_id, created_by)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(
-          number, branch, b.customer_id, deviceId, item.repair_type ?? null, item.priority ?? "normal",
-          item.source ?? "walk-in", null, statusNew.id, item.problem ?? null,
-          item.condition_notes ?? null, item.accessories ?? null, groupId, session.user.id
-        ).lastInsertRowid as number;
-      db.prepare("INSERT INTO repair_status_history(ticket_id, from_status, to_status, user_id, note) VALUES(?,?,?,?,?)")
-        .run(id, null, statusNew.id, session.user.id, "پذیرش گروهی ثبت شد");
       const target=technicianFor(item);
-      if(target!=null)changeRepairAssignment(db,session,{ticketId:id,targetId:target,expect:null,version:0,workflowRevision:repairWorkflow(db,branch).revision});
-      created.push({ id, number });
+      const ticket=createRepairTicket(db,session,{...item,customer_id:Number(b.customer_id),device_id:Number(deviceId),technician_id:target,group_receipt_id:groupId,deposit:0},req.cookies.get(BRANCH_COOKIE)?.value);
+      created.push(ticket);
     }
 
     const receipt=b.cash_receipt==null?null:createGroupCashReceipt(db,session,groupId,validate.id(b.customer_id),branch,b.cash_receipt);

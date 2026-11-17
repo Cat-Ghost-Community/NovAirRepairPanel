@@ -110,17 +110,6 @@
   .glass-scrim { background: rgb(4 9 18 / 65%); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
   #mobile-navigation { background: var(--glass-overlay); border-inline-end: 1px solid var(--glass-line); border-start-end-radius: 1.5rem; border-end-end-radius: 1.5rem; }
   .shell-mobile-nav { background: var(--glass-overlay); border-color: var(--glass-line); padding-block-end: env(safe-area-inset-bottom, 0px); min-block-size: calc(3.75rem + env(safe-area-inset-bottom, 0px)); }
-  .admissions-list { display: grid; gap: 0; }
-  .admission-row { padding: 1.25rem; border-block-end: 1px solid var(--glass-line); }
-  .admission-row:last-child { border-block-end: 0; }
-  .admission-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .75rem; }
-  .admission-heading h3 { overflow-wrap: anywhere; font-size: 1rem; line-height: 1.8; }
-  .admission-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin-block: 1rem; }
-  .admission-facts dt { color: var(--glass-muted); font-size: .75rem; margin-block-end: .25rem; }
-  .admission-facts dd { overflow-wrap: anywhere; font-size: .875rem; line-height: 1.9; }
-  .admission-problem { border-inline-start: 2px solid var(--color-brand-400); padding-inline-start: .875rem; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.9; font-size: .875rem; }
-  .admission-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-block-start: 1rem; }
-  .admissions-summary { padding: .875rem 1.25rem; border-block-start: 1px solid var(--glass-line); color: var(--glass-muted); font-size: .8125rem; }
   @media (max-width: 767px) {
     .shell-toolbar { margin: .5rem .5rem 0; padding: .5rem; }
     .shell-toolbar :is(.btn-icon, button[aria-label="جستجو"]) { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
@@ -128,8 +117,6 @@
     .btn-icon { inline-size: 2.75rem; }
     .input { font-size: 1rem; }
     .filter-field { max-inline-size: none; min-inline-size: min(9rem, 100%); }
-    .admission-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; }
-    .admission-row { padding: 1rem; }
     .glass-dialog { inline-size: calc(100vw - 1rem); max-block-size: calc(100dvh - 1rem); }
   }
   @media (max-width: 639px) {

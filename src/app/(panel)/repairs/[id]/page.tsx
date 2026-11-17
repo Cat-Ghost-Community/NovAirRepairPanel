@@ -137,7 +137,7 @@ export default async function RepairDetailPage({ params,searchParams }: { params
   // گزارش کار تعمیرکار روی همین دستگاه: زمان‌سنج + تغییر وضعیت + شرح کار، با ساعت و روز
   const workLog = ticketWorkLog(ticketId, { id: session.user.id, privileged: isPrivileged });
 
-  const warranty = db.prepare("SELECT * FROM warranties WHERE ticket_id = ? ORDER BY id DESC LIMIT 1").get(ticketId) as any;
+  const warranty = db.prepare("SELECT * FROM warranties WHERE ticket_id = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1").get(ticketId) as any;
   const messages = db
     .prepare("SELECT * FROM messages WHERE ticket_id = ? ORDER BY created_at DESC LIMIT 10")
     .all(ticketId) as any[];

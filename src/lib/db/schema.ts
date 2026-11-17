@@ -476,6 +476,14 @@ export const POST_MIGRATIONS_SQL: string[] = [
 
 /* ALTERهای افزایشی — باید جدا و idempotent اجرا شوند */
 const MIGRATIONS: Array<[string, string, string]> = [
+  ...(['warranties','warranty_claims'] as const).flatMap(table=>[
+    [table,'version',`ALTER TABLE ${table} ADD COLUMN version INTEGER NOT NULL DEFAULT 0`],
+    [table,'deleted_at',`ALTER TABLE ${table} ADD COLUMN deleted_at TEXT`],
+    [table,'deleted_by',`ALTER TABLE ${table} ADD COLUMN deleted_by INTEGER`],
+    [table,'deletion_reason',`ALTER TABLE ${table} ADD COLUMN deletion_reason TEXT`],
+  ] as Array<[string,string,string]>),
+  ...['actor_name','actor_role','recipient_name','recipient_role'].map(column=>['managed_repair_events',column,`ALTER TABLE managed_repair_events ADD COLUMN ${column} TEXT`] as [string,string,string]),
+  ['managed_repair_events','recipient_id','ALTER TABLE managed_repair_events ADD COLUMN recipient_id INTEGER'],
   ...SMS_COLUMNS,
   ['notifications','chat_message_id','ALTER TABLE notifications ADD COLUMN chat_message_id INTEGER REFERENCES chat_messages(id)'],
   ['customers','salutation',"ALTER TABLE customers ADD COLUMN salutation TEXT CHECK(salutation IN ('mr','ms') OR salutation IS NULL)"],

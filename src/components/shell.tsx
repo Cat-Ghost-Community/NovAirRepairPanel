@@ -37,7 +37,6 @@ const NAV: NavGroup[] = [
     section: "عملیات",
     items: [
       { href: "/repairs", label: "پذیرش‌ها", icon: "wrench", perm: "repairs.view" },
-      { href: "/repairs/bulk", label: "پذیرش گروهی", icon: "boxes", perm: "repairs.create" },
       { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
       { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
       { href: "/repairs/queue", label: "کارتابل من", icon: "timer", roles: ["technician"] },

@@ -17,7 +17,7 @@ export async function GET(req:NextRequest,{params}:{params:Promise<{id:string}>}
   const token=state?.stage==='customer_approval'&&(controller||state.approver_id===session.user.id)?db.prepare('SELECT public_token FROM estimates WHERE id=?').get(Number(state.estimate_id))?.public_token:null;
   const origin=new URL(req.nextUrl.origin),host=req.headers.get('host');if(host)origin.host=host;
   const approval_url=token?new URL('/track/estimate/'+String(token),getSetting('public_base_url')||process.env.APP_ORIGIN||origin.origin).toString():null;
-  const history=db.prepare('SELECT e.*,u.name actor_name FROM managed_repair_events e LEFT JOIN users u ON u.id=e.actor_id WHERE ticket_id=? ORDER BY e.id DESC LIMIT 50').all(id);
+  const history=db.prepare('SELECT e.*,COALESCE(e.actor_name,u.name) actor_name FROM managed_repair_events e LEFT JOIN users u ON u.id=e.actor_id WHERE ticket_id=? ORDER BY e.id DESC LIMIT 50').all(id);
   const closed=db.prepare('SELECT s.category FROM repair_tickets t JOIN repair_statuses s ON s.id=t.status_id WHERE t.id=?').get(id)?.category==='closed';
   return ok({closed,state,mode:repairWorkflow(db,Number(ticket.branch_id)).mode,controller,technician:ticket.technician_id===session.user.id||ticket.technician2_id===session.user.id,approver:state?.approver_id===session.user.id&&canUser(session,'approvals.repair_estimate'),technicians,approvers,estimate,approval_url,history,open_timers:Number(db.prepare('SELECT COUNT(*) n FROM time_entries WHERE ticket_id=? AND ended_at IS NULL').get(id)?.n??0)});
  }catch(error){return fail(error);}
