@@ -114,6 +114,11 @@ fresh_install() {
       return $?
     fi
     [[ ${INSTALL_STATE:-} == provisioning ]] || { fail 'Unknown installation state; inspect saved configuration.'; return 1; }
+    [[ -z ${REQUESTED_REPO:-} || $REQUESTED_REPO == "$GIT_REPO" ]] || { fail 'Resume requires the original repository.'; return 1; }
+    if [[ -n ${REQUESTED_REF:-} ]]; then
+      GIT_REF=$REQUESTED_REF
+      validate_config || return 1
+    fi
     info 'Resuming incomplete setup with original keys and data.'
   else
     gather_settings || return 1; print_plan

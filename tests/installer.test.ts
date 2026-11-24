@@ -15,6 +15,43 @@ after(()=>{const resolved=fs.realpathSync(directory);assert.equal(path.dirname(r
 it('parses every installer entry/module with real Bash',()=>{
  for(const file of ['setup.sh','install.sh','deploy.sh','manage.sh','deploy/install-vps.sh',...fs.readdirSync('deploy/wizard').filter(name=>name.endsWith('.sh')).map(name=>'deploy/wizard/'+name)]){const child=spawnSync(bash,['-n',file],{encoding:'utf8',windowsHide:true});assert.equal(child.status,0,child.stderr);}
 });
+it('retains the failed cluster startup diagnostics in the private deployment log',()=>{
+ const child=shell(`source "$PROJECT/deploy/wizard/postgres.sh"
+ DEPLOY_LOG="$FIXTURE/postgres-startup.log"
+ systemctl(){ if [[ $1 == start ]]; then [[ $2 == postgresql@17-repaid_123456789abc.service ]] || exit 2; return 1; fi; printf 'unit status\\n'; }
+ journalctl(){ printf 'cluster startup reason\\n'; }
+ postgres_start_cluster repaid_123456789abc
+ `);
+ assert.equal(child.status,1,child.stderr);
+ assert.match(child.stderr,/Check .*postgres-startup\.log/);
+ assert.doesNotMatch(child.stderr,/cluster startup reason/);
+ assert.match(fs.readFileSync(path.join(directory,'postgres-startup.log'),'utf8'),/unit status\r?\ncluster startup reason/);
+});
+it('writes a quoted IPv4 loopback address for fresh and interrupted PostgreSQL setups',()=>{
+ for(const initial of ["#listen_addresses = 'localhost'",'listen_addresses = 127.0.0.1','']){
+  const config=path.join(directory,'cluster.conf');
+  fs.writeFileSync(config,'port = 15432\n'+(initial?initial+'\n':''));
+  const child=shell(`source "$PROJECT/deploy/wizard/postgres.sh"; postgres_set_loopback "$FIXTURE/cluster.conf" && postgres_set_loopback "$FIXTURE/cluster.conf"`);
+  assert.equal(child.status,0,child.stderr);
+  const text=fs.readFileSync(config,'utf8');
+  assert.deepEqual(text.trim().split(/\r?\n/).filter(Boolean),['port = 15432',"listen_addresses = '127.0.0.1'"]);
+ }
+});
+it('uses the newly requested release when resuming a provisioning install',()=>{
+ fs.writeFileSync(path.join(directory,'resume.conf'),'fixture');
+ const child=shell(`source "$PROJECT/deploy/wizard/install.sh"
+ CONFIG_FILE="$FIXTURE/resume.conf"; REQUESTED_REF=0123456789abcdef0123456789abcdef01234567
+ require_root(){ :; }; require_linux(){ :; }; site_lock(){ :; }
+ load_config(){ INSTALL_STATE=provisioning; GIT_REF=old; APP_DIR="$FIXTURE"; DATA_DIR="$FIXTURE"; }
+ validate_config(){ valid_ref "$GIT_REF"; }
+ install(){ :; }; resource_preflight(){ :; }; ensure_packages(){ :; }; ensure_identities(){ :; }; ensure_node(){ :; }
+ findmnt(){ echo ext4; }; select_app_port(){ echo 3000; }; save_config(){ printf 'saved=%s\\n' "$GIT_REF"; }
+ postgres_prepare_host(){ return 1; }
+ fresh_install
+ `);
+ assert.equal(child.status,1,child.stderr);
+ assert.match(child.stdout,/saved=0123456789abcdef0123456789abcdef01234567/);
+});
 it('routes the historical VPS entry to the native wizard and rejects obsolete archive unpacking before any installation',()=>{
  const root=path.join(directory,'legacy-entry');fs.mkdirSync(path.join(root,'deploy'),{recursive:true});fs.copyFileSync('deploy/install-vps.sh',path.join(root,'deploy/install-vps.sh'));fs.writeFileSync(path.join(root,'manage.sh'),'#!/usr/bin/env bash\n');fs.writeFileSync(path.join(root,'install.sh'),'#!/usr/bin/env bash\nprintf "%s\\n" "$REPAID_DATA_DIR" "$REPAID_PORT" "$1"\nexit 37\n');
  const env={...process.env,ARCHIVE:'',SERVICE:'repaid',NODE_MAJOR:'24',REPAID_APP_DIR:unix(path.join(root,'application')),REPAID_DATA_DIR:'/var/lib/native-fixture',REPAID_PORT:'3311'},args=['--noprofile','--norc',path.join(root,'deploy/install-vps.sh'),'--plan'],result=spawnSync(bash,args,{env,encoding:'utf8',windowsHide:true,timeout:20000});assert.equal(result.status,37,result.stderr);assert.match(result.stdout,/\/var\/lib\/native-fixture\n3311\n--plan/);

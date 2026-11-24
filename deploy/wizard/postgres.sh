@@ -47,6 +47,33 @@ postgres_peer() {
   local port=$1 database=$2; shift 2
   runuser -u postgres -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/lib/postgresql/17/bin/psql -X -w -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate --host=/var/run/postgresql --port="$port" --username=postgres --dbname="$database" "$@"
 }
+postgres_start_cluster() {
+  local name=$1 unit="postgresql@17-$1.service" log="/var/log/postgresql/postgresql-17-$1.log"
+  if systemctl start "$unit"; then return 0; fi
+  {
+    printf '\nPostgreSQL cluster startup failed: %s\n' "$name"
+    systemctl --no-pager --full status "$unit"
+    journalctl -u "$unit" -b -n 40 --no-pager
+    if [[ -f $log ]]; then
+      printf '\nRecent PostgreSQL startup log (%s):\n' "$log"
+      tail -n 40 -- "$log"
+    fi
+  } >> "$DEPLOY_LOG" 2>&1
+  fail "PostgreSQL cluster $name failed to start. Check $DEPLOY_LOG and $log. Installation can resume with the existing cluster and keys."
+}
+postgres_set_loopback() {
+  local config=$1 setting='^[[:space:]]*#?[[:space:]]*listen_addresses[[:space:]]*=' status
+  [[ -f $config && ! -L $config ]] || { fail 'Expected an ordinary PostgreSQL configuration file.'; return 1; }
+  # Older pg_conftool versions treat digits and dots as a number and leave an
+  # IPv4 literal unquoted. Replace that broken assignment on resumed installs.
+  if grep -qiE "$setting" "$config"; then
+    sed -i -E "s/$setting.*/listen_addresses = '127.0.0.1'/I" "$config"
+  else
+    status=$?
+    [[ $status == 1 ]] || return 1
+    printf "\nlisten_addresses = '127.0.0.1'\n" >> "$config"
+  fi
+}
 postgres_cluster() {
   local name=$1 port=$2 kind=$3 expected="/var/lib/postgresql/17/$1" marker="/etc/repaid/postgres-$3.identity" identity retained
   [[ $name =~ ^repaid(_restore)?_[a-f0-9]{12}$ && $port =~ ^[0-9]+$ && ( $kind == source || $kind == restore ) ]] || return 1
@@ -64,11 +91,12 @@ postgres_cluster() {
     [[ $retained == "$expected"$'\n'"$identity" ]] || { fail 'PostgreSQL cluster identity changed; original data retained.'; return 1; }
   fi
   [[ ! -L $expected && $(readlink -f "$expected") == "$expected" && ! -L /etc/postgresql/17/$name && $(readlink -f "/etc/postgresql/17/$name") == "/etc/postgresql/17/$name" ]] || { fail 'Owned PostgreSQL directories changed; no configuration was applied.'; return 1; }
-  pg_conftool 17 "$name" set listen_addresses 127.0.0.1 && pg_conftool 17 "$name" set password_encryption scram-sha-256 || return 1
+  postgres_set_loopback "/etc/postgresql/17/$name/postgresql.conf" &&
+    pg_conftool 17 "$name" set password_encryption scram-sha-256 || return 1
   # Preserve PostgreSQL durability and routine vacuum/statistics for long-lived data.
   local setting
   for setting in fsync full_page_writes synchronous_commit autovacuum track_counts; do pg_conftool 17 "$name" set "$setting" on || return 1; done
-  systemctl start "postgresql@17-$name" || return 1
+  postgres_start_cluster "$name" || return 1
   pg_ctlcluster 17 "$name" reload || return 1
   [[ $(postgres_peer "$port" postgres -Atc 'SHOW data_directory') == "$expected" ]] || { fail 'PostgreSQL port is not the owned installation cluster.'; return 1; }
 }
