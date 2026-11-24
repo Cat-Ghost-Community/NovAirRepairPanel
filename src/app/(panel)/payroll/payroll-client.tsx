@@ -3,7 +3,6 @@
 import {JalaliDatePicker} from '@/components/jalali-date-picker';
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import { useRef,useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast, Modal, Avatar,EmptyState } from "@/components/ui";
@@ -16,7 +15,7 @@ type Staff = {
   id: number; name: string; role: string; avatar_color: string;
   salary_type: string | null; fixed_monthly: number | null; percent_repair: number | null;
   percent_parts: number | null; percent_only_labor: number | null; pay_period: string | null;
-  pending_commission: number; total_deductions: number;profile_active:number|null;
+  pending_commission: number|string; total_deductions: number|string;profile_active:number|null;
 };
 type Run = { cancellable:number;source_ticket_id:number|null;ticket_number:string|null;id: number; user_name: string; period_from: string | null; period_to: string | null; base_salary: number; earned_commission: number; deductions: number; net_payable: number; paid_amount:number; status: string;effective_net:number;effective_commission:number;payable:number;recoverable:number;recovered:number;corrected:number };
 type Deduction = { id: number; user_name: string; amount: number; reason: string; date: string; notes: string | null };
@@ -25,7 +24,7 @@ const SALARY_TYPE_FA: Record<string, string> = { fixed: "ثابت", percent: "د
 const REASON_FA: Record<string, string> = { absence: "غیبت", late: "تأخیر", violation: "تخلف", mistake: "اشتباه عملیاتی", other: "سایر" };
 const RUN_STATUS_FA: Record<string, string> = { pending: "در انتظار", approved: "تأییدشده",partially_paid:"پرداخت جزئی", paid: "پرداخت‌شده", cancelled: "لغوشده" };
 
-export function PayrollClient({ staff, runs, deductions,canManage,canPay,canReview,filters,summary }: { staff: Staff[]; runs: Run[]; deductions: Deduction[];canManage:boolean;canPay:boolean;canReview:boolean;filters:PayrollQuery;summary:{count:number;payable:number;paid:number;recoverable:number} }) {
+export function PayrollClient({ staff, runs, deductions,canManage,canPay,canReview,filters,summary }: { staff: Staff[]; runs: Run[]; deductions: Deduction[];canManage:boolean;canPay:boolean;canReview:boolean;filters:PayrollQuery;summary:{count:number;payable:number|string;paid:number|string;recoverable:number|string} }) {
   const router = useRouter();
   const toast = useToast();
   const [profileFor, setProfileFor] = useState<Staff | null>(null);

@@ -2,6 +2,7 @@
 import {useRef,useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {useToast} from '@/components/ui';
+import {postFinancial} from '@/lib/financial-client';
 import {DocumentBrand,DocumentFooter} from '@/components/document-print';
 import {parsePrintSettings,PRINT_SETTING_KEYS,printSettingError,type PrintSettingKey} from '@/lib/print-settings';
 
@@ -18,8 +19,7 @@ export function PrintSettingsForm({values,name}:{values:Record<string,string>;na
  async function save(event:React.FormEvent){
   event.preventDefault();if(lock.current||invalid)return;lock.current=true;setBusy(true);setError('');
   try{
-   const response=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:form})});
-   const result=await response.json();if(!response.ok)throw Error(result.error??'تنظیمات چاپ ذخیره نشد.');toast('تنظیمات چاپ ذخیره شد.');router.refresh();
+   await postFinancial('/api/settings',{values:form});toast('تنظیمات چاپ ذخیره شد.');router.refresh();
   }catch(cause){setError(cause instanceof Error?cause.message:'ارتباط برقرار نشد؛ دوباره تلاش کنید.');}finally{lock.current=false;setBusy(false);}
  }
  return <form onSubmit={event=>void save(event)} className="space-y-5 p-5"><p className="text-sm leading-7 text-zinc-500">تنظیمات ظاهر هنگام چاپ اعمال می‌شوند؛ مبلغ، شماره و سوابق مالی اسناد تغییر نمی‌کنند. تصویر امضای ثبت‌شده همیشه حفظ و نمایش داده می‌شود. برای PDF، در پنجرهٔ چاپ «Save as PDF» را انتخاب و سربرگ و پابرگ مرورگر را خاموش کنید.</p>

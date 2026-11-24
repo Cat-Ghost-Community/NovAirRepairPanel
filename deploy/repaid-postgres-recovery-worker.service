@@ -1,0 +1,26 @@
+[Unit]
+Description=Repaid requested PostgreSQL recovery operation; no live activation
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=repaid
+Group=repaid
+WorkingDirectory=/opt/repaid
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/repaid/repaid.env
+EnvironmentFile=-/etc/repaid/backup.env
+EnvironmentFile=/etc/repaid/postgres-backup.env
+EnvironmentFile=-/etc/repaid/postgres-restore.env
+EnvironmentFile=/etc/repaid/postgres-recovery-worker.env
+ExecStart=/usr/bin/node /opt/repaid/.database-tools/postgres-recovery-worker.cjs --once
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/repaid/postgres-recovery /var/lib/repaid/postgres-restores
+TimeoutStartSec=2h
+StandardOutput=journal
+StandardError=journal

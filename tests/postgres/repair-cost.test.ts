@@ -51,7 +51,11 @@ before(async()=>{
  await db.query(`INSERT INTO ${t('invoices')}(id,number,type,customer_id,ticket_id,branch_id,status,subtotal,total) VALUES(2,'RETIRED-RC105','repair',1,105,1,'issued',100,100)`);
  const retired=JSON.stringify({document:{id:2,type:'repair',customer_id:1,supplier_id:null,branch_id:1,ticket_id:105,sale_id:null,purchase_order_id:null,status:'issued',subtotal:100,discount:0,tax:0,total:100},lines:[],bank_evidence:[],repair_cost_lines:[],control_amount:51,currency:'IRR',policy:'review_required',branch_basis:'source_document',quantity_format:'decimal_text_v1'});
  await db.query(`INSERT INTO ${t('accounting_events')}(event_key,source_type,source_id,branch_id,event_type,payload_json,payload_hash,actor_id) VALUES('invoice:2:repair_cost_recognition','invoice','2',1,'repair_cost_recognition',$1,$2,1)`,[retired,createHash('sha256').update(retired).digest('hex')]);
- const original=(await db.query(`SELECT * FROM ${t('inventory_movements')} ORDER BY id`)).rows;await applyPostgresMigrations(db,schema);assert.deepEqual((await db.query(`SELECT * FROM ${t('inventory_movements')} ORDER BY id`)).rows,original);
+ const original=(await db.query(`SELECT * FROM ${t('inventory_movements')} ORDER BY id`)).rows;await applyPostgresMigrations(db,schema);
+ const upgraded=(await db.query(`SELECT * FROM ${t('inventory_movements')} ORDER BY id`)).rows;
+ assert.deepEqual(Object.keys(upgraded[0]).filter(key=>!Object.hasOwn(original[0],key)),['native_pos_transaction_id']);
+ assert(upgraded.every(row=>row.native_pos_transaction_id===null),'Historical movements must not acquire invented native POS provenance');
+ assert.deepEqual(upgraded.map(row=>Object.fromEntries(Object.keys(original[0]).map(key=>[key,row[key]]))),original,'Every original source field and row must remain byte-for-byte identical');
  await db.query(`SELECT setval(pg_get_serial_sequence($1,'id'),(SELECT MAX(id) FROM ${t('invoices')}),true)`,[schema+'.invoices']);
  await db.query(`SELECT setval(pg_get_serial_sequence($1,'id'),(SELECT MAX(id) FROM ${t('invoice_items')}),true)`,[schema+'.invoice_items']);
  await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,1,$2)`,[postgresSessionDigest(owner),new Date(Date.now()+3600000).toISOString()]);

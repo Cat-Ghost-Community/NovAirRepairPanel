@@ -10,10 +10,10 @@ import { rial } from '@/lib/money';
 type Account={code:string;name:string};
 type Line={account_code:string;debit:string;credit:string;detail:string};
 type StoredLine={account_code:string;debit?:number;credit?:number;customer_id?:number;supplier_id?:number;employee_id?:number;part_id?:number;bank_account_id?:number};
-type Document={id:number;mode:string;cutover_date:string;memo:string;status:string;proposed_by:number;lines_json:string;controls_json:string;evidence_json:string;backup_hash:string|null;journal_id:number|null};
+type Document={id:number;mode:string;cutover_date:string;memo:string;status:string;rehearsal_state?:string|null;proposed_by:number;lines_json:string;controls_json:string;evidence_json:string;backup_hash:string|null;journal_id:number|null};
 type Policy={id:number;kind:string;effective_date:string;reason:string;status:string;proposed_by:number;min_event_id:number|null};
-type Setup={branch_id:number;actor_id:number;control_codes:string[];openings:Document[];policies:Policy[];templates:Record<string,{name:string;debit:string;credit:string;effect:string}>};
-const statusNames:Record<string,string>={proposed:'در انتظار تأیید مستقل',approved:'تأییدشده',disabled:'غیرفعال',rehearsed:'بازآزمایی موفق',posted:'اجراشده',rejected:'ردشده'};
+type Setup={opening_state?:string;branch_id:number;actor_id:number;control_codes:string[];openings:Document[];policies:Policy[];templates:Record<string,{name:string;debit:string;credit:string;effect:string}>};
+const statusNames:Record<string,string>={proposed:'در انتظار تأیید مستقل',approved:'تأییدشده',disabled:'غیرفعال',rehearsed:'بازآزمایی موفق',posted:'اجراشده',rejected:'ردشده',queued:'در صف',running:'در حال اجرا',completed:'بازآزمایی موفق',needs_review:'نیازمند بررسی اپراتور',reviewed:'بررسی‌شده',cancelled:'لغوشده'};
 const detailKey=(code:string)=>['1100','2010'].includes(code)?'customer_id':code==='2000'?'supplier_id':code==='2030'?'employee_id':code==='1110'?'part_id':code==='1020'?'bank_account_id':null;
 const detailLabel=(code:string)=>['1100','2010'].includes(code)?'شناسهٔ مشتری':code==='2000'?'شناسهٔ تأمین‌کننده':code==='2030'?'شناسهٔ کارمند':code==='1110'?'شناسهٔ کالا':code==='1020'?'شناسهٔ حساب بانکی':'تفصیلی لازم نیست';
 const blankLine=():Line=>({account_code:'',debit:'',credit:'',detail:''});
@@ -24,8 +24,11 @@ export function AccountingSetup({branch,accounts,onChanged}:{branch:number;accou
  const [mode,setMode]=useState('legacy'),[date,setDate]=useState(today),[memo,setMemo]=useState(''),[evidence,setEvidence]=useState(''),[zero,setZero]=useState(false);
  const [lines,setLines]=useState<Line[]>([blankLine(),blankLine()]),[controls,setControls]=useState<Record<string,{balance:string;reference:string}>>({});
  const [kind,setKind]=useState('cash_advance_v1'),[policyDate,setPolicyDate]=useState(today),[reason,setReason]=useState(''),[confirm,setConfirm]=useState<number|null>(null);
+ const [rejectionReasons,setRejectionReasons]=useState<Record<number,string>>({});
  const loadKey=branch+':'+reload,loading=loadedKey!==loadKey;
  useEffect(()=>{const controller=new AbortController();void(async()=>{try{const response=await fetch(`/api/accounting?view=setup&branch_id=${branch}`,{signal:controller.signal,cache:'no-store'});const result=await response.json();if(!response.ok)throw new Error(result.error);if(!controller.signal.aborted){setData(result);setError('');}}catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'دریافت اطلاعات انجام نشد.');}finally{if(!controller.signal.aborted)setLoadedKey(loadKey);}})();return()=>controller.abort();},[branch,reload,loadKey]);
+ const polling=!error&&data?.openings.some(doc=>['queued','running'].includes(doc.rehearsal_state??''));
+ useEffect(()=>{if(!polling)return;const timer=setInterval(()=>setReload(value=>value+1),5000);return()=>clearInterval(timer);},[polling]);
  const act=async(body:unknown)=>{if(busy)return;setBusy(true);setError('');try{await postFinancial('/api/accounting',body);toast('عملیات ثبت شد');setConfirm(null);setReload(n=>n+1);onChanged();}catch(e){setError(e instanceof Error?e.message:'عملیات انجام نشد؛ دوباره تلاش کنید.');}finally{setBusy(false);}};
  const submitOpening=()=>{try{const parsed=mode==='new_business'&&zero?[]:lines.map(l=>{const key=detailKey(l.account_code);return {account_code:l.account_code,debit:rial(toEnDigits(l.debit||'0')),credit:rial(toEnDigits(l.credit||'0')),...(key?{[key]:Number(toEnDigits(l.detail))}:{})};});
   const parsedControls=data!.control_codes.map(code=>({account_code:code,balance:signed(controls[code]?.balance??''),reference:controls[code]?.reference??''}));
@@ -47,9 +50,11 @@ export function AccountingSetup({branch,accounts,onChanged}:{branch:number;accou
     {doc.backup_hash&&<p className="text-sm break-all">پشتیبان و بازیابی بررسی شد؛ اثر انگشت: <bdi>{doc.backup_hash}</bdi></p>}
     <div className="flex flex-wrap gap-2">
      {doc.status==='proposed'&&<><button className="btn-primary" disabled={busy||doc.proposed_by===data.actor_id} onClick={()=>void act({action:'approve_opening',id:doc.id})}>تأیید مستقل افتتاحیه</button><button className="btn-secondary" disabled={busy||doc.proposed_by===data.actor_id} onClick={()=>void act({action:'reject_opening',id:doc.id})}>رد پیشنهاد</button></>}
-     {doc.status==='approved'&&<button className="btn-secondary" disabled={busy} onClick={()=>void act({action:'rehearse_opening',id:doc.id})}>{busy?'در حال بررسی…':'پشتیبان و بازآزمایی'}</button>}
-     {doc.status==='rehearsed'&&<button className="btn-primary" disabled={busy} onClick={()=>setConfirm(doc.id)}>بررسی اجرای نهایی</button>}
+     {doc.status==='approved'&&doc.rehearsal_state&&<p role="status">{statusNames[doc.rehearsal_state]??doc.rehearsal_state}</p>}
+     {doc.status==='approved'&&!['queued','running','needs_review','completed'].includes(doc.rehearsal_state??'')&&<button className="btn-secondary" disabled={busy} onClick={()=>void act({action:'rehearse_opening',id:doc.id})}>{busy?'در حال بررسی…':'پشتیبان و بازآزمایی'}</button>}
+     {(doc.status==='rehearsed'&&data.opening_state!=='native_encrypted_restore_required'||doc.status==='approved'&&doc.rehearsal_state==='completed')&&<button className="btn-primary" disabled={busy} onClick={()=>setConfirm(doc.id)}>بررسی اجرای نهایی</button>}
     </div>
+    {['approved','rehearsed'].includes(doc.status)&&doc.proposed_by!==data.actor_id&&<details><summary className="cursor-pointer">رد تأیید و ثبت دلیل</summary><div className="space-y-2 mt-2"><label className="label" htmlFor={`opening-rejection-${doc.id}`}>دلیل مستند رد تأیید</label><textarea className="input" id={`opening-rejection-${doc.id}`} maxLength={1000} disabled={busy} value={rejectionReasons[doc.id]??''} onChange={event=>setRejectionReasons(values=>({...values,[doc.id]:event.target.value}))}/><button className="btn-secondary" disabled={busy||(rejectionReasons[doc.id]??'').trim().length<10} onClick={()=>void act({action:'reject_opening',id:doc.id,reason:rejectionReasons[doc.id]})}>ثبت رد تأیید</button></div></details>}
     {confirm===doc.id&&<div className="space-y-2" role="group" aria-label="تأیید اجرای افتتاحیه"><p>این کار ماندهٔ افتتاحیه را قطعی می‌کند و منابع قبلی شعبه را پوشش می‌دهد. تأیید کنید مدارک بررسی شده‌اند.</p><div className="flex flex-wrap gap-2"><button className="btn-primary" disabled={busy} onClick={()=>void act({action:'apply_opening',id:doc.id,confirm:true})}>تأیید و اجرای افتتاحیه</button><button className="btn-ghost" disabled={busy} onClick={()=>setConfirm(null)}>انصراف</button></div></div>}
     {doc.status==='proposed'&&doc.proposed_by===data.actor_id&&<p className="text-sm text-zinc-500">تأیید با حساب شخص دیگری انجام شود.</p>}
    </article>)}

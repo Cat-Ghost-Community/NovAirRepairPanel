@@ -1,25 +1,23 @@
-import { panelReport } from "@/lib/panel-report";
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {postgresPanelReport} from '@/lib/db/pg-panel-report';
+
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { requirePageAccess } from "@/lib/page-access";
 import { toFaDigits, fmtMoney } from "@/lib/format";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { statusFa } from "@/lib/status-fa";
-import { getSessionByToken, canUser } from "@/lib/auth";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requirePageAccess("/reports");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "reports.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-  const {days,repairsByStatus,byBrand,byTech,topParts,revenue,expenses,repairCount,avgTat,estimates,newCustomers,warrantyClaims,unclaimed} = panelReport(db,activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value),sp.days);
+  const session=await requirePageAccess('/reports'),cookieStore=await cookies(),sp=await searchParams,app=(await readyApplicationPostgres());
+  const branch=(await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value));
+  const report=(await postgresPanelReport(app.database,app.schema,cookieStore.get('repaid_session')?.value,branch,sp.days));
+  const {days,repairsByStatus,byBrand,byTech,topParts,revenue,expenses,repairCount,avgTat,estimates,newCustomers,warrantyClaims,unclaimed}=report;
 
   const maxStatus = Math.max(...repairsByStatus.map((r: any) => r.c), 1);
   const maxBrand = Math.max(...byBrand.map((r: any) => r.c), 1);

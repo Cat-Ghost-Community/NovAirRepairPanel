@@ -13,9 +13,10 @@ import { boardHref, type BoardView } from "@/lib/board-shared";
 import { workflowError } from "@/lib/repair-workflow-shared";
 
 type Card = {
-  id:number;number:string;priority:string;problem:string|null;estimated_completion:string|null;
-  status_id:number;status_name:string;brand:string;model:string;first_name:string;last_name:string;
-  technician_id:number|null;technician2_id:number|null;tech_name:string|null;branch_name:string|null;balance:number;is_warranty:number;
+  work_version?:number;
+  id:number;number:string;priority:string|null;problem:string|null;estimated_completion:string|null;
+  status_id:number;status_name:string;brand:string|null;model:string|null;first_name:string|null;last_name:string|null;
+  technician_id:number|null;technician2_id:number|null;tech_name:string|null;branch_name:string|null;balance:number|null;is_warranty:number|null;
 };
 type Col={id:number;name:string;color:string;is_open:number;allowed_next:string[];total:number};
 type Props={statuses:Col[];tickets:Card[];canMove:boolean;workerId?:number;view:BoardView;compact:boolean;activeStatus:string;query:Record<string,string|undefined>};
@@ -41,10 +42,10 @@ export function BoardClient({statuses,tickets,canMove,workerId,view,compact,acti
  const commit=async()=>{
   if(!pending||lock.current)return;lock.current=true;setBusy(true);setError(null);
   try{
-   const response=await fetch(`/api/repairs/${pending.card.id}/status`,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':pending.key},body:JSON.stringify({status:pending.status.name,note})});
+   const response=await fetch(`/api/repairs/${pending.card.id}/status`,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':pending.key},body:JSON.stringify({status:pending.status.name,note,...(pending.card.work_version===undefined?{}:{expected_work_version:pending.card.work_version})})});
    const data=await response.json().catch(()=>null);
    if(!response.ok||data?.ok!==true)throw new Error(data?.error??'تغییر وضعیت تأیید نشد؛ دوباره تلاش کنید.');
-   setItems(prev=>prev.map(t=>t.id===pending.card.id?{...t,status_id:pending.status.id,status_name:pending.status.name}:t));
+   setItems(prev=>prev.map(t=>t.id===pending.card.id?{...t,status_id:pending.status.id,status_name:pending.status.name,work_version:data.work_version??t.work_version}:t));
    toast(`وضعیت ${pending.card.number} به «${statusFa(pending.status.name)}» تغییر کرد.`);setPending(null);router.refresh();
   }catch(e){setError(workflowError(e,'ارتباط برقرار نشد؛ وضعیت را بررسی و با همین درخواست دوباره تلاش کنید.'));}
   finally{lock.current=false;setBusy(false);}
@@ -56,9 +57,9 @@ export function BoardClient({statuses,tickets,canMove,workerId,view,compact,acti
   onDragStart={event=>{setDragId(card.id);event.dataTransfer.setData('text/plain',String(card.id));event.dataTransfer.effectAllowed='move';}}
   onDragEnd={()=>{setDragId(null);setOverCol(null);}}
   className={`min-w-0 ${list?'grid items-center gap-3 border-b border-zinc-100 p-4 last:border-b-0 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(160px,.9fr)] dark:border-zinc-800':'card '+(compact?'p-3':'p-4')} ${view==='board'&&allowed(card)?'cursor-grab active:cursor-grabbing':''} ${dragId===card.id?'opacity-40':''}`}>
-   <div className="min-w-0"><div className="flex flex-wrap items-center justify-between gap-2"><Link href={`/repairs/${card.id}`} className="font-mono text-xs font-bold text-brand-600 hover:underline">{card.number}</Link><PriorityBadge p={card.priority} /></div><Link href={`/repairs/${card.id}`} className="mt-2 block break-words text-sm font-semibold hover:text-brand-600">{card.brand} {card.model}</Link>{!list&&!compact&&card.problem&&<p className="mt-2 line-clamp-2 break-words text-xs leading-6 text-zinc-500">{card.problem}</p>}</div>
+   <div className="min-w-0"><div className="flex flex-wrap items-center justify-between gap-2"><Link href={`/repairs/${card.id}`} className="font-mono text-xs font-bold text-brand-600 hover:underline">{card.number}</Link><PriorityBadge p={card.priority??''} /></div><Link href={`/repairs/${card.id}`} className="mt-2 block break-words text-sm font-semibold hover:text-brand-600">{card.brand} {card.model}</Link>{!list&&!compact&&card.problem&&<p className="mt-2 line-clamp-2 break-words text-xs leading-6 text-zinc-500">{card.problem}</p>}</div>
    <p className={`${list?'':'mt-1'} truncate text-xs text-zinc-500`}>{card.first_name} {card.last_name}</p>
-   <div className={`${list?'':'mt-3'} flex flex-wrap items-center gap-1.5`}><span className="chip max-w-full break-words whitespace-normal"><Icon name="user" size={12} />{card.tech_name||'ارجاع‌نشده'}</span>{card.branch_name&&<span className="max-w-full break-words text-[11px] text-zinc-500">{card.branch_name}</span>}{!!card.is_warranty&&<span className="badge-purple">گارانتی</span>}{card.balance>0&&<span className="badge-amber max-w-full break-words whitespace-normal">مانده {fmtMoney(card.balance)}</span>}</div>
+   <div className={`${list?'':'mt-3'} flex flex-wrap items-center gap-1.5`}><span className="chip max-w-full break-words whitespace-normal"><Icon name="user" size={12} />{card.tech_name||'ارجاع‌نشده'}</span>{card.branch_name&&<span className="max-w-full break-words text-[11px] text-zinc-500">{card.branch_name}</span>}{!!card.is_warranty&&<span className="badge-purple">گارانتی</span>}{card.balance!=null&&card.balance>0&&<span className="badge-amber max-w-full break-words whitespace-normal">مانده {fmtMoney(card.balance)}</span>}</div>
    <div className={list?'min-w-0':`mt-3 border-t border-zinc-100 pt-3 dark:border-zinc-800`}>{statusPicker(card)}</div>
  </article>;
  return <div className="min-w-0 space-y-4" aria-busy={busy||refreshing}>

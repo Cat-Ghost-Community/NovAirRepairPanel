@@ -1,7 +1,7 @@
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
 import {requirePageAccess} from '@/lib/page-access';
-import {postgresIntegration} from '@/lib/db/pg-integration-config';
+
 import {postgresShellState} from '@/lib/db/pg-shell';
 import {hasPerm} from '@/lib/perms-shared';
 import {RepairWorkflowSettings} from '../repair-workflow-settings';
@@ -12,7 +12,7 @@ export const dynamic='force-dynamic';
 /** The other settings panels remain unavailable in the isolated PostgreSQL
  * profile until their own persistence boundaries are migrated. */
 export default async function RepairWorkflowPage(){
- if(!postgresIntegration())redirect('/settings#repair-routing');
+
  await requirePageAccess('/settings/repair-workflow');
  const store=await cookies(),state=await postgresShellState(store.get('repaid_session')?.value,store.get('repaid_branch')?.value);
  if(!state.session)redirect('/login');

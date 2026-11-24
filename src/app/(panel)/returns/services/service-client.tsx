@@ -1,7 +1,7 @@
 "use client";
 import Link from 'next/link';import {useState} from 'react';import {EmptyState,Modal,useToast} from '@/components/ui';
 import {useFinancialResource} from '@/lib/use-financial-resource';import {postFinancial} from '@/lib/financial-client';import {moneyInputRial} from '@/lib/money';
-import {fmtMoney,toFaDigits,toEnDigits,getCurrencyUnit,todayISO} from '@/lib/format';
+import { fmtMoney, toEnDigits, getCurrencyUnit, todayISO } from '@/lib/format';
 type Note={id:number;number:string;amount:number;status:string;reason:string;evidence_reference:string;requested_by:number;approved_by:number|null;return_id:number;reversal_id:number|null};
 type Detail={invoice:{id:number;number:string;original_total:number;credit_total:number;total:number;paid:number};items:{id:number;name:string;total:number;credited:number}[];hasMore:boolean;notes:Note[];historyMore:boolean;actor_id:number};
 const statuses:Record<string,string>={draft:'در انتظار تصمیم مستقل',approved:'تأییدشده؛ ثبت مالی نشده',posted:'ثبت‌شده در دفترکل',reversed:'برگشت‌شده',void:'ردشده'};

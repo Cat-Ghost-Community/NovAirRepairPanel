@@ -2,7 +2,7 @@
 
 Next.js, React, TypeScript and Tailwind. Persian RTL, branch controls, repair workflows, inventory and accounting.
 
-> **Linux deployment only.** Windows/demo launchers are retired. The installer is verified separately from commercial readiness: outstanding financial/PostgreSQL release gates still apply. Overall product status remains **NOT READY FOR PRODUCTION**. See [release status](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/blob/8f713549ba7584edb301f31082b111a44ca8c901/FINAL_REPORT.md).
+> **Linux deployment only. PostgreSQL is the sole application database.** Installation, encrypted recovery and production activation must be verified on the intended isolated Linux host before serving real branches. Local tests do not certify that host.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ Next.js, React, TypeScript and Tailwind. Persian RTL, branch controls, repair wo
 | Architecture | x64 or arm64 |
 | Node.js | **24.x**; wizard provisions checksum-verified **24.16.0** when needed |
 | npm | Matching npm supplied with the selected Node runtime |
-| Database | Built-in Node SQLite on durable local storage; production PostgreSQL migration remains gated |
+| Database | PostgreSQL **17**; native asynchronous services, versioned migrations and separate application/migration/recovery roles |
 | Memory | Minimum **3 GiB RAM + swap** for builds; **4 GiB RAM recommended** |
 | Disk | Minimum **12 GiB free**, plus business data and retained backups |
 | Access | Root/sudo, repository access, package/Node download access during preparation |
@@ -83,8 +83,9 @@ Without a terminal, missing credentials fail explicitly; no hidden prompt or def
 | Required packages/runtime | Git, curl, OpenSSL, Nginx, Certbot, build tools; verified Node24 |
 | Application | `/opt/repaid/releases/COMMIT-SUFFIX`, atomic `/opt/repaid/current` link |
 | Build isolation | Separate unprivileged builder; no production secrets/data in builds |
-| Private database/attachments | `/var/lib/repaid` |
-| Encrypted recovery sets | `/var/backups/repaid` |
+| Database | Two separately owned PostgreSQL 17 clusters for the application and isolated restore trials |
+| Private attachments/recovery work | `/var/lib/repaid` |
+| Encrypted recovery repository | `/var/backups/repaid`; configure and verify an independent off-host copy |
 | Site configuration | `/etc/repaid/server.conf` |
 | App/backup secrets | `/etc/repaid/repaid.env`, `/etc/repaid/backup.env` |
 | Process supervision | `repaid.service`, one loopback listener behind Nginx |
@@ -93,7 +94,7 @@ Without a terminal, missing credentials fail explicitly; no hidden prompt or def
 | Management command | `/usr/local/bin/repaid` |
 | Private deployment log | `/var/log/repaid/deploy.log` |
 
-Protect encryption and backup keys with separate recovery custody. A same-disk backup does **not** prove off-host recovery.
+Preserve the original application key, `/etc/repaid/postgres-installation.json`, the restic password file and all private role environments under separate recovery custody. A same-disk backup does **not** prove off-host recovery.
 
 ## 3. Domain/IP and unattended setup
 
@@ -160,7 +161,7 @@ sudo repaid --backups
 sudo repaid --backup-interval 30
 ```
 
-Recovery Center creates encrypted database-plus-attachment sets, verifies current/retained sets, shows schedules/logs and restores to a **new offline directory**. It never activates restored data over the live business. Review integrity, keys and financial reconciliation before a separately approved cutover.
+Recovery Center stores encrypted native PostgreSQL dumps, immutable attachment objects and the original application key in a restic repository. It checks freshness and repository data, runs isolated restore trials on the recovery cluster, and offers a separate controlled promotion operation. Promotion retains the original database, journals exact private configuration changes, and fences the source at publication. Interrupted promotion can resume or restore its original configuration before publication; publication closes automatic rollback.
 
 Intervals are 5-60 minutes, compatible with the existing two-hour freshness gate. Updates refuse to kill active backup jobs. Configure verified second-copy/off-host storage using the real backup settings; the wizard does not invent a remote destination.
 
@@ -190,7 +191,7 @@ sudo repaid --clean-reinstall
 sudo repaid --reinstall-recover   # interrupted reset only
 ```
 
-**This resets ACTIVE business data, users and sessions.** First, a complete encrypted snapshot is verified and restoration rehearsed. The original database/attachments are retained in a root-only sibling archive. A fresh database/new owner is initialized and independently backed up before reopening access. Infrastructure secrets/TLS remain intact so historical recovery stays possible.
+**This resets ACTIVE business data, users and sessions.** First, a complete encrypted snapshot is verified and restoration rehearsed. The original database and attachments remain intact. A fresh database on the other owned cluster and a new private object directory receive the new owner; the replacement is independently backed up before reopening access. Infrastructure secrets/TLS remain intact so historical recovery stays possible.
 
 This is **not secure erasure**, deletion of financial evidence or a PostgreSQL database/role drop. Archives are never automatically deleted. Mounted, symlinked, overlapping or unsupported data layouts are blocked and need a reviewed migration.
 
@@ -201,7 +202,7 @@ sudo REPAID_REINSTALL_CONFIRM='WIPE https://repairs.example.com' \
   REPAID_OWNER_FILE=/root/new-owner.json repaid --clean-reinstall
 ```
 
-Failed initialization restores the retained original when safe. A power interruption/SIGKILL leaves `/etc/repaid/reinstall.json`; review and use `--reinstall-recover` with exact `RECOVER https://SITE` confirmation. Unknown configuration/data changes block recovery rather than overwriting evidence. Ordinary code rollback cannot undo a successful reset.
+Failed initialization retains the original database and keys. A prepared native promotion has a generation-bound private journal; use Recovery Center or `--reinstall-recover` to inspect and explicitly resume or restore the original configuration. Changed custody files block publication rather than overwriting evidence. Ordinary code rollback cannot undo a published reset.
 
 Do not automatically retry a clean reset after an uncertain result. Inspect its journal/retained evidence first; each explicitly confirmed reset is a new operation.
 
@@ -238,26 +239,16 @@ Changing installed persistent paths, encryption/backup keys or the database engi
 ```bash
 npm ci
 npm run typecheck
-npm test
+npm run test:unit
 npm run build
 npm run check:network
-# Disposable fixtures only, never production credentials/data:
-npm run test:network
+# Configure REPAID_PG_TEST_ADMIN_URL for a dedicated disposable PostgreSQL service.
+# Never use production credentials or customer databases for these commands.
 npm run test:postgres
 npm run test:postgres:http
 ```
 
-Exact evidence/limitations: [wizard report](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/blob/8f713549ba7584edb301f31082b111a44ca8c901/WIZARD_IMPLEMENTATION_REPORT.md). Also see [deployment/recovery](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/blob/8f713549ba7584edb301f31082b111a44ca8c901/DEPLOYMENT.md), [architecture](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/blob/8f713549ba7584edb301f31082b111a44ca8c901/ARCHITECTURE.md), [financial rules](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/blob/8f713549ba7584edb301f31082b111a44ca8c901/FINANCIAL_RULES.md), [PostgreSQL migration](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/blob/8f713549ba7584edb301f31082b111a44ca8c901/POSTGRES_MIGRATION_MASTER_TRACKER.md) and [network isolation](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/blob/8f713549ba7584edb301f31082b111a44ca8c901/docs/network-independence/TEST_REPORT.md). Synthetic test approvals never authorize disputed historical financial corrections.
-
-## Latest wizard verification
-
-Wizard **1.3.0**, source `dd4b5b029a5f056e2cd03b80feeaebeff2f55ea0`:
-
-- [Application/PostgreSQL and Linux installer checks](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/actions/runs/42334758550): 469 application tests, 215 native PostgreSQL tests, 48 HTTP/browser acceptance groups; typecheck/build, real install/update/rollback and recovery passed. Lint has 120 existing warnings, zero errors; dependency audit reported zero vulnerabilities at execution time.
-- [Extended wizard lifecycle](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/actions/runs/42334758597): eight acceptance groups passed, including real-terminal hidden-token entry, public/private HTTP Git, credential reuse/permissions/cleanup, cancellation, unattended denial, protected reset, encrypted recovery, test-CA HTTP-01 issuance/renewal and unavailable-CA rollback.
-- [Network isolation](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/actions/runs/42334758567) passed.
-
-These checks used disposable CI hosts and synthetic accounts. No customer data or production services were changed. They do not certify the actual production host or remove the product release blockers above.
+`npm test` runs both unit and native PostgreSQL suites and therefore requires the isolated test service. The native runner creates a randomized disposable database and removes it after the run. HTTP/browser acceptance builds and starts the real application against independent fixtures; it requires an installed Chromium browser when browser checks are enabled.
 
 ## Device types, registration fields and greetings
 
@@ -269,12 +260,6 @@ The company owner can open **Settings → Device types** (`/settings#devices`) o
 - Empty Devices filters are hidden using the current user's branch scope. Registering a device makes its category available automatically. The company manager can still select all branches.
 - Dashboard greetings and its calendar date use `Asia/Tehran`. The greeting updates while the dashboard remains open: morning 05:00–11:59, afternoon 12:00–16:59, evening 17:00–19:59 and night 20:00–04:59.
 
-Configuration uses audited, versioned settings. Simultaneous edits are rejected rather than overwriting another administrator's changes. Refresh an open registration form after its definition changes. The native PostgreSQL implementation includes forward migration **10**, preserving migration 1–9 checksums and reviewed ownership/merge guards; the existing application-wide PostgreSQL release gate remains in place. No production migration or cutover is performed by this repository update.
+Configuration uses audited, versioned settings. Simultaneous edits are rejected rather than overwriting another administrator's changes. Refresh an open registration form after its definition changes. The native schema uses **43** versioned migrations. Earlier migration identities remain frozen; schema upgrades, installation and restore promotion use administrative identities distinct from the web role.
 
-Verified source `1d724c6`:
-
-- [Application and PostgreSQL acceptance](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/actions/runs/42426989206): 480 application tests, 222 native PostgreSQL tests, 49 HTTP/browser acceptance groups, type checking, production build and Linux installation/update/recovery passed. Lint: zero errors, 119 remaining warnings.
-- [Network-isolated acceptance](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/actions/runs/42426989198): 24 groups passed, including real catalog editing, required registration fields, filter reappearance, retirement/history, Tehran greeting, appointment device selection and mobile layout.
-- [Extended Linux wizard acceptance](https://github.com/Cat-Ghost-Community/NovAirRepairPanel/actions/runs/42426989233): eight lifecycle groups passed.
-
-These results use disposable databases and synthetic accounts. They do not certify production infrastructure, authorize historical-data corrections or remove the existing commercial release gates.
+Final Linux installation, off-host recovery and production acceptance require the intended isolated server and original private custody files.

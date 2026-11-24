@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 
-/** Shared real browser journey, used against disposable SQLite and PostgreSQL. */
+/** Shared real browser journey, used against disposable historical local storage and PostgreSQL. */
 async function deviceCatalogBrowserAcceptance({page,origin,customerId,check,includeReception=true}){
  const api=async(path,method='GET',data)=>page.context().request.fetch(origin+path,{method,headers:{Origin:origin,...(method==='POST'?{'Idempotency-Key':crypto.randomUUID()}:{})},...(data?{data}:{}),failOnStatusCode:false});
  const save=async()=>{const response=page.waitForResponse(r=>r.url()===origin+'/api/device-types'&&r.request().method()==='PUT');await page.getByRole('button',{name:'ذخیره انواع دستگاه',exact:true}).click();const result=await response;assert.equal(result.status(),200,await result.text());return result.json();};

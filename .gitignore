@@ -60,8 +60,6 @@ next-env.d.ts
 *.db
 *.db-wal
 *.db-shm
-*.sqlite
-*.sqlite3
 *.rpbak
 *.rpset/
 *.key

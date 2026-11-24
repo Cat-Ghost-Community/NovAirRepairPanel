@@ -1,0 +1,6 @@
+import {postgresRelation} from './postgres-auth';
+
+// Frozen M31 evidence contract. Later changes require a forward migration.
+export const ESTIMATE_CONSENT_V1='مبلغ و مفاد برآورد را خوانده‌ام و ثبت این امضا همراه با تأیید برآورد را می‌پذیرم.';
+export function estimateQuoteEvidence(schema:string,estimate:string){const q=(table:string)=>postgresRelation(schema,table);return `(SELECT COALESCE(jsonb_agg(jsonb_build_object('kind',kind,'ref_id',ref_id,'name',name,'qty',qty,'unit_price',unit_price,'total',total) ORDER BY id),'[]'::jsonb) FROM ${q('estimate_items')} WHERE estimate_id=${estimate})`;}
+export function repairQuoteEvidence(schema:string,ticket:string){const q=(table:string)=>postgresRelation(schema,table);return `(SELECT COALESCE(jsonb_agg(jsonb_build_object('kind',kind,'ref_id',ref_id,'name',name,'qty',qty,'unit_price',unit_price,'total',total) ORDER BY position,id),'[]'::jsonb) FROM (SELECT 0 position,id,kind,ref_id,name,qty,unit_price,round(qty::numeric*unit_price) total FROM ${q('ticket_items')} WHERE ticket_id=${ticket} UNION ALL SELECT 1,0,'fee',NULL,'هزینه عیب‌یابی',1,diagnostic_fee,diagnostic_fee FROM ${q('repair_tickets')} WHERE id=${ticket} AND diagnostic_fee>0) source)`;}

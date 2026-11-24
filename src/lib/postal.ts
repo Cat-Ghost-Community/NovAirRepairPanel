@@ -1,4 +1,5 @@
-import { getSetting } from "@/lib/repair";
+import {createHash} from 'node:crypto';
+
 import { assertOutboundUrl } from "./outbound";
 
 /**
@@ -42,16 +43,16 @@ function extractEvents(data: any): PostalEvent[] {
     .filter((e) => e.title);
 }
 
-export async function fetchPostalEvents(code: string): Promise<PostalEvent[]> {
+export async function fetchPostalEventsWithSettings(code: string,custom:string): Promise<PostalEvent[]> {
   const clean = String(code ?? "").trim();
   if (!clean) return [];
 
-  const hit = cache.get(clean);
+  const cacheKey=createHash('sha256').update(custom).update('\0').update(clean).digest('hex');
+  const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.t < CACHE_MS) return hit.events ?? [];
 
   const endpoints: string[] = [];
   // endpoint سفارشی از تنظیمات (مثلاً وب‌سرویس apieco با کلید)
-  const custom = getSetting("postal_api_url", "");
   if (custom) endpoints.push(custom.replace("{code}", encodeURIComponent(clean)));
   endpoints.push(
     `https://tracking.post.ir/api/v1/track/${encodeURIComponent(clean)}`,
@@ -79,11 +80,11 @@ export async function fetchPostalEvents(code: string): Promise<PostalEvent[]> {
 
   for (const a of attempts) {
     if (a.status === "fulfilled") {
-      cache.set(clean, { t: Date.now(), events: a.value });
+      cache.set(cacheKey, { t: Date.now(), events: a.value });
       return a.value;
     }
   }
 
-  cache.set(clean, { t: Date.now(), events: null });
+  cache.set(cacheKey, { t: Date.now(), events: null });
   return [];
 }

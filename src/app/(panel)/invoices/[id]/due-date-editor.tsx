@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui";
 import { JalaliDatePicker } from "@/components/jalali-date-picker";
+import {postFinancial} from '@/lib/financial-client';
 
 /** ویرایش موعد تسویه فاکتور با تقویم جلالی */
 export function DueDateEditor({ invoiceId, current }: { invoiceId: number; current: string | null }) {
@@ -14,15 +15,10 @@ export function DueDateEditor({ invoiceId, current }: { invoiceId: number; curre
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
+    if(busy)return;
     setBusy(true);
     try {
-      const res = await fetch("/api/invoices", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: invoiceId, due_date: date || null }),
-      });
-      const d = await res.json();
-      if (!res.ok || d.error) throw new Error(d.error ?? "خطا");
+      await postFinancial('/api/invoices',{id:invoiceId,due_date:date||null},'PATCH');
       toast("موعد تسویه به‌روزرسانی شد");
       setOpen(false);
       router.refresh();

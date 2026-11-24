@@ -1,21 +1,21 @@
-import {readDeviceCatalog} from '@/lib/device-catalog-store';
+
 import {deviceTypeLabel,customDeviceSpecs,DEVICE_COLUMNS} from '@/lib/device-catalog';
-import {repairReadAssignedOnly} from '@/lib/repair-workflow';
+
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtDate, toFaDigits } from "@/lib/format";
 import { StatusBadge } from "@/components/ui";
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { cookies } from "next/headers";
-import {postgresIntegration} from '@/lib/db/pg-integration-config';
+
 import {readyApplicationPostgres} from '@/lib/db/pg-application';
 import {postgresShellState} from '@/lib/db/pg-shell';
 import {PostgresDevicesRepository} from '@/lib/db/pg-operational-profiles';
 import {HttpError} from '@/lib/http-error';
 import {DeviceEditor} from '@/components/device-editor';
-import {canUser} from '@/lib/auth';
+
 import {hasPerm} from '@/lib/perms-shared';
 import {Pagination} from '@/components/pagination';
 
@@ -30,39 +30,19 @@ export default async function DeviceDetailPage({ params,searchParams }: { params
   const { id } = await params;
   const sp=await searchParams;
   const {d,repairs,warranties,history,catalog}=await(async()=>{
-   if(postgresIntegration()){
+   {
     const store=await cookies(),token=store.get('repaid_session')?.value,state=await postgresShellState(token,store.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
     try{const result=await new PostgresDevicesRepository(database,schema).detail(token,state.scope?.branchId??null,Number(id),Number(sp.page??1));return {catalog:result.catalog,d:result.device,repairs:result.repairs,warranties:result.warranties,history:{page:result.page,totalPages:result.totalPages,total:result.total}};}
     catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))notFound();throw error;}
    }
-  const db = getDb();
-  const deviceId = Number(id);
-  const d = db
-    .prepare(
-      `SELECT d.*, c.first_name, c.last_name, c.id cid, c.mobile
-       FROM devices d JOIN customers c ON c.id = d.customer_id WHERE d.id = ?`
-    )
-    .get(deviceId) as any;
-  if (!d) notFound();
-  const scope = activeBranch(session, (await cookies()).get(BRANCH_COOKIE)?.value);
-  if (!scope.all && !db.prepare("SELECT 1 FROM device_branch_access WHERE device_id=? AND branch_id=?").get(deviceId,scope.branchId)) notFound();
 
-  const repairs = db
-    .prepare(
-      `SELECT t.*, s.name status_name, s.color status_color
-       FROM repair_tickets t JOIN repair_statuses s ON s.id = t.status_id
-       WHERE t.device_id = ? AND (? IS NULL OR t.branch_id=?) AND (?=0 OR t.technician_id=? OR t.technician2_id=?) ORDER BY t.created_at DESC LIMIT 200`
-    )
-    .all(deviceId, scope.branchId, scope.branchId,repairReadAssignedOnly(session)?1:0,session.user.id,session.user.id) as any[];
+})();
 
-  const warranties = db.prepare("SELECT * FROM warranties WHERE ticket_id IN (SELECT id FROM repair_tickets WHERE device_id = ? AND (? IS NULL OR branch_id=?)) AND deleted_at IS NULL AND status = 'active'").all(deviceId,scope.branchId,scope.branchId) as any[];
-   return {d,repairs,warranties,history:null,catalog:readDeviceCatalog(getDb())};
-  })();
-
-  const editState=postgresIntegration()?await postgresShellState((await cookies()).get('repaid_session')?.value,(await cookies()).get('repaid_branch')?.value):null;
-  const canEditDevice=editState?hasPerm(editState.permissions,'devices.edit'):canUser(session,'devices.edit');
+  const editState=(await postgresShellState((await cookies()).get('repaid_session')?.value,(await cookies()).get('repaid_branch')?.value));
+  const canEditDevice=hasPerm(editState.permissions,'devices.edit');
   const labels={...DEVICE_COLUMNS,...Object.fromEntries(catalog.types.find(type=>type.id===d.type)?.fields.map(field=>[field.id,field.label])??[])};
-  const specs=Object.entries(labels).filter(([key])=>!['brand','model','condition','notes'].includes(key)&&Object.hasOwn(DEVICE_COLUMNS,key)&&d[key]!=null&&String(d[key]).trim()!=='').map(([key,label])=>({label,value:key==='battery_health'?String(d[key])+'%':['purchase_date','warranty_until'].includes(key)?fmtDate(d[key]):String(d[key])}));
+  const deviceFields:Record<string,string|number|null>=d;
+  const specs=Object.entries(labels).filter(([key])=>!['brand','model','condition','notes'].includes(key)&&Object.hasOwn(DEVICE_COLUMNS,key)&&deviceFields[key]!=null&&String(deviceFields[key]).trim()!=='').map(([key,label])=>({label,value:key==='battery_health'?String(deviceFields[key])+'%':['purchase_date','warranty_until'].includes(key)?fmtDate(String(deviceFields[key])):String(deviceFields[key])}));
   specs.push(...customDeviceSpecs(d.specs));
 
   return (
@@ -117,7 +97,7 @@ export default async function DeviceDetailPage({ params,searchParams }: { params
               <Link key={t.id} href={`/repairs/${t.id}`} className="block px-5 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[13px] font-semibold text-brand-600">{t.number}</span>
-                  <StatusBadge name={t.status_name} color={t.status_color} />
+                  <StatusBadge name={t.status_name} color={t.status_color??undefined} />
                 </div>
                 <div className="text-sm text-zinc-600 dark:text-zinc-300">{t.problem}</div>
                 <div className="text-xs text-zinc-400">

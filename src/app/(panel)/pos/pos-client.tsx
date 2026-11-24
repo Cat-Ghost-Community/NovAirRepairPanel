@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { postFinancial } from "@/lib/financial-client";
 import { useToast } from "@/components/ui";
@@ -8,8 +8,15 @@ import { fmtMoney, toFaDigits } from "@/lib/format";
 import { multiplyRial, percentRial, sumRial } from "@/lib/money";
 
 type CartLine = { key: string; kind: "part" | "service"; ref_id: number; name: string; unit_price: number; cost: number; qty: number; stock: number };
+type NativeCatalogResult={query:string;parts:Array<{id:number;name:string;sku:string|null;barcode:string|null;price:number;wholesale_price:number|null;price_type:string|null;stock:number;avg_cost:number}>;services:Array<{id:number;name:string;price:number}>;hasMore:boolean;error?:string};
+type CartCatalogItem={kind:'part'|'service';ref_id:number;name:string;price:number;cost:number;stock:number};
+function partPrice(part:{price_type?:string|null;wholesale_price?:number|null;price:number},customerType:string){
+  if(part.price_type==='wholesale')return part.wholesale_price&&customerType!=='general'?part.wholesale_price:part.price;
+  if(customerType==='wholesale'||customerType==='vip')return part.wholesale_price||part.price;
+  return part.price;
+}
 
-export function PosClient({ parts, services, taxRate, branchId, branchName }: { parts: any[]; services: any[]; taxRate: number; branchId: number; branchName: string }) {
+export function PosClient({ parts, services, taxRate, branchId, branchName,nativeCatalog=false,hasMore=false }: { parts: any[]; services: any[]; taxRate: number; branchId: number; branchName: string;nativeCatalog?:boolean;hasMore?:boolean }) {
   const router = useRouter();
   const toast = useToast();
   const [query, setQuery] = useState("");
@@ -23,27 +30,32 @@ export function PosClient({ parts, services, taxRate, branchId, branchName }: { 
   const [busy, setBusy] = useState(false);
   const [lastSale, setLastSale] = useState<{ id: number; number: string; total: number; hadCustomer: boolean } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const [remoteCatalog,setRemoteCatalog]=useState<NativeCatalogResult|null>(null),[catalogRetry,setCatalogRetry]=useState(0),term=query.trim();
+  useEffect(()=>{
+    if(!nativeCatalog||!term)return;
+    const controller=new AbortController(),timer=setTimeout(()=>{void(async()=>{
+      try{const response=await fetch('/api/sales?view=catalog&branch_id='+branchId+'&q='+encodeURIComponent(term),{signal:controller.signal,cache:'no-store'}),data=await response.json();if(!response.ok)throw Error(data.error??'فهرست کالا دریافت نشد.');if(!controller.signal.aborted)setRemoteCatalog({...data,query:term});}
+      catch(error){if(!controller.signal.aborted)setRemoteCatalog({query:term,parts:[],services:[],hasMore:false,error:error instanceof Error?error.message:'فهرست کالا دریافت نشد.'});}
+    })();},200);
+    return()=>{clearTimeout(timer);controller.abort();};
+  },[nativeCatalog,branchId,term,catalogRetry]);
 
   // قیمت‌گذاری مشتری‌محور: همکار → wholesale_price، VIP/عمده → قیمت تیپ خودش
   const custPriceType = customer?.price_type ?? (customer?.is_vip ? "vip" : "general");
-  const priceOf = (p: any) => {
-    if (p.price_type === "wholesale") return p.wholesale_price && custPriceType !== "general" ? p.wholesale_price : p.price;
-    if (custPriceType === "wholesale" || custPriceType === "vip") return p.wholesale_price || p.price;
-    return p.price;
-  };
 
   const catalog = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const selected=nativeCatalog&&term?remoteCatalog?.query===term?remoteCatalog:{parts:[],services:[]}: {parts,services};
     const all = [
-      ...parts.map((p) => ({ kind: "part" as const, ref_id: p.id, name: p.name, price: priceOf(p), sku: p.sku, barcode: p.barcode, stock: p.stock, cost: p.avg_cost || 0 })),
-      ...services.map((s) => ({ kind: "service" as const, ref_id: s.id, name: s.name, price: s.price, sku: "", barcode: null, stock: Infinity, cost: 0 })),
+      ...selected.parts.map((p) => ({ kind: "part" as const, ref_id: p.id, name: p.name, price: partPrice(p,custPriceType), sku: p.sku, barcode: p.barcode, stock: p.stock, cost: p.avg_cost || 0 })),
+      ...selected.services.map((s) => ({ kind: "service" as const, ref_id: s.id, name: s.name, price: s.price, sku: "", barcode: null, stock: Infinity, cost: 0 })),
     ];
     if (!q) return all.slice(0, 24);
     return all.filter((x) => x.name.toLowerCase().includes(q) || x.sku?.toLowerCase().includes(q) || x.barcode === query.trim()).slice(0, 24);
-  }, [query, parts, services, custPriceType]);
+  }, [query, parts, services, custPriceType,nativeCatalog,remoteCatalog,term]);
 
-
-  const addToCart = (item: any) => {
+const addToCart = (item:CartCatalogItem,scannedCode?:string) => {
+    if(item.stock<=0){toast('این کالا موجود نیست.','error');return;}
     setCart((prev) => {
       const existing = prev.find((l) => l.kind === item.kind && l.ref_id === item.ref_id);
       if (existing) {
@@ -55,17 +67,23 @@ export function PosClient({ parts, services, taxRate, branchId, branchName }: { 
       }
       return [...prev, { key: `${item.kind}-${item.ref_id}`, kind: item.kind, ref_id: item.ref_id, name: item.name, unit_price: item.price, cost: item.cost, qty: 1, stock: item.stock }];
     });
-    setQuery("");
+    setQuery(current=>scannedCode&&current.trim()!==scannedCode?current:'');
     searchRef.current?.focus();
   };
 
   // barcode exact match on Enter
-  const onScan = (e: React.KeyboardEvent) => {
+  const onScan = async(e: React.KeyboardEvent) => {
     if (e.key !== "Enter") return;
+    e.preventDefault();
     const code = query.trim();
     if (!code) return;
     const exact = catalog.find((x) => x.barcode === code || x.sku?.toLowerCase() === code.toLowerCase());
-    if (exact) addToCart(exact);
+    if(exact){addToCart(exact,code);return;}
+    if(nativeCatalog){try{
+      const response=await fetch('/api/sales?view=catalog&branch_id='+branchId+'&q='+encodeURIComponent(code),{cache:'no-store'}),data=await response.json();if(!response.ok)throw Error(data.error??'بارکد بررسی نشد.');
+      const part=(data as NativeCatalogResult).parts.find(part=>part.barcode===code||part.sku?.toLowerCase()===code.toLowerCase());if(!part){toast('کالایی با این بارکد یافت نشد.','error');return;}
+      addToCart({kind:'part',ref_id:part.id,name:part.name,price:partPrice(part,custPriceType),cost:part.avg_cost,stock:part.stock},code);
+    }catch(error){toast(error instanceof Error?error.message:'بارکد بررسی نشد.','error');}}
   };
 
   const arithmetic = useMemo(() => {
@@ -119,12 +137,15 @@ export function PosClient({ parts, services, taxRate, branchId, branchName }: { 
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") onScan(e);
+            if (e.key === "Enter") void onScan(e);
             if (e.key === "Escape") setQuery("");
           }}
           autoFocus
           aria-label="جستجوی کالا یا اسکن بارکد"
         />
+        {nativeCatalog&&term&&remoteCatalog?.query!==term&&<p role="status" className="text-sm text-zinc-500">در حال جستجو…</p>}
+        {nativeCatalog&&remoteCatalog?.query===term&&remoteCatalog.error&&<div role="alert" className="text-sm text-red-600">{remoteCatalog.error}<button className="btn-secondary btn-sm mr-2" onClick={()=>{setRemoteCatalog(null);setCatalogRetry(value=>value+1);}}>تلاش دوباره</button></div>}
+        {nativeCatalog&&(term?remoteCatalog?.query===term&&(remoteCatalog.hasMore||remoteCatalog.parts.length+remoteCatalog.services.length>24):hasMore||parts.length+services.length>24)&&<p className="text-xs text-zinc-500">نتایج محدودند؛ برای یافتن کالای دیگر، عبارت دقیق‌تری جستجو کنید.</p>}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {catalog.map((item) => (
             <button key={`${item.kind}-${item.ref_id}`} onClick={() => addToCart(item)}

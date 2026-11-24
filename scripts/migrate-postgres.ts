@@ -21,7 +21,7 @@ async function main(){
  if(process.env.REPAID_PG_ALLOW_LOCAL_PLAINTEXT!=null&&!['0','1'].includes(process.env.REPAID_PG_ALLOW_LOCAL_PLAINTEXT))throw Error('Invalid PostgreSQL TLS configuration');
  let db:PostgresDatabase|undefined;
  try{
-  db=createPostgresDatabase({connectionString,allowLocalPlaintext:process.env.REPAID_PG_ALLOW_LOCAL_PLAINTEXT==='1',caFile:process.env.REPAID_PG_CA_FILE,onError:event=>console.error(JSON.stringify(event))});
+  db=createPostgresDatabase({connectionString,allowLocalPlaintext:process.env.REPAID_PG_ALLOW_LOCAL_PLAINTEXT==='1',caFile:process.env.REPAID_PG_CA_FILE,statementTimeoutMs:action==='apply'?300000:15000,onError:event=>console.error(JSON.stringify(event))});
   if(action==='verify')console.log(JSON.stringify({operation:action,...await verifyPostgresMigrations(db,schema),production_cutover_performed:false}));
   else{
    const result=await applyPostgresMigrations(db,schema);

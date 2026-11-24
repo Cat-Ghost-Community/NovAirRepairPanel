@@ -1,51 +1,26 @@
+
+import {readyApplicationPostgres} from "@/lib/db/pg-application";
+import {PostgresEstimates} from "@/lib/db/pg-estimates";
+import {postgresCookieBranch} from "@/lib/db/pg-branch";
 import { requirePageAccess } from "@/lib/page-access";
 import { toFaDigits, fmtMoney, fmtDate } from "@/lib/format";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { EmptyState } from "@/components/ui";
 import { EstStatusBadge } from "@/app/(panel)/repairs/[id]/workspace-client";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
+
 import { Icon } from "@/components/icon";
-import { getSessionByToken, canUser } from "@/lib/auth";
-import { activeBranch } from "@/lib/branch";
+
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function EstimatesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requirePageAccess("/estimates");
+  const session=await requirePageAccess("/estimates");
   const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "estimates.view")) redirect("/");
   const sp = await searchParams;
-  const db = getDb();
-  const scope = activeBranch(session, cookieStore.get("repaid_branch")?.value);
-  // قفل شعبه: برآورد از طریق پذیرش متصلش به شعبه نسبت داده میشود (برآورد بدون پذیرش متعلق به همهٔ شعب)
-  const branchClause = scope.all || scope.branchId == null ? "" : " AND (t.branch_id = ? OR t.branch_id IS NULL)";
-  let sql = `SELECT e.*, c.first_name, c.last_name, c.company, t.number ticket_number
-       FROM estimates e
-       JOIN customers c ON c.id = e.customer_id
-       LEFT JOIN repair_tickets t ON t.id = e.ticket_id
-       WHERE 1=1${branchClause}`;
-  const params: any[] = scope.all || scope.branchId == null ? [] : [scope.branchId];
-  if (sp.status) { sql += " AND e.status = ?"; params.push(sp.status); }
-  if (sp.q) {
-    sql += " AND (e.number LIKE ? OR (COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) LIKE ? OR c.company LIKE ?)";
-    const like = `%${sp.q}%`;
-    params.push(like, like, like);
-  }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY e.created_at DESC LIMIT ${perPage} OFFSET ${offset}`;
-  const estimates = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
-
-  const pending = Number((db.prepare(
-    `SELECT COUNT(*) c FROM estimates e LEFT JOIN repair_tickets t ON t.id = e.ticket_id
-     WHERE e.status IN ('sent','viewed')${branchClause}`
-  ).get(...(scope.all || scope.branchId == null ? [] : [scope.branchId])) as any).c);
+  const {estimates,total,pending,page,perPage,totalPages}=await loadEstimates(session,cookieStore,sp);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -73,8 +48,8 @@ export default async function EstimatesPage({ searchParams }: { searchParams: Pr
                   <td className="td"><Link href={`/estimates/${e.id}`} className="font-mono text-[13px] font-semibold text-brand-600 hover:underline">{e.number}</Link><span className="text-xs text-zinc-400"> نسخهٔ {toFaDigits(e.version)}</span></td>
                   <td className="td">{e.company ?? `${e.first_name} ${e.last_name}`}</td>
                   <td className="td hidden md:table-cell font-mono text-xs">{e.ticket_number ?? "—"}</td>
-                  <td className="td font-medium">{fmtMoney(e.total)}</td>
-                  <td className="td"><EstStatusBadge status={e.status} /></td>
+                  <td className="td font-medium">{e.total==null?'مخفی':fmtMoney(e.total)}</td>
+                  <td className="td"><EstStatusBadge status={e.status??''} /></td>
                   <td className="td hidden sm:table-cell text-zinc-500">{fmtDate(e.valid_until)}</td>
                   <td className="td">
                     <div className="flex gap-1">
@@ -94,4 +69,11 @@ export default async function EstimatesPage({ searchParams }: { searchParams: Pr
       )}
     </div>
   );
+}
+
+async function loadEstimates(session:Awaited<ReturnType<typeof requirePageAccess>>,cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const app=await readyApplicationPostgres(),branch=await postgresCookieBranch(app.database,app.schema,session,cookieStore.get("repaid_branch")?.value);return new PostgresEstimates(app.database,app.schema).list(cookieStore.get("repaid_session")?.value,branch,sp);}
+
+// قفل شعبه: برآورد از طریق پذیرش متصلش به شعبه نسبت داده میشود (برآورد بدون پذیرش متعلق به همهٔ شعب)
+
 }

@@ -1,5 +1,5 @@
-import fs from 'node:fs';import path from 'node:path';import {createHash,randomBytes} from 'node:crypto';import {Readable} from 'node:stream';
-import {DatabaseSync} from 'node:sqlite';import {pathToFileURL} from 'node:url';
+﻿import fs from 'node:fs';import path from 'node:path';import {createHash,randomBytes} from 'node:crypto';import {Readable} from 'node:stream';
+
 import {requireStorageSpace} from './storage-budget';
 import {openPrivateFileHandle} from './private-storage';
 export type StoredObject={object_key:string;object_sha256:string;size:number};
@@ -10,7 +10,12 @@ function filename(key:string,override?:string){if(!/^[a-f0-9]{64}$/.test(key))th
 async function verifiedHandle(object:StoredObject,override?:string){
  if(object.object_sha256!==object.object_key||!Number.isSafeInteger(object.size)||object.size<0)throw new Error('Invalid attachment metadata');const file=filename(object.object_key,override),stat=await fs.promises.lstat(file);
  if(!stat.isFile()||stat.isSymbolicLink()||stat.size!==object.size)throw new Error('Attachment object is missing or corrupt');const handle=await fs.promises.open(file,'r');
- try{const digest=createHash('sha256');for await(const chunk of handle.createReadStream({autoClose:false,start:0}))digest.update(chunk);if(digest.digest('hex')!==object.object_sha256)throw new Error('Attachment checksum mismatch');return handle;}catch(error){await handle.close();throw error;}
+ try{
+  const digest=createHash('sha256'),buffer=Buffer.alloc(65536);let position=0;
+  while(position<object.size){const {bytesRead}=await handle.read(buffer,0,Math.min(buffer.length,object.size-position),position);if(!bytesRead)throw new Error('Attachment object was truncated');digest.update(buffer.subarray(0,bytesRead));position+=bytesRead;}
+  if((await handle.read(buffer,0,1,position)).bytesRead||digest.digest('hex')!==object.object_sha256)throw new Error('Attachment checksum mismatch');
+  return handle;
+ }catch(error){await handle.close();throw error;}
 }
 export async function storeAttachmentObject(data:Buffer):Promise<StoredObject|null>{
  const mode=process.env.REPAID_ATTACHMENT_STORAGE??'database';if(mode==='database')return null;if(mode!=='filesystem')throw new Error('Unsupported attachment storage mode');
@@ -43,15 +48,4 @@ export async function attachmentBody(row:{data?:Uint8Array;size:number;object_ke
  try{const prefix=Buffer.alloc(Math.min(512,Number(row.size)));await handle.read(prefix,0,prefix.length,0);const file=handle.createReadStream({start:0}),abort=()=>file.destroy();signal?.addEventListener('abort',abort,{once:true});file.once('close',()=>signal?.removeEventListener('abort',abort));if(signal?.aborted)file.destroy();
   return {body:Readable.toWeb(file,{strategy:{highWaterMark:65536,size:(chunk:Uint8Array)=>chunk.byteLength}}) as ReadableStream<Uint8Array>,prefix,bytes:Number(row.size)};
  }catch(error){await handle.close();throw error;}
-}
-/** DB backups are not complete when their referenced private objects are absent.
- * Objects are immutable; retention must include objects referenced by every retained backup. */
-export async function verifySnapshotAttachments(snapshot:string,objectDirectory?:string){
- const db=new DatabaseSync(pathToFileURL(path.resolve(snapshot)).href+'?mode=ro&immutable=1',{readOnly:true});let objects=0;
- try{for(const table of ['repair_attachments','chat_attachments']){
-  const columns=db.prepare(`PRAGMA table_info(${table})`).all();if(!columns.some(column=>column.name==='object_key'))continue;
-  for(const row of db.prepare(`SELECT object_key,object_sha256,size FROM ${table} WHERE object_key IS NOT NULL`).iterate()){
-   const handle=await verifiedHandle({object_key:String(row.object_key),object_sha256:String(row.object_sha256),size:Number(row.size)},objectDirectory);await handle.close();objects++;
-  }
- }return objects;}finally{db.close();}
 }

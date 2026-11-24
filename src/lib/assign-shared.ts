@@ -145,8 +145,3 @@ export const DEVICE_TYPE_FA_ASSIGN: Record<string, string> = {
   console: "کنسول بازی", smartwatch: "ساعت هوشمند", printer: "پرینتر",
   network: "تجهیزات شبکه", other: "سایر",
 };
-
-/** بازهٔ تاریخ پذیرش → شرایط SQL (ISO میلادی؛ UI با تقویم جلالی ISO می‌فرستد) */
-export function isIsoDate(v: string | null | undefined): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(String(v ?? ""));
-}

@@ -1,28 +1,31 @@
-import {readDeviceCatalog} from '@/lib/device-catalog-store';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {readPostgresSettingsPage} from '@/lib/db/pg-settings-page';
+import {PostgresBackup} from './postgres-backup';
+
 import {SmsSettings} from './sms-settings';
 import {RepairWorkflowSettings} from './repair-workflow-settings';
 import { requirePageAccess } from "@/lib/page-access";
 import {DeviceTypesManager} from './device-types/device-types-manager';
-import { getDb } from "@/lib/db/schema";
-import { getSetting } from "@/lib/repair";
+
 import { toFaDigits } from "@/lib/format";
 import { SettingsShell, type ShellItem } from "./settings-shell";
 import { SettingsSection, SettingsStat } from "./section";
 import { SettingsForm } from "./settings-form";
 import {PrintSettingsForm} from './print-settings-form';
-import {readPrintSettings} from '@/lib/print-settings-server';
+
 import { StatusList } from "./status-list";
 import { QuestionsManager } from "./questions-manager";
 import { BlacklistManager } from "./blacklist-manager";
-import { BackupButton } from "./backup-button";
+
 import { AccessFlagsSection } from "./access-flags";
 import { BranchManager } from "./branch-manager";
 import { ServicesManager } from "./services-manager";
 import { ChatSettings } from "./chat-settings";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { activeBranch, BRANCH_COOKIE, canSwitchBranch } from "@/lib/branch";
+
+import { BRANCH_COOKIE } from "@/lib/branch";
 export const dynamic = "force-dynamic";
 
 /** فهرست بخش‌های تنظیمات — همین ترتیب در ناوبری و صفحه رندر می‌شود */
@@ -43,35 +46,10 @@ const SECTIONS: ShellItem[] = [
 ];
 
 export default async function SettingsPage() {
-  await requirePageAccess("/settings");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "settings.view")) redirect("/");
-  const db = getDb();
-  const branch = activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  const keys = ["business_name", "currency_unit", "tax_rate", "vat_enabled", "duty_rate", "round_to", "invoice_prefix", "ticket_prefix", "invoice_suffix", "ticket_suffix", "diagnostic_fee", "default_credit_limit", "public_base_url", "postal_api_url"];
-  const values: Record<string, string> = {};
-  for (const k of keys) values[k] = getSetting(k,k==="ticket_prefix"?"R":k==="invoice_prefix"?"INV-":"");
-  const printValues=readPrintSettings(db);
-
-  const statuses = db.prepare("SELECT * FROM repair_statuses ORDER BY sort, id").all() as any[];
-  // شمار پذیرش‌های فعلی هر وضعیت — برای نمایش «اکنون: N پذیرش» در نقشهٔ گردش کار
-  const statusCounts: Record<string, number> = Object.fromEntries(
-    (
-      db
-        .prepare("SELECT rs.name, COUNT(t.id) c FROM repair_statuses rs LEFT JOIN repair_tickets t ON t.status_id = rs.id AND (? IS NULL OR t.branch_id=?) GROUP BY rs.name")
-        .all(branch,branch) as any[]
-    ).map((r) => [String(r.name), Number(r.c)])
-  );
-  const deviceTypes = readDeviceCatalog(db).types.filter(type=>type.active);
-  const canEdit = canSwitchBranch(session.user.role) && canUser(session, "settings.edit");
-  const canAccessFlags = canEdit && canUser(session, "team.manage");
-
-  // خلاصهٔ بالای صفحه
-  const branchCount = Number((db.prepare("SELECT COUNT(*) c FROM branches WHERE is_active = 1 AND (? IS NULL OR id=?)").get(branch,branch) as any).c ?? 0);
-  const serviceCount = Number((db.prepare("SELECT COUNT(*) c FROM services WHERE COALESCE(is_active,1) = 1").get() as any).c ?? 0);
-  const flagCount = Number((db.prepare("SELECT COUNT(*) c FROM settings WHERE key LIKE 'flag:%' AND value = '1'").get() as any).c ?? 0);
+  await requirePageAccess('/settings');
+  const cookieStore=await cookies(),app=(await readyApplicationPostgres());
+  const data=(await readPostgresSettingsPage(app.database,app.schema,cookieStore.get('repaid_session')?.value,cookieStore.get(BRANCH_COOKIE)?.value));
+  const {session,values,printValues,statuses,statusCounts,deviceTypes,canEdit,canAccessFlags,branchCount,serviceCount,flagCount,branches,sms,chat}=data;
   const currencyFa = (values.currency_unit || "toman") === "rial" ? "ریال" : "تومان";
 
   return (
@@ -98,7 +76,7 @@ export default async function SettingsPage() {
       <SettingsShell
         items={SECTIONS}
         panes={Object.fromEntries([
-          <SettingsSection key="sms" id="sms" index={13} icon="chat" title="درگاه و ارسال خودکار پیامک" desc="اتصال sms.ir، کلید امن و ارسال خودکار صف پیامک.">{['owner','admin'].includes(session.user.role)?<SmsSettings canEdit={canEdit} keyConfigured={!!getSetting('sms_api_key')} values={Object.fromEntries(['sms_provider','sms_sender','sms_auto_send','sms_webhook_url'].map(key=>[key,getSetting(key)]))}/>:<p className="text-sm text-zinc-500">تنظیم درگاه سراسری توسط مالک یا مدیر سیستم انجام می‌شود.</p>}</SettingsSection>,
+          <SettingsSection key="sms" id="sms" index={13} icon="chat" title="درگاه و ارسال خودکار پیامک" desc="اتصال sms.ir، کلید امن و ارسال خودکار صف پیامک.">{['owner','admin'].includes(session.user.role)?<SmsSettings canEdit={canEdit} keyConfigured={sms.keyConfigured} values={sms.values}/>:<p className="text-sm text-zinc-500">تنظیم درگاه سراسری توسط مالک یا مدیر سیستم انجام می‌شود.</p>}</SettingsSection>,
           <SettingsSection key="print" id="print" index={12} icon="settings" title="چاپ و ظاهر اسناد" desc="سربرگ، کاغذ، حاشیه، قلم و متن پایانی فاکتور، رسید و برآورد.">
             <fieldset disabled={!canEdit}><PrintSettingsForm key={JSON.stringify(printValues)} values={{...printValues}} name={values.business_name??''}/></fieldset>
           </SettingsSection>,
@@ -126,7 +104,7 @@ export default async function SettingsPage() {
           </SettingsSection>,
 
           <SettingsSection key="repair-routing" id="repair-routing" index={3} icon="clipboard" title="مسیر پذیرش و ارجاع" desc="روش کار فعلی، ارجاع مدیریتی یا صف آزاد را برای هر شعبه انتخاب کنید.">
-            <RepairWorkflowSettings canEdit={canEdit} branches={db.prepare('SELECT id,name FROM branches WHERE is_active=1 AND (? IS NULL OR id=?) ORDER BY name LIMIT 200').all(branch,branch).map(row=>({id:Number(row.id),name:String(row.name)}))} />
+            <RepairWorkflowSettings canEdit={canEdit} branches={branches} />
           </SettingsSection>,
 
           <SettingsSection
@@ -140,7 +118,7 @@ export default async function SettingsPage() {
           >
             <fieldset disabled={!canEdit} className="min-w-0 px-4 py-4 sm:px-5">
               <StatusList
-                statuses={JSON.parse(JSON.stringify(statuses.map((s: any) => ({ id: s.id, name: s.name, color: s.color, category: s.category, allowed_next: JSON.parse(s.allowed_next ?? "[]"), notify: !!s.notify_customer, sla: s.sla_hours }))))}
+                statuses={statuses}
                 counts={statusCounts}
               />
             </fieldset>
@@ -223,7 +201,7 @@ export default async function SettingsPage() {
             desc="نسخهٔ تأییدشدهٔ دیتابیس را دریافت کنید؛ فایل‌های خصوصی و بازیابی آزمایشی نیز بخشی از برنامهٔ پشتیبان‌اند."
           >
             <div className="px-4 py-4 sm:px-5">
-              <fieldset disabled={!canEdit} className="min-w-0"><BackupButton /></fieldset>
+              {(canEdit&&['owner','admin'].includes(session.user.role)?<PostgresBackup/>:<p className="text-sm">کنترل پشتیبان در دسترس مدیر ارشد دارای مجوز ویرایش تنظیمات است.</p>)}
             </div>
           </SettingsSection>,
 
@@ -238,9 +216,9 @@ export default async function SettingsPage() {
             <ChatSettings
               canEdit={canEdit}
               values={{
-                max_file_mb: getSetting("chat.max_file_mb", "10"),
-                allowed_ext: getSetting("chat.allowed_ext", ""),
-                edit_window_min: getSetting("chat.edit_window_min", "15"),
+                max_file_mb: chat.max_file_mb,
+                allowed_ext: chat.allowed_ext,
+                edit_window_min: chat.edit_window_min,
               }}
             />
           </SettingsSection>,

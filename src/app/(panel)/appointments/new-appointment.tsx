@@ -2,7 +2,6 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import {appointmentRequest} from "./appointment-request";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";

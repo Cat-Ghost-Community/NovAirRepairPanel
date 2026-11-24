@@ -2,10 +2,10 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui";
+import {postFinancial} from '@/lib/financial-client';
 
 export default function NewSupplierPage() {
   const router = useRouter();
@@ -14,11 +14,10 @@ export default function NewSupplierPage() {
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
+    if(busy)return;
     setBusy(true);
     try {
-      const res = await fetch("/api/suppliers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      const data = await postFinancial<{id:number}>('/api/suppliers',form);
       toast("تأمین‌کننده اضافه شد");
       router.push(`/suppliers/${data.id}`);
     } catch (e: any) {

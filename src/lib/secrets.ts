@@ -1,23 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import { DB_PATH } from "./db/schema";
-import path from "node:path";
 
-function encryptionKey(): Buffer {
-  const configured = process.env.REPAID_ENCRYPTION_KEY;
-  if (configured) {
-    if (!/^[a-f0-9]{64}$/i.test(configured)) throw new Error("REPAID_ENCRYPTION_KEY must contain exactly 64 hexadecimal characters");
-    return Buffer.from(configured, "hex");
-  }
-  if (process.env.NODE_ENV === "production") throw new Error("REPAID_ENCRYPTION_KEY is required in production");
-  const filename = DB_PATH + ".key";
-  fs.mkdirSync(path.dirname(filename), { recursive: true });
-  try { fs.writeFileSync(filename, crypto.randomBytes(32), { flag: "wx", mode: 0o600 }); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-  const key = fs.readFileSync(filename);
-  if (key.length !== 32) throw new Error("Invalid local encryption key");
-  return key;
-}
+function encryptionKey():Buffer{const configured=process.env.REPAID_ENCRYPTION_KEY;if(!configured||!/^[a-f0-9]{64}$/i.test(configured))throw new Error('REPAID_ENCRYPTION_KEY must contain exactly 64 hexadecimal characters; original key custody is required');return Buffer.from(configured,'hex');}
 
 export function encryptCredential(plain: string): string {
   const iv = crypto.randomBytes(12);

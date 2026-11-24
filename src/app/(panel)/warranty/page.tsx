@@ -1,19 +1,19 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {postgresWarrantyPage} from '@/lib/db/pg-warranty-page';
 import {customerDisplayName} from '@/lib/customer-identity';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtDate, fmtMoney, toFaDigits } from "@/lib/format";
 import { EmptyState } from "@/components/ui";
 import { NewWarrantyButton, ClaimButton, WarrantyRecordActions } from "./warranty-actions";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
-import { activeBranch } from "@/lib/branch";
+
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
-type ClaimRow={id:number;version:number;status:string;deleted_at:string|null;deletion_reason:string|null;warranty_deleted_at:string|null;ticket_number:string|null;first_name:string|null;last_name:string|null;salutation:string|null;reason:string;resolution:string|null;cost:number;created_at:string};
 
 const KIND_FA: Record<string, string> = { repair: "گارانتی تعمیر", part: "گارانتی قطعه", sale: "گارانتی فروش" };
 const CLAIM_STATUS: Record<string, { label: string; badge: string }> = {
@@ -24,70 +24,19 @@ const CLAIM_STATUS: Record<string, { label: string; badge: string }> = {
 };
 
 export default async function WarrantyPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requirePageAccess("/warranty");
+  const session=await requirePageAccess("/warranty");
   const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "warranty.view")) redirect("/");
-  const sp = await searchParams;
-  const archived=sp.archived==='1',canManage=canUser(session,'warranty.manage'),canCreate=canUser(session,'warranty.create');
-  const db = getDb();
-  const today = new Date().toISOString().slice(0, 10);
-  const scope = activeBranch(session, cookieStore.get("repaid_branch")?.value);
-  // قفل شعبه: گارانتی از طریق پذیرش متصلش نسبت داده میشود (گارانتی بدون پذیرش متعلق به همهٔ شعب)
-  const branchClause = scope.all || scope.branchId == null ? "" : " AND COALESCE(w.branch_id,(SELECT branch_id FROM repair_tickets WHERE id=w.ticket_id),(SELECT branch_id FROM invoices WHERE id=w.invoice_id),(SELECT branch_id FROM sales WHERE id=w.sale_id),(SELECT branch_id FROM customers WHERE id=w.customer_id),(SELECT MIN(a.branch_id) FROM customer_branch_access a WHERE a.customer_id=w.customer_id HAVING COUNT(*)=1)) = ?";
-  const branchParams = scope.all || scope.branchId == null ? [] : [scope.branchId];
+  const sp=await searchParams,archived=sp.archived==='1',today=new Date().toISOString().slice(0,10);
+  const {warranties,total,page,perPage,totalPages,claims,claimTotal,claimPaging,active,openClaims,customers,tickets,activeWarranties,canManage,canCreate}=await(async()=>{
+   {
+    const state=await postgresShellState(cookieStore.get('repaid_session')?.value,cookieStore.get('repaid_branch')?.value),{database,schema}=await readyApplicationPostgres();
+    return postgresWarrantyPage(database,schema,cookieStore.get('repaid_session')?.value,state.scope?.branchId??null,sp);
+   }
 
-  let sql = `SELECT w.*, c.first_name, c.last_name, t.number ticket_number,
-        (SELECT COUNT(*) FROM warranty_claims wc WHERE wc.warranty_id = w.id AND wc.deleted_at IS NULL) claim_count
-       FROM warranties w
-       LEFT JOIN customers c ON c.id = w.customer_id
-       LEFT JOIN repair_tickets t ON t.id = w.ticket_id
-       WHERE (w.deleted_at IS NOT NULL)=${archived?1:0}${branchClause}`;
-  const params: any[] = [...branchParams];
-  if (sp.status === "active") {sql += " AND w.status = 'active' AND w.end_date >= ? AND (w.start_date IS NULL OR w.start_date<=?)"; params.push(today,today); }
-  if(sp.status==='cancelled')sql+=" AND w.status='cancelled'";
-  if (sp.status === "expired") {sql += " AND w.end_date < ?"; params.push(today); }
-  if (sp.q) {
-    sql += " AND (COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'') LIKE ? OR t.number LIKE ?)";
-    const like = `%${sp.q}%`;
-    params.push(like, like);
-  }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY w.created_at DESC LIMIT ${perPage} OFFSET ${offset}`;
-  const warranties = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
-  let claimSql=`SELECT wc.*,w.kind,w.deleted_at warranty_deleted_at,t.number ticket_number,c.first_name,c.last_name,c.salutation FROM warranty_claims wc JOIN warranties w ON w.id=wc.warranty_id LEFT JOIN repair_tickets t ON t.id=COALESCE(wc.ticket_id,w.ticket_id) LEFT JOIN customers c ON c.id=COALESCE(w.customer_id,t.customer_id) WHERE ${archived?'(wc.deleted_at IS NOT NULL OR w.deleted_at IS NOT NULL)':'wc.deleted_at IS NULL AND w.deleted_at IS NULL'}${branchClause}`;
-  const claimParams:(string|number)[]=[...branchParams];
-  if(sp.q){claimSql+=" AND (COALESCE(c.first_name,'')||' '||COALESCE(c.last_name,'') LIKE ? OR t.number LIKE ? OR wc.reason LIKE ?)";const like='%'+sp.q+'%';claimParams.push(like,like,like);}
-  const claimTotal=countOf(db,claimSql,claimParams),claimPaging=resolvePaging({page:sp.claim_page,perPage:'50'},claimTotal);
-  const claims=JSON.parse(JSON.stringify(db.prepare(claimSql+' ORDER BY wc.created_at DESC,wc.id DESC LIMIT ? OFFSET ?').all(...claimParams,claimPaging.perPage,claimPaging.offset))) as ClaimRow[];
+// قفل شعبه: گارانتی از طریق پذیرش متصلش نسبت داده میشود (گارانتی بدون پذیرش متعلق به همهٔ شعب)
+
+})();
   const claimHref=(target:number)=>{const query=new URLSearchParams();for(const [key,value] of Object.entries(sp))if(value)query.set(key,value);query.set('claim_page',String(target));return '/warranty?'+query.toString()+'#warranty-claims';};
-
-  const active = Number((db.prepare(
-    `SELECT COUNT(*) c FROM warranties w LEFT JOIN repair_tickets t ON t.id = w.ticket_id
-     WHERE w.deleted_at IS NULL AND w.status = 'active' AND w.end_date >= ? AND (w.start_date IS NULL OR w.start_date<=?)${branchClause}`
-  ).get(today,today,...branchParams) as any).c);
-  const openClaims = Number((db.prepare(
-    `SELECT COUNT(*) c FROM warranty_claims wc JOIN warranties w ON w.id = wc.warranty_id LEFT JOIN repair_tickets t ON t.id = w.ticket_id
-     WHERE w.deleted_at IS NULL AND wc.deleted_at IS NULL AND wc.status IN ('open','investigating')${branchClause}`
-  ).get(...branchParams) as any).c);
-
-  const customers = (db.prepare("SELECT id, first_name, last_name FROM customers WHERE (? IS NULL OR id IN (SELECT customer_id FROM customer_branch_access WHERE branch_id=?)) ORDER BY first_name LIMIT 500").all(scope.branchId,scope.branchId) as any[]).map((c) => ({ id: c.id, first_name: c.first_name, last_name: c.last_name }));
-  const tickets = (db.prepare(`SELECT id, number, customer_id FROM repair_tickets WHERE 1=1${scope.all || scope.branchId == null ? "" : " AND branch_id = ?"} ORDER BY id DESC LIMIT 300`).all(...branchParams) as any[]).map((t) => ({ id: t.id, number: t.number, customer_id: t.customer_id }));
-  const activeWarranties = (db
-    .prepare(
-      `SELECT w.id, w.kind, w.end_date, t.number ticket_number, c.first_name, c.last_name
-       FROM warranties w LEFT JOIN repair_tickets t ON t.id = w.ticket_id
-       LEFT JOIN customers c ON c.id = w.customer_id
-       WHERE w.deleted_at IS NULL AND w.status = 'active' AND w.end_date >= ? AND (w.start_date IS NULL OR w.start_date<=?)${branchClause} ORDER BY w.end_date`
-    )
-    .all(today,today,...branchParams) as any[])
-    .map((w) => ({
-      id: w.id, kind: w.kind, end_date: w.end_date,
-      ticket_number: w.ticket_number ?? null,
-      customer:customerDisplayName(w),
-    }));
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6 space-y-4">

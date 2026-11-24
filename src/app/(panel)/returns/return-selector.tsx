@@ -9,15 +9,15 @@ import { EmptyState } from '@/components/ui';
 type Option={id:number;label:string;amount?:number|null};
 /** Fetch only after opening search: warehouse controls do not generate N+1
  * requests for every line merely because a return is displayed. */
-export function ReturnSelector({entity,returnId,value,onSelect,initial=[],label,disabled=false,inputId}:{entity:'invoice'|'payment'|'location'|'customer'|'supplier';returnId?:number;value:number;onSelect:(id:number)=>void;initial?:Option[];label:string;disabled?:boolean;inputId?:string}){
+export function ReturnSelector({entity,returnId,refundId,value,onSelect,initial=[],label,disabled=false,inputId}:{entity:'invoice'|'payment'|'location'|'customer'|'supplier'|'bank';returnId?:number;refundId?:number;value:number;onSelect:(id:number)=>void;initial?:Option[];label:string;disabled?:boolean;inputId?:string}){
  const generatedId=useId(),id=inputId??generatedId,[open,setOpen]=useState(false),[search,setSearch]=useState(''),[query,setQuery]=useState(''),[page,setPage]=useState(1),[retry,setRetry]=useState(0);
  const [result,setResult]=useState<{options:Option[];page:number;totalPages:number}|null>(null),[done,setDone]=useState(''),[error,setError]=useState('');
- const key=`${entity}:${returnId??0}:${query}:${page}:${retry}`;
+ const key=`${entity}:${returnId??0}:${refundId??0}:${query}:${page}:${retry}`;
  useEffect(()=>{if(!open)return;const controller=new AbortController();void(async()=>{try{
-  const params=new URLSearchParams({view:'selector',entity,q:query,page:String(page)});if(returnId)params.set('return_id',String(returnId));
+  const params=new URLSearchParams({view:'selector',entity,q:query,page:String(page)});if(returnId)params.set('return_id',String(returnId));if(refundId)params.set('refund_id',String(refundId));
   const response=await fetch(`/api/returns?${params}`,{signal:controller.signal,cache:'no-store'}),data=await response.json();if(!response.ok)throw new Error(data.error);
   if(!controller.signal.aborted){setResult(data);setError('');}
- }catch(e){if(!controller.signal.aborted)setError(e instanceof Error&&!(e instanceof TypeError)&&!(e instanceof SyntaxError)?e.message:'دریافت گزینه‌ها انجام نشد؛ اتصال را بررسی و دوباره تلاش کنید.');}finally{if(!controller.signal.aborted)setDone(key);}})();return()=>controller.abort();},[open,entity,returnId,query,page,retry,key]);
+ }catch(e){if(!controller.signal.aborted)setError(e instanceof Error&&!(e instanceof TypeError)&&!(e instanceof SyntaxError)?e.message:'دریافت گزینه‌ها انجام نشد؛ اتصال را بررسی و دوباره تلاش کنید.');}finally{if(!controller.signal.aborted)setDone(key);}})();return()=>controller.abort();},[open,entity,returnId,refundId,query,page,retry,key]);
  const options=open?result?.options??[]:initial,loading=open&&done!==key;
  const selected=options.some(o=>o.id===value)?null:initial.find(o=>o.id===value);
  return <div className="space-y-2 min-w-0">

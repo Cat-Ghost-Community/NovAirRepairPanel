@@ -1,12 +1,17 @@
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import type {Session} from '@/lib/auth';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresSupplierPages} from '@/lib/db/pg-supplier-pages';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { notFound, redirect } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
+import { notFound } from "next/navigation";
+
 import { fmtMoney, fmtDate, faQty } from "@/lib/format";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { SupplierPurchaseList } from "./purchase-list-panel";
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+import { BRANCH_COOKIE } from "@/lib/branch";
 
 export const dynamic = "force-dynamic";
 
@@ -15,24 +20,8 @@ const PO_STATUS: Record<string, string> = {
 };
 
 export default async function SupplierDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  await requirePageAccess("/suppliers/[id]");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "suppliers.view")) redirect("/");
-  const canEdit = canUser(session, "suppliers.manage");
-
-  const { id } = await params;
-  const db = getDb();
-  const branch=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  const s = db.prepare("SELECT * FROM suppliers WHERE id = ?").get(Number(id)) as any;
-  if (!s) notFound();
-
-  const pos = db.prepare("SELECT * FROM purchase_orders WHERE supplier_id = ? AND (? IS NULL OR branch_id=?) ORDER BY created_at DESC LIMIT 500").all(Number(id),branch,branch) as any[];
-  const parts = db.prepare("SELECT * FROM parts WHERE preferred_supplier_id = ? AND is_active = 1").all(Number(id)) as any[];
-  const purchaseListCount = Number(
-    (db.prepare("SELECT COUNT(*) c FROM supplier_purchase_items WHERE supplier_id = ? AND status IN ('pending','ordered') AND (? IS NULL OR branch_id=?)").get(Number(id),branch,branch) as any).c ?? 0
-  );
+  const session=await requirePageAccess('/suppliers/[id]'),cookieStore=await cookies(),{id}=await params;
+  const {s,pos,parts,purchaseListCount,canEdit,canOrder,purchaseTotal}=await loadSupplier(session,cookieStore,id);
 
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-4">
@@ -54,7 +43,7 @@ export default async function SupplierDetailPage({ params }: { params: Promise<{
         <div className="mt-3 grid grid-cols-2 sm:grid-cols-5 gap-3 border-t border-zinc-200 dark:border-zinc-800 pt-3 text-sm">
           <div><div className="text-xs text-zinc-400">شرایط پرداخت</div><div>{s.payment_terms ?? "—"}</div></div>
           <div><div className="text-xs text-zinc-400">سقف اعتبار</div><div>{s.credit_limit ? fmtMoney(s.credit_limit) : "—"}</div></div>
-          <div><div className="text-xs text-zinc-400">جمع خریدها</div><div>{fmtMoney(pos.reduce((a: number, p) => a + p.total, 0))}</div></div>
+          <div><div className="text-xs text-zinc-400">جمع خریدها</div><div>{fmtMoney(purchaseTotal)}</div></div>
           <div><div className="text-xs text-zinc-400">قطعات تأمین‌شده</div><div>{faQty(parts.length)}</div></div>
           <div>
             <div className="text-xs text-zinc-400">لیست خرید</div>
@@ -68,7 +57,7 @@ export default async function SupplierDetailPage({ params }: { params: Promise<{
       <SupplierPurchaseList
         supplierId={Number(s.id)}
         canEdit={canEdit}
-        canOrder={canUser(session, "purchasing.manage")}
+        canOrder={canOrder}
         supplierName={String(s.name)}
       />
 
@@ -86,7 +75,7 @@ export default async function SupplierDetailPage({ params }: { params: Promise<{
                 </span>
                 <span className="flex items-center gap-2">
                   <span className="text-sm font-medium">{fmtMoney(po.total)}</span>
-                  <span className={PO_STATUS[po.status] ?? "badge-gray"}>{po.status.replace("_", " ")}</span>
+                  <span className={PO_STATUS[po.status??''] ?? "badge-gray"}>{(po.status??'').replace("_", " ")}</span>
                 </span>
               </Link>
             ))}
@@ -106,4 +95,9 @@ export default async function SupplierDetailPage({ params }: { params: Promise<{
       </section>
     </div>
   );
+}
+
+async function loadSupplier(session:Session,cookieStore:Awaited<ReturnType<typeof cookies>>,id:string){
+ {const app=await readyApplicationPostgres();try{return await new PostgresSupplierPages(app.database,app.schema).detail(cookieStore.get('repaid_session')?.value,await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value),Number(id));}catch(error){if((error as {status?:number}).status===404)notFound();throw error;}}
+
 }

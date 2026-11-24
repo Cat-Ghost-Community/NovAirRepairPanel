@@ -15,7 +15,12 @@ async function sequence(db:PostgresDatabase,schema:string,key:string,prefix:stri
 async function audit(db:PostgresDatabase,schema:string,scope:Scope,id:number,branch:number,action:string,after:unknown){await db.query(`INSERT INTO ${postgresRelation(schema,'audit_logs')}(user_id,action,entity,entity_id,"after",branch_id) VALUES($1,$2,'purchase_order',$3,$4,$5)`,[scope.session.user.id,action,id,JSON.stringify(after),branch]);}
 
 export async function postgresCreatePurchaseOrder(db:PostgresDatabase,schema:string,token:string,branch:number,key:unknown,body:Record<string,unknown>){
- const supplier=validateId(body.supplier_id);
+ const hasSupplier=body.supplier_id!=null&&body.supplier_id!=='';
+ if(hasSupplier&&body.supplier_name!=null&&body.supplier_name!=='')throw new HttpError(400,'فقط یک روش انتخاب تأمین‌کننده را مشخص کنید.');
+ const selectedSupplier=hasSupplier?validateId(body.supplier_id):null,customSupplier=hasSupplier?null:label(body.supplier_name,'نام تأمین‌کننده');
+ const requester=body.requester_name==null||body.requester_name===''?null:label(body.requester_name,'نام درخواست‌کننده',120);
+ const urgency=body.urgency??'normal';if(typeof urgency!=='string'||!['normal','high','urgent'].includes(urgency))throw new HttpError(400,'فوریت سفارش معتبر نیست.');
+ const requirements=body.requirements==null||body.requirements===''?null:label(body.requirements,'شرح نیاز خرید',4000);
  if(!Array.isArray(body.items)||!body.items.length||body.items.length>200)throw new HttpError(400,'تأمین‌کننده و یک تا دویست قلم خرید لازم است.');
  const items=body.items.map((raw:unknown)=>{
   if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new HttpError(400,'قلم خرید معتبر نیست.');const row=raw as Record<string,unknown>;
@@ -25,10 +30,15 @@ export async function postgresCreatePurchaseOrder(db:PostgresDatabase,schema:str
  });
  const discount=money(body.discount??0),shipping=money(body.shipping??0),gross=sumRial(items.map(item=>item.total));
  if(discount>gross)throw new HttpError(400,'تخفیف از مبلغ خرید بیشتر است.');
- const expected=body.expected_date??null;if(expected!=null&&(typeof expected!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(expected)||!parseDate(expected)))throw new HttpError(400,'تاریخ تحویل معتبر نیست.');
- const notes=body.notes==null?null:label(body.notes,'یادداشت',2000),table=(name:string)=>postgresRelation(schema,name);
+ const expected=body.expected_date===''?null:body.expected_date??null;if(expected!=null&&(typeof expected!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(expected)||!parseDate(expected)))throw new HttpError(400,'تاریخ تحویل معتبر نیست.');
+ const notes=body.notes==null||body.notes===''?null:label(body.notes,'یادداشت',2000),table=(name:string)=>postgresRelation(schema,name);
  return postgresDurableOperation(db,schema,token,{permission:'purchasing.manage',branchId:branch,operation:'purchase_order_create',key,payload:body,legacyJsonResponse:true},async scope=>{
-  if(!(await db.query(`SELECT id FROM ${table('suppliers')} WHERE id=$1`,[supplier])).rowCount)throw new HttpError(400,'تأمین‌کننده یافت نشد.');
+  let supplier=selectedSupplier;
+  if(customSupplier){
+   supplier=safePostgresInteger((await db.query(`INSERT INTO ${table('suppliers')}(name) VALUES($1) RETURNING id`,[customSupplier])).rows[0].id);
+   await db.query(`INSERT INTO ${table('audit_logs')}(user_id,action,entity,entity_id,"after",branch_id) VALUES($1,'create','supplier',$2,$3,$4)`,[scope.session.user.id,supplier,JSON.stringify({name:customSupplier,source:'purchase_order'}),branch]);
+  }
+  if(!(await db.query(`SELECT id FROM ${table('suppliers')} WHERE id=$1 AND is_archived=0 FOR SHARE`,[supplier])).rowCount)throw new HttpError(400,'تأمین‌کننده یافت نشد.');
   const partIds=[...new Set(items.map(item=>item.part).filter((id):id is number=>id!=null))];
   const parts=(await db.query(`SELECT id,quantity_precision FROM ${table('parts')} WHERE id=ANY($1::bigint[]) AND is_active=1 ORDER BY id FOR SHARE`,[partIds])).rows;
   if(parts.length!==partIds.length)throw new HttpError(400,'کالای فعال سفارش یافت نشد.');
@@ -37,7 +47,7 @@ export async function postgresCreatePurchaseOrder(db:PostgresDatabase,schema:str
   const vat=settings.find(row=>row.key==='vat_enabled')?.value,rate=vat==='0'?0:settings.find(row=>row.key==='tax_rate')?.value??'0';
   let tax:number;try{tax=percentRial(gross-discount,typeof rate==='string'?rate:Number(rate));}catch{throw new HttpError(409,'تنظیم نرخ مالیات معتبر نیست؛ مدیر باید بررسی کند.');}
   const total=sumRial([gross-discount,tax,shipping]);if(body.expected_total!=null&&money(body.expected_total)!==total)throw new HttpError(409,'جمع سفارش تغییر کرده است؛ مبلغ‌ها را تازه‌سازی کنید.');
-  const number=await sequence(db,schema,'po','PO-'),row=(await db.query(`INSERT INTO ${table('purchase_orders')}(number,supplier_id,branch_id,date,expected_date,status,items_total,discount,tax,shipping,total,notes,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,[number,supplier,branch,new Date().toISOString().slice(0,10),expected,body.send?'sent':'draft',gross,discount,tax,shipping,total,notes,scope.session.user.id])).rows[0];
+  const number=await sequence(db,schema,'po','PO-'),row=(await db.query(`INSERT INTO ${table('purchase_orders')}(number,supplier_id,branch_id,date,expected_date,status,items_total,discount,tax,shipping,total,notes,created_by,creator_name,creator_username,requester_name,urgency,requirements) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,[number,supplier,branch,new Date().toISOString().slice(0,10),expected,body.send?'sent':'draft',gross,discount,tax,shipping,total,notes,scope.session.user.id,scope.session.user.name,scope.session.user.email,requester??scope.session.user.name,urgency,requirements])).rows[0];
   const id=safePostgresInteger(row.id),values:unknown[]=[];
   const groups=items.map(item=>'('+[id,item.part,item.name,String(item.qty),item.cost,item.total].map(value=>{values.push(value);return '$'+values.length;}).join(',')+')');
   await db.query(`INSERT INTO ${table('purchase_order_items')}(po_id,part_id,name,qty,unit_cost,total) VALUES ${groups.join(',')}`,values);
@@ -49,7 +59,7 @@ export async function postgresPurchaseOrders(db:PostgresDatabase,schema:string,t
  if(!Number.isSafeInteger(page)||page<1||page>100000||!Number.isSafeInteger(size)||size<1||size>100)throw new HttpError(400,'صفحه‌بندی معتبر نیست.');
  return db.transaction(async()=>{
   const scope=await authorizePostgresScope(db,schema,token,'purchasing.view',branch),table=(name:string)=>postgresRelation(schema,name);
-  const rows=(await db.query(`SELECT po.*,s.name supplier_name,(SELECT COUNT(*) FROM ${table('purchase_order_items')} i WHERE i.po_id=po.id) item_count FROM ${table('purchase_orders')} po JOIN ${table('suppliers')} s ON s.id=po.supplier_id WHERE ($1::bigint IS NULL OR po.branch_id=$1) ORDER BY po.created_at DESC,po.id DESC LIMIT $2 OFFSET $3`,[scope.branchId,size+1,(page-1)*size])).rows;
+  const rows=(await db.query(`SELECT po.*,s.name supplier_name,COALESCE(po.creator_name,u.name) creator_display_name,(SELECT COUNT(*) FROM ${table('purchase_order_items')} i WHERE i.po_id=po.id) item_count FROM ${table('purchase_orders')} po JOIN ${table('suppliers')} s ON s.id=po.supplier_id LEFT JOIN ${table('users')} u ON u.id=po.created_by WHERE ($1::bigint IS NULL OR po.branch_id=$1) ORDER BY po.created_at DESC,po.id DESC LIMIT $2 OFFSET $3`,[scope.branchId,size+1,(page-1)*size])).rows;
   return {purchase_orders:rows.slice(0,size).map(row=>{const result={...row};for(const field of ['id','supplier_id','branch_id','created_by','items_total','discount','tax','shipping','total','item_count'])if(result[field]!=null)result[field]=safePostgresInteger(result[field]);return result;}),page,has_more:rows.length>size};
  },{isolation:'repeatable read',readOnly:true});
 }

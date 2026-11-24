@@ -1,51 +1,27 @@
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresTeam} from '@/lib/db/pg-team';
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { requirePageAccess } from "@/lib/page-access";
-import { getDb } from "@/lib/db/schema";
+
 import { Avatar, EmptyState } from "@/components/ui";
 import { Pagination } from "@/components/pagination";
-import { resolvePaging } from "@/lib/pagination";
-import { ROLE_LABELS, ROLE_PERMISSIONS, getSessionByToken, canUser } from "@/lib/auth";
+
+import { ROLE_LABELS, ROLE_PERMISSIONS } from "@/lib/auth";
 import { PERM_FA } from "@/lib/status-fa";
 import { fmtDate, toFaDigits } from "@/lib/format";
 import { PermissionsEditor } from "./permissions-editor";
 import { AddUserButton, UserActions } from "./users-manager";
 import { FilterForm, FilterField, NativeSelect } from "@/components/select";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function TeamPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePageAccess("/team");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "team.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-  // فیلتر وضعیت: پیش‌فرض فقط کاربران فعال؛ کاربران غیرفعال هم قابل مشاهده و فعال‌سازی هستند
-  const status = sp.status === "inactive" ? "inactive" : sp.status === "all" ? "all" : "active";
-  const branch = activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  const branchWhere = " AND (:teamBranch IS NULL OR u.branch_id=:teamBranch)";
-  const statusWhere = status === "active" ? " AND u.is_active = 1" : status === "inactive" ? " AND u.is_active = 0" : "";
-  const scopedWhere = statusWhere + branchWhere;
-  const administrative = ["owner", "admin"].includes(session.user.role);
-  const canManageAccounts = administrative && canUser(session, "settings.edit");
-  const canManagePermissions = administrative && canUser(session, "team.manage");
-  const total = Number(db.prepare(`SELECT COUNT(*) total FROM users u WHERE 1=1${scopedWhere}`).get({teamBranch:branch})?.total ?? 0);
-  const paging = resolvePaging(sp, total);
-  const branchStaff = new Map(db.prepare(`SELECT branch_id,COUNT(*) count FROM users u WHERE 1=1${scopedWhere} GROUP BY branch_id`).all({teamBranch:branch}).map(row => [Number(row.branch_id), Number(row.count)]));
-  const users = db
-    .prepare(
-      `SELECT u.id,u.name,u.email,u.role,u.branch_id,u.phone,u.is_active,u.avatar_color,u.created_at, b.name branch_name,
-        (SELECT COUNT(*) FROM repair_tickets t WHERE t.technician_id = u.id AND (:teamBranch IS NULL OR t.branch_id=:teamBranch) AND t.status_id IN (SELECT id FROM repair_statuses WHERE is_open = 1)) open_repairs
-       FROM users u LEFT JOIN branches b ON b.id = u.branch_id WHERE 1=1${scopedWhere} ORDER BY u.name,u.id LIMIT ? OFFSET ?`
-    )
-    .all({teamBranch:branch},paging.perPage,paging.offset) as any[];
-
-  const branches = db.prepare("SELECT * FROM branches WHERE (? IS NULL OR id=?) ORDER BY name").all(branch,branch) as any[];
-  const activeCount = Number((db.prepare("SELECT COUNT(*) c FROM users WHERE is_active = 1 AND (? IS NULL OR branch_id=?)").get(branch,branch) as any).c);
-  const inactiveCount = Number((db.prepare("SELECT COUNT(*) c FROM users WHERE is_active = 0 AND (? IS NULL OR branch_id=?)").get(branch,branch) as any).c);
+  const sp=await searchParams;
+  const {session,status,users,branches,branchStaff,total,paging,activeCount,inactiveCount,canManageAccounts,canManagePermissions}=await loadTeam(await cookies(),sp);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6 space-y-5">
@@ -140,4 +116,11 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
       </section>
     </div>
   );
+}
+
+async function loadTeam(cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();return new PostgresTeam(database,schema).page(token,state.scope?.branchId??null,sp);}
+
+// فیلتر وضعیت: پیش‌فرض فقط کاربران فعال؛ کاربران غیرفعال هم قابل مشاهده و فعال‌سازی هستند
+
 }

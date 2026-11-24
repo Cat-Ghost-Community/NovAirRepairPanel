@@ -2,16 +2,16 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PatternLock } from "@/components/pattern-lock";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui";
 import { postFinancial } from "@/lib/financial-client";
+import {sumRial} from "@/lib/money";
 import {DeviceRegistrationFields,useDeviceCatalog} from '@/components/device-registration-fields';
 import {deviceFormComplete,deviceFormPayload} from '@/lib/device-catalog';
-import { parseMoneyInput } from "@/lib/format";
+import { parseMoneyInput,fmtMoney,fmtMoneyNumber,currencyUnitLabel,getCurrencyUnit } from "@/lib/format";
 
 type Service = { id: number; name: string; price: number };
 
@@ -31,8 +31,10 @@ const QUICK_TYPES = [
 export default function QuickRepairPage() {
   const router = useRouter();
   const toast = useToast();
+  const unit=getCurrencyUnit();
   const {catalog,error:catalogError,retry:retryCatalog}=useDeviceCatalog();
   const [busy, setBusy] = useState(false);
+  const finishLock=useRef(false);
   const [createdTicket, setCreatedTicket] = useState<number | null>(null);
 
   const [mobile, setMobile] = useState("");
@@ -58,10 +60,7 @@ export default function QuickRepairPage() {
   const [payMethod, setPayMethod] = useState("cash");
   const [received, setReceived] = useState("");
 
-  const total = useMemo(
-    () => (Number(laborPrice) || 0) + (Number(partsPrice) || 0),
-    [laborPrice, partsPrice]
-  );
+  const total=useMemo(()=>{try{return sumRial([parseMoneyInput(laborPrice||'0',unit,true),parseMoneyInput(partsPrice||'0',unit,true)]);}catch{return null;}},[laborPrice,partsPrice,unit]);
 
   const findCustomer = async () => {
     if (!mobile.trim()) return;
@@ -84,61 +83,36 @@ export default function QuickRepairPage() {
   };
 
   const finish = async () => {
-    if (busy || createdTicket) return;
+    if (finishLock.current || createdTicket || !catalog) return;
+    finishLock.current=true;
     setBusy(true);
     let savedTicket: number | null = null;
     try {
       const items: Array<{kind: string; name?: string; ref_id?: number; qty: number; unit_price: number}> = [];
-      if (laborName) items.push({ kind: "labor", name: laborName, qty: 1, unit_price: parseMoneyInput(laborPrice||'0','toman',true) });
+      if (laborName) items.push({ kind: "labor", name: laborName, qty: 1, unit_price: parseMoneyInput(laborPrice||'0',unit,true) });
       if (partsName) {
         const response = await fetch(`/api/parts?q=${encodeURIComponent(partsName)}&limit=200`);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error);
         const matches = (data.parts ?? []).filter((p: {name: string; sku: string}) => p.name === partsName.trim() || p.sku === partsName.trim());
         if (matches.length !== 1) throw new Error("نام دقیق یا کد یکتای کالای ثبت‌شده را وارد کنید؛ قطعهٔ نامشخص از انبار کسر نمی‌شود.");
-        items.push({ kind: "part", ref_id: matches[0].id, qty: 1, unit_price: parseMoneyInput(partsPrice||'0','toman',true) });
+        items.push({ kind: "part", ref_id: matches[0].id, qty: 1, unit_price: parseMoneyInput(partsPrice||'0',unit,true) });
       }
-      const amount = parseMoneyInput(received||'0','toman',true);
+      if(items.length&&!canItems)throw new Error('افزودن اقلام تعمیر به مجوز نیاز دارد؛ پذیرشی ثبت نشد.');
+      const amount = parseMoneyInput(received||'0',unit,true);
+      if(amount>0&&!canReceive)throw new Error('ثبت دریافت وجه به مجوز نیاز دارد؛ پذیرشی ثبت نشد.');
       if (payMethod === "credit" && amount > 0) throw new Error("نسیه دریافت وجه نیست؛ مبلغ دریافتی را صفر کنید.");
       // ۱) مشتری
       let customerId = custFound?.id;
       if (!customerId) {
         const fn=custName.trim(),surname=custSurname.trim();
-        const res = await fetch("/api/customers", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ first_name: fn, last_name: surname, mobile }),
-        });
-        const d = await res.json();
-        if (!res.ok) throw new Error(d.error);
+        const d=await postFinancial<{id:number}>('/api/customers',{first_name:fn,last_name:surname,mobile});
         customerId = d.id;
       }
 
-      // ۲) دستگاه
-      const devRes = await fetch("/api/devices", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({...deviceFormPayload(catalog!,devType,deviceValues),customer_id:customerId}),
-      });
-      const devD = await devRes.json();
-      if (!devRes.ok) throw new Error(devD.error);
-      const deviceId = devD.id;
-
-      // ۳) پذیرش
-      const repRes = await fetch("/api/repairs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customer_id: customerId, device_id: deviceId, repair_type: repType || "سایر",
-          problem: problem || "-", source: "حضوری",
-          security_type: secType || null,
-          security_value: secType && secValue ? secValue : null,
-          security_hint: secType ? "پذیرش سریع حضوری" : null,
-        }),
-      });
-      const repD = await repRes.json();
-      if (!repRes.ok) throw new Error(repD.error);
-      const ticketId = repD.id as number;
+      // Registration and intake share the same durable group transaction.
+      const group=await postFinancial<{tickets:Array<{id:number;number:string}>}>('/api/repairs/bulk',{customer_id:customerId,devices:[{...deviceFormPayload(catalog,devType,deviceValues),repair_type:repType||'سایر',problem:problem||'-',source:'حضوری',security_type:secType||null,security_value:secType&&secValue?secValue:null,security_hint:secType?'پذیرش سریع حضوری':null}]},'POST',{persistIdentity:!secValue});
+      const repD=group.tickets[0],ticketId=repD.id;
       savedTicket = ticketId;
       setCreatedTicket(ticketId);
 
@@ -158,16 +132,18 @@ export default function QuickRepairPage() {
       toast(e.message ?? "خطا در پذیرش سریع", "error");
       if (savedTicket) router.push(`/repairs/${savedTicket}`);
     } finally {
+      finishLock.current=savedTicket!=null;
       setBusy(false);
     }
   };
 
-  const [workflowMode,setWorkflowMode]=useState<string|null>(null),[workflowError,setWorkflowError]=useState(''),[workflowRetry,setWorkflowRetry]=useState(0);
-  useEffect(()=>{const controller=new AbortController();fetch('/api/repairs/workflow',{signal:controller.signal}).then(async r=>{const result=await r.json();if(!r.ok)throw Error(result.error);return result;}).then(result=>{setWorkflowMode(result.mode);setWorkflowError('');}).catch(error=>{if(error.name!=='AbortError')setWorkflowError(error.message);});return()=>controller.abort();},[workflowRetry]);
+  const [workflow,setWorkflow]=useState<{mode:string;can_items:boolean;can_receive:boolean;can_create_customer:boolean;can_register_device:boolean}|null>(null),[workflowError,setWorkflowError]=useState(''),[workflowRetry,setWorkflowRetry]=useState(0);
+  useEffect(()=>{const controller=new AbortController();fetch('/api/repairs/workflow',{signal:controller.signal}).then(async r=>{const result=await r.json();if(!r.ok)throw Error(result.error);return result;}).then(result=>{setWorkflow(result);setWorkflowError('');}).catch(error=>{if(error.name!=='AbortError')setWorkflowError(error.message);});return()=>controller.abort();},[workflowRetry]);
+  const workflowMode=workflow?.mode??null,canItems=workflow?.can_items===true,canReceive=workflow?.can_receive===true;
   if(workflowError)return <div className="card m-4 p-5" role="alert"><p>{workflowError}</p><button className="btn-secondary mt-3" onClick={()=>setWorkflowRetry(v=>v+1)}>تلاش دوباره</button></div>;
   if(workflowMode==null)return <div className="p-6 text-sm text-zinc-500" role="status">در حال بررسی مسیر پذیرش…</div>;
   if(workflowMode!=='legacy')return <div className="mx-auto max-w-3xl p-4 sm:p-6"><div className="card card-pad space-y-4"><h1 className="page-title">پذیرش با ارجاع مشخص</h1><p className="text-sm leading-8 text-zinc-500">در مسیر فعلی شعبه، ابتدا پذیرش را ثبت کنید. پس از ارجاع مدیر یا انتخاب از صف آزاد، اقلام و مراحل تعمیر را از پروندهٔ همان دستگاه ادامه دهید.</p><Link href="/repairs/new" className="btn-primary">ثبت پذیرش</Link><Link href="/repairs/queue" className="btn-secondary mr-2">کارتابل تعمیر</Link></div></div>;
-  const canFinish = (mobile.trim().length >= 10) && (custFound || (custName.trim()&&custSurname.trim())) && catalog && deviceFormComplete(catalog,devType,deviceValues);
+  const canFinish = (!mobile.trim()||mobile.trim().length>=10) && (custFound || custSurname.trim()) && catalog && deviceFormComplete(catalog,devType,deviceValues) && total!=null && workflow?.can_register_device && (custFound||workflow?.can_create_customer);
 
   return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
@@ -182,7 +158,7 @@ export default function QuickRepairPage() {
         <div className="card card-pad space-y-3">
           <div className="text-[13px] font-semibold text-zinc-500">۱. مشتری و دستگاه</div>
           <div>
-            <label className="label" htmlFor="q-mobile">موبایل *</label>
+            <label className="label" htmlFor="q-mobile">موبایل</label>
             <div className="flex gap-1.5">
               <input id="q-mobile" className="input" dir="ltr" placeholder="۰۹۱۲۳۴۵۶۷۸۹" value={mobile}
                 onChange={(e) => { setMobile(e.target.value); setCustFound(null); }} onBlur={findCustomer} />
@@ -191,8 +167,8 @@ export default function QuickRepairPage() {
               </button>
             </div>
             {custFound && <p className="text-xs text-emerald-600 mt-1"> مشتری موجود: {custFound.label}</p>}
-            {!custFound && mobile.length >= 10 && (
-              <div className="grid sm:grid-cols-2 gap-2 mt-2"><div><label className="label" htmlFor="quick-first-name">نام *</label><input id="quick-first-name" required className="input" value={custName} onChange={event=>setCustName(event.target.value)}/></div><div><label className="label" htmlFor="quick-last-name">نام خانوادگی *</label><input id="quick-last-name" required className="input" value={custSurname} onChange={event=>setCustSurname(event.target.value)}/></div></div>
+            {!custFound && (
+              <div className="grid sm:grid-cols-2 gap-2 mt-2"><div><label className="label" htmlFor="quick-first-name">نام</label><input id="quick-first-name" className="input" value={custName} onChange={event=>setCustName(event.target.value)}/></div><div><label className="label" htmlFor="quick-last-name">نام خانوادگی *</label><input id="quick-last-name" required className="input" value={custSurname} onChange={event=>setCustSurname(event.target.value)}/></div></div>
             )}
           </div>
           {catalogError&&<p role="alert" className="text-sm text-red-600">{catalogError} <button type="button" className="btn-ghost" onClick={retryCatalog}>تلاش دوباره</button></p>}
@@ -226,22 +202,23 @@ export default function QuickRepairPage() {
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="label" htmlFor="q-labor">اجرت</label>
-              <input id="q-labor" className="input" placeholder="شرح" value={laborName} onChange={(e) => setLaborName(e.target.value)} />
+              <input id="q-labor" disabled={!canItems} className="input" placeholder="شرح" value={laborName} onChange={(e) => setLaborName(e.target.value)} />
             </div>
             <div>
-              <label className="label" htmlFor="q-laborp">مبلغ اجرت (تومان)</label>
-              <input id="q-laborp" className="input num" dir="ltr" value={laborPrice} onChange={(e) => setLaborPrice(e.target.value.replace(/[^\d]/g, ""))} />
+              <label className="label" htmlFor="q-laborp">مبلغ اجرت ({currencyUnitLabel(unit)})</label>
+              <input id="q-laborp" disabled={!canItems} className="input num" dir="ltr" value={laborPrice} onChange={(e) => setLaborPrice(e.target.value)} />
             </div>
             <div>
               <label className="label" htmlFor="q-part">قطعه</label>
-              <input id="q-part" className="input" placeholder="شرح" value={partsName} onChange={(e) => setPartsName(e.target.value)} />
+              <input id="q-part" disabled={!canItems} className="input" placeholder="شرح" value={partsName} onChange={(e) => setPartsName(e.target.value)} />
             </div>
             <div>
-              <label className="label" htmlFor="q-partp">مبلغ قطعه (تومان)</label>
-              <input id="q-partp" className="input num" dir="ltr" value={partsPrice} onChange={(e) => setPartsPrice(e.target.value.replace(/[^\d]/g, ""))} />
+              <label className="label" htmlFor="q-partp">مبلغ قطعه ({currencyUnitLabel(unit)})</label>
+              <input id="q-partp" disabled={!canItems} className="input num" dir="ltr" value={partsPrice} onChange={(e) => setPartsPrice(e.target.value)} />
             </div>
           </div>
 
+          {!canItems&&<p className="text-xs text-zinc-500">برای افزودن اقلام تعمیر، پرونده را به تعمیرکار دارای مجوز ارجاع دهید.</p>}
           {/* قفل امنیتی دستگاه */}
           <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2">
             <div className="flex items-center justify-between">
@@ -279,17 +256,18 @@ export default function QuickRepairPage() {
             </SearchableSelect>
           </div>
           <div>
-            <label className="label" htmlFor="q-recv">دریافتی (تومان)</label>
-            <input id="q-recv" className="input num w-40" dir="ltr" placeholder={String(total)} value={received} onChange={(e) => setReceived(e.target.value.replace(/[^\d]/g, ""))} />
+            <label className="label" htmlFor="q-recv">دریافتی ({currencyUnitLabel(unit)})</label>
+            <input id="q-recv" disabled={!canReceive} className="input num w-40" dir="ltr" placeholder={total==null?'':fmtMoneyNumber(total,unit)} value={received} onChange={(e) => setReceived(e.target.value)} />
           </div>
           <div className="text-sm">
             <span className="text-zinc-400">جمع: </span>
-            <span className="font-bold text-lg">{total.toLocaleString("fa-IR")}</span> <span className="text-xs text-zinc-400">تومان</span>
+            <span className="font-bold text-lg">{total==null?'مبلغ نامعتبر':fmtMoney(total,unit)}</span>
           </div>
           <button className="btn-primary btn-lg mr-auto" onClick={finish} disabled={!canFinish || busy || !!createdTicket}>
              {busy ? "در حال ثبت…" : "ثبت و ادامهٔ تعمیر"}
           </button>
         </div>
+        {!canReceive&&<p className="mt-2 text-xs text-zinc-500">ثبت دریافت وجه به مجوز دریافت نیاز دارد؛ پذیرش بدون دریافت وجه قابل ثبت است.</p>}
         {payMethod === "credit" && <p className="text-xs text-amber-600 mt-2">بدهی پس از صدور فاکتور محاسبه می‌شود؛ تحویل تابع مراحل مجاز تعمیر است.</p>}
         {createdTicket && <Link className="btn-secondary mt-2" href={`/repairs/${createdTicket}`}>ادامهٔ پذیرش ثبت‌شده</Link>}
       </div>

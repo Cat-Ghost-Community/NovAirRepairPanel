@@ -2,7 +2,6 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Modal } from "@/components/ui";
@@ -12,13 +11,6 @@ import { fmtMoney, parseMoneyInput } from "@/lib/format";
 import { toast } from "sonner";
 import { postFinancial } from "@/lib/financial-client";
 import {printWhenReady} from '@/lib/print-ready';
-
-async function jfetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { ...init, headers: { ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers ?? {}) } });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error((data as any)?.error ?? "عملیات ناموفق بود.");
-  return data as T;
-}
 
 /** چاپ خودکار وقتی از فرم با ?print=1 برگشتیم */
 export function AutoPrint() {
@@ -102,7 +94,7 @@ export function InvoiceActions({
   const doConfirm = async () => {
     setBusy(true);
     try {
-      await jfetch(`/api/invoices/${invoiceId}/confirm`, { method: "POST", body: JSON.stringify({ payments: [] }) });
+      await postFinancial(`/api/invoices/${invoiceId}/confirm`,{payments:[]});
       toast.success("فاکتور ثبت نهایی شد");
       router.refresh();
     } catch (e: any) {
@@ -115,8 +107,8 @@ export function InvoiceActions({
   const doCancel = async () => {
     setBusy(true);
     try {
-      await jfetch(`/api/invoices/${invoiceId}/cancel`, { method: "POST", body: JSON.stringify({ reason: cancelReason || null }) });
-      toast.success("فاکتور لغو شد و اثر انبار آن برگشت خورد");
+      await postFinancial(`/api/invoices/${invoiceId}/cancel`,{reason:cancelReason||null});
+      toast.success("فاکتور لغو شد");
       setCancelOpen(false);
       router.refresh();
     } catch (e: any) {

@@ -3,12 +3,13 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui";
-import { fmtMoney, fmtDate, toFaDigits } from "@/lib/format";
+import { fmtMoney, fmtDate } from "@/lib/format";
+import type {CurrencyUnit} from '@/lib/format';
 import { SignaturePad } from "@/components/signature-pad";
 import { Checkbox } from "@/components/checkbox";
 import { workflowError } from "@/lib/repair-workflow-shared";
 
-export function TrackActions({ estimateToken, customerName, total, validUntil }: { estimateToken: string; customerName?: string; total?: number; validUntil?: string | null }) {
+export function TrackActions({ estimateToken, customerName, total, validUntil,currencyUnit }: { estimateToken: string; customerName?: string; total?: number; validUntil?: string | null;currencyUnit?:CurrencyUnit }) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,7 @@ export function TrackActions({ estimateToken, customerName, total, validUntil }:
   }
 
   if (signing) {
-    return <div><SignatureApproval estimateToken={estimateToken} customerName={customerName} total={total} validUntil={validUntil} busy={busy} onDone={act} onCancel={() => {setSigning(false);setError(null);}} />{error&&<p role="alert" className="mt-3 text-sm leading-6 text-red-600 dark:text-red-400">{error}</p>}</div>;
+    return <div><SignatureApproval estimateToken={estimateToken} customerName={customerName} total={total} validUntil={validUntil} currencyUnit={currencyUnit} busy={busy} onDone={act} onCancel={() => {setSigning(false);setError(null);}} />{error&&<p role="alert" className="mt-3 text-sm leading-6 text-red-600 dark:text-red-400">{error}</p>}</div>;
   }
 
   return (
@@ -74,6 +75,7 @@ function SignatureApproval({
   customerName,
   total,
   validUntil,
+  currencyUnit,
   busy,
   onDone,
   onCancel,
@@ -82,6 +84,7 @@ function SignatureApproval({
   customerName?: string;
   total?: number;
   validUntil?: string | null;
+  currencyUnit?:CurrencyUnit;
   busy: boolean;
   onDone: (action: "approve", extra: any) => void;
   onCancel: () => void;
@@ -99,7 +102,7 @@ function SignatureApproval({
       {/* متن رضایت حقوقی */}
       <div className="rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 p-3 text-[13px] leading-6 text-zinc-700 dark:text-zinc-300">
         <p>
-          بدین‌وسیله تأیید می‌کنم برآورد هزینه تعمیر دستگاه به مبلغ <strong>{total !== undefined ? fmtMoney(total) : "—"}</strong>
+          بدین‌وسیله تأیید می‌کنم برآورد هزینه تعمیر دستگاه به مبلغ <strong>{total !== undefined ? fmtMoney(total,currencyUnit) : "—"}</strong>
           {validUntil ? <> (معتبر تا {fmtDate(validUntil)})</> : null} را می‌پذیرم و اجازه شروع تعمیر را صادر می‌کنم.
           در صورت تغییر هزینه (مثلاً کشف ایراد پنهان)، پیش از ادامه کار با من هماهنگ می‌شود.
           مسئولیت نگهداری دستگاه در مدت تعمیر و شرایط گارانتی مطابق مقررات تعمیرگاه است.
@@ -123,7 +126,7 @@ function SignatureApproval({
 
       <div className="flex flex-wrap gap-2">
         <button className="btn-secondary btn-sm flex-1" onClick={onCancel} disabled={busy}>بازگشت</button>
-        <button className="btn-primary flex-1" disabled={!canSubmit} onClick={() => onDone("approve", { signature, signed_name: fullName.trim() })}>
+        <button className="btn-primary flex-1" disabled={!canSubmit} onClick={() => onDone("approve", { signature, signed_name: fullName.trim(),consent:true })}>
           {busy ? "در حال ثبت…" : "ثبت امضا و تأیید نهایی"}
         </button>
       </div>

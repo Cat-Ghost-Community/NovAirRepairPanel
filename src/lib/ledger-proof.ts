@@ -11,6 +11,7 @@ function evidence(header:LedgerProofHeader,lines:unknown[]){
   previous_hash:header.previous_hash,reversal_of:header.reversal_of,lines};
 }
 /** Same historical version-1 bytes with constant-memory line consumption. */
+
 export function streamingJournalDigest(header:LedgerProofHeader){
  const hash=createHash('sha256').update(JSON.stringify(evidence(header,[])).slice(0,-2));let first=true,finished=false;
  return {

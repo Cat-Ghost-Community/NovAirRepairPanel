@@ -32,6 +32,7 @@ before(async()=>{
  for(const perm of ['finance.manage','finance.view','expenses.manage','expenses.view'])await db.query(`INSERT INTO ${table('user_permissions')}(user_id,perm,effect) VALUES(3,$1,'allow')`,[perm]);
  await postgresInitializeChart(db,schema,tokens[0]);await postgresCreatePeriod(db,schema,tokens[0],{name:'Financial current year',start_date:day.slice(0,4)+'-01-01',end_date:day.slice(0,4)+'-12-31'});
  await db.query(`INSERT INTO ${table('bank_accounts')}(id,name,current_balance) VALUES(1,'First',0),(2,'Second',0)`);
+
 });
 after(async()=>{try{await db.query('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE');}finally{await other.close();await db.close();}});
 
@@ -133,5 +134,23 @@ describe('canonical PostgreSQL bank, cheque and expense source-to-ledger integra
   const expected=BigInt(2)*BigInt(amount)+BigInt(600),trial=await postgresTrialBalance(db,schema,tokens[0],{to:day});assert.equal(trial.rows.find(row=>row.code==='1000')!.balance,expected.toString());assert.equal(trial.balanced,true);assert.equal(typeof trial.debit,'string');assert.equal(BigInt(trial.debit)-BigInt(trial.credit),BigInt(0));
   const seen=new Set<number>();let after=0,lastBalance:number|string=0;for(let page=0;page<20;page++){const result=await postgresGeneralLedger(db,schema,tokens[0],{account_code:'1000',from:day.slice(0,4)+'-01-01',to:day,after,limit:137});for(const row of result.rows){assert.equal(seen.has(row.id),false);seen.add(row.id);lastBalance=row.balance;}if(result.next==null)break;after=result.next;}
   assert.equal(seen.size,1005);assert.equal(lastBalance,expected.toString());const statements=await postgresFinancialStatements(db,schema,tokens[0],{from:day.slice(0,4)+'-01-01',to:day});assert.equal(statements.assets,(expected+BigInt(1000)).toString());assert.equal(statements.profit,-400);assert.equal(statements.balanceSheetBalanced,true);const proof=await verifyPostgresLedgerEvidence(db,schema);assert.equal(proof.valid,true);assert.equal(proof.count,1006);
+ });
+ it('rolls back a killed bank writer before commit and safely retries the same durable operation',{timeout:30000},async()=>{
+  const before=await balances(),beforeCounts=await counts(),key='financial-killed-writer-001',body={action:'transfer',from_account:1,to_account:2,amount:2,date:day};
+  const child=fork(path.resolve('tests/postgres/bank-worker.ts'),[],{execArgv:['--import','tsx'],env:process.env,stdio:['ignore','ignore','ignore','ipc'],windowsHide:true});
+  try{
+   assert.deepEqual((await once(child,'message',{signal:AbortSignal.timeout(10000)}))[0],{ready:true});
+   const mutated=once(child,'message',{signal:AbortSignal.timeout(10000)});
+   child.send({schema,token:tokens[0],key,body,interrupt:true});
+   assert.deepEqual((await mutated)[0],{mutated:true});
+   assert.deepEqual(await balances(),before);assert.deepEqual(await counts(),beforeCounts);
+   const exited=once(child,'exit',{signal:AbortSignal.timeout(10000)});assert.equal(child.kill('SIGKILL'),true);await exited;
+   const result=await postgresMutateBank(other,schema,tokens[0],key,body),committed=await counts();
+   assert.deepEqual(await balances(),[before[0]-2,before[1]+2]);
+   assert.equal(Number(committed[2])-Number(beforeCounts[2]),2);
+   assert.equal((await db.query(`SELECT count(*) n FROM ${table('operation_receipts')} WHERE operation_key=$1`,[key])).rows[0].n,'1');
+   assert.deepEqual(await postgresMutateBank(db,schema,tokens[0],key,body),result);assert.deepEqual(await counts(),committed);
+   assert.equal((await verifyPostgresLedgerEvidence(db,schema)).valid,true);
+  }finally{if(child.exitCode===null&&child.signalCode===null){const exited=once(child,'exit');child.kill('SIGKILL');await exited;}}
  });
 });

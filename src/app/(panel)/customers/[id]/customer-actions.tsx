@@ -63,8 +63,7 @@ export function CustomerActions({ customerId, canEdit, blacklist }: { customerId
 type MergeCandidate={id:number;first_name?:string;last_name?:string;company?:string;code?:string;mobile?:string};
 const editFields=[['first_name','نام'],['last_name','نام خانوادگی'],['company','شرکت'],['mobile','موبایل'],['email','ایمیل'],['city','شهر'],['phone','تلفن'],['postal_code','کد پستی'],['tax_id','شناسه مالیاتی'],['organization_name','نام سازمان'],['national_id','کد ملی'],['job','شغل'],['nickname','نام مستعار'],['referral_source','طریقه آشنایی']] as const;
 const mergeLabel=(row:MergeCandidate)=>[row.first_name,row.last_name].filter(Boolean).join(' ')||row.company||row.code||toFaDigits(row.id);
-/** Native profile controls reuse the existing design and retain failed-operation
- * identities; unrelated SQLite screens continue using CustomerActions. */
+/** Profile edits and merges retain operation identities across failed requests. */
 export function CustomerProfileActions({customerId,canEdit,canMerge,profile,branchId}:{customerId:number;canEdit:boolean;canMerge:boolean;profile:Record<string,unknown>;branchId?:number}){
  const router=useRouter(),toast=useToast(),[panel,setPanel]=useState<'edit'|'merge'|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
  const inFlight=useRef(false),operations=useRef(new Map<string,string>()),[form,setForm]=useState<Record<string,string>>({});

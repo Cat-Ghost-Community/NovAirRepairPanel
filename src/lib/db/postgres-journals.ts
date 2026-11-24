@@ -1,3 +1,4 @@
+import {lockPostgresFinancialShared} from './pg-financial-admission';
 import {createHash} from 'node:crypto';
 import {HttpError} from '../http-error';import {validateId} from '../validate-id';
 import {normalizeJournal,ledgerText,type JournalInput,type Line,journalDimensions} from '../journal-input';
@@ -6,7 +7,7 @@ import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {authorizePostgresScope,postgresRelation,type Scope} from './postgres-auth';
 type Draft=ReturnType<typeof normalizeJournal>;
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-async function locked<T>(db:PostgresDatabase,schema:string,work:()=>Promise<T>){postgresRelation(schema,'accounting_journals');return db.transaction(async()=>{await db.query('SELECT pg_advisory_xact_lock(hashtext($1),19204301)',[schema]);return work();});}
+async function locked<T>(db:PostgresDatabase,schema:string,work:()=>Promise<T>){postgresRelation(schema,'accounting_journals');return db.transaction(async()=>{await lockPostgresFinancialShared(db,schema);await db.query('SELECT pg_advisory_xact_lock(hashtext($1),19204301)',[schema]);return work();});}
 async function audit(db:PostgresDatabase,schema:string,scope:Scope,action:string,id:number,branch:number,before:unknown,after:unknown){
  await db.query(`INSERT INTO ${postgresRelation(schema,'audit_logs')}(user_id,action,entity,entity_id,"before","after",branch_id,created_at) VALUES($1,$2,'accounting_journal',$3,$4,$5,$6,$7)`,[scope.session.user.id,action,id,before==null?null:JSON.stringify(before),after==null?null:JSON.stringify(after),branch,new Date().toISOString()]);
 }
@@ -32,11 +33,11 @@ async function linesOf(db:PostgresDatabase,schema:string,id:number):Promise<Line
  const result=await db.query(`SELECT position,account_code,debit,credit,memo,customer_id,supplier_id,employee_id,part_id,bank_account_id FROM ${postgresRelation(schema,'accounting_lines')} WHERE journal_id=$1 ORDER BY position LIMIT 501`,[id]);if(result.rows.length>500)throw new HttpError(409,'سند قدیمی بزرگ نیازمند بررسی مستقل است.');
  return result.rows.map(raw=>{const line={position:safePostgresInteger(raw.position),account_code:String(raw.account_code),debit:safePostgresInteger(raw.debit),credit:safePostgresInteger(raw.credit),memo:String(raw.memo)} as Line;for(const key of journalDimensions)line[key]=raw[key]==null?null:safePostgresInteger(raw[key]);return line;});
 }
-async function postRecord(db:PostgresDatabase,schema:string,scope:Scope,id:number,expectedHash?:string,allowReversal=false,sourceEventId?:number){
+async function postRecord(db:PostgresDatabase,schema:string,scope:Scope,id:number,expectedHash?:string,allowReversal=false,sourceEventId?:number,allowOpening=false){
  const table=(name:string)=>postgresRelation(schema,name),raw=(await db.query(`SELECT * FROM ${table('accounting_journals')} WHERE id=$1 AND ($2::bigint IS NULL OR branch_id=$2)`,[id,scope.branchId])).rows[0];if(!raw)throw new HttpError(404,'سند یافت نشد.');
  if(expectedHash!=null&&expectedHash!==raw.request_hash)throw new HttpError(409,'نسخهٔ پیش‌نویس تغییر کرده است.');if(raw.state!=='draft')return {id,state:String(raw.state),duplicate:true};
  // Operational documents need their own policy/source transition port; a manual endpoint must never bypass it.
- if(raw.source_type!=='manual'&&!(allowReversal&&raw.source_type==='journal_reversal')){
+ if(raw.source_type!=='manual'&&!(allowReversal&&raw.source_type==='journal_reversal')&&!(allowOpening&&raw.source_type==='opening')){
   if(sourceEventId==null||!(await db.query(`SELECT e.id FROM ${table('accounting_event_reviews')} r JOIN ${table('accounting_events')} e ON e.id=r.event_id WHERE r.event_id=$1 AND r.journal_id=$2 AND e.branch_id=$3 AND ((e.source_type=$4 AND e.source_id=$5) OR ($4='financial_event' AND e.id::text=$5))`,[sourceEventId,id,raw.branch_id,raw.source_type,raw.source_id])).rowCount)throw new HttpError(409,'ثبت سند عملیاتی فقط از مسیر مصوب مرجع آن مجاز است.');
  }
  if((await db.query(`SELECT journal_id FROM ${table('accounting_journal_voids')} WHERE journal_id=$1`,[id])).rowCount)throw new HttpError(409,'پیش‌نویس باطل شده است.');
@@ -70,6 +71,10 @@ export async function postgresPostScopedJournal(db:PostgresDatabase,schema:strin
   return postRecord(db,schema,scope,id,expectedHash,false,sourceEventId);
  });
 }
+export async function postgresPostOpeningJournal(db:PostgresDatabase,schema:string,scope:Scope,id:number){
+ if(!db.isTransaction())throw Error('Opening posting requires its admitted transaction');
+ return locked(db,schema,()=>postRecord(db,schema,scope,id,undefined,false,undefined,true));
+}
 export async function postgresCreateManualJournal(db:PostgresDatabase,schema:string,token:string,raw:JournalInput){
  const input=normalizeJournal(raw);if(input.source_type!=='manual'||input.reversal_of!=null)throw new HttpError(409,'این مسیر فقط برای پیش‌نویس دستی مستقل است.');
  return db.transaction(async()=>{const scope=await authorizePostgresScope(db,schema,token,'finance.manage',input.branch_id,true);return locked(db,schema,()=>writeDraft(db,schema,scope,input));});
@@ -85,6 +90,30 @@ export async function postgresReverseManualJournal(db:PostgresDatabase,schema:st
   const existing=(await db.query(`SELECT id,posting_date,memo,state FROM ${table('accounting_journals')} WHERE reversal_of=$1`,[id])).rows[0];if(existing){if(existing.posting_date!==input.posting_date||existing.memo!==input.memo||existing.state!=='posted'||raw.state!=='reversed')throw new HttpError(409,'برگشت قبلی متفاوت یا ناقص است و نیازمند بررسی مستقل است.');return {id:safePostgresInteger(existing.id),state:'posted',duplicate:true};}
   if(raw.state!=='posted')throw new HttpError(409,'فقط سند نهایی اصلی قابل برگشت است.');const reversal=await writeDraft(db,schema,scope,input);await postRecord(db,schema,scope,reversal.id,undefined,true);await db.query(`UPDATE ${table('accounting_journals')} SET state='reversed' WHERE id=$1`,[id]);await audit(db,schema,scope,'reverse',id,original.branch_id,{state:'posted'},{state:'reversed',reversal_id:reversal.id,reason:input.memo,branch_id:original.branch_id});return {id:reversal.id,state:'posted',duplicate:false};
  });});
+}
+/** Only the independently approved service correction command may reverse its
+ * own operational journal. Manual journal endpoints retain their source fence. */
+export async function postgresReverseServiceCreditJournal(db:PostgresDatabase,schema:string,scope:Scope,noteId:number,date:string,reason:string){
+ return reverseScopedCreditJournal(db,schema,scope,noteId,date,reason,true);
+}
+export async function postgresReverseReturnCreditJournal(db:PostgresDatabase,schema:string,scope:Scope,noteId:number,date:string,reason:string){
+ return reverseScopedCreditJournal(db,schema,scope,noteId,date,reason,false);
+}
+async function reverseScopedCreditJournal(db:PostgresDatabase,schema:string,scope:Scope,noteId:number,date:string,reason:string,service:boolean){
+ if(!db.isTransaction())throw Error('Service reversal requires its authoritative transaction');
+ if(!['owner','admin'].includes(scope.session.user.role))throw new HttpError(403,'برگشت مستقل توسط مدیر ارشد لازم است.');
+ return locked(db,schema,async()=>{
+  const q=(name:string)=>postgresRelation(schema,name),note=(await db.query(`SELECT n.* FROM ${q('credit_notes')} n WHERE n.id=$1 AND ($2::bigint IS NULL OR n.branch_id=$2) AND EXISTS(SELECT 1 FROM ${q('service_credit_documents')} d WHERE d.return_id=n.return_id)=$3::boolean FOR UPDATE OF n`,[validateId(noteId),scope.branchId,service])).rows[0];
+  if(!note||note.status!=='posted'||safePostgresInteger(note.approved_by)===scope.session.user.id)throw new HttpError(409,'اعتبارنامهٔ قطعی و برگشت مستقل لازم است.');
+  if((await db.query(`SELECT 1 FROM ${q('return_settlements')} WHERE return_id=$1 LIMIT 1`,[note.return_id])).rowCount)throw new HttpError(409,'اعتبار تسویه‌شده نیازمند اصلاح مستقل تسویه است.');
+  const raw=(await db.query(`SELECT j.* FROM ${q('accounting_journals')} j JOIN ${q('accounting_event_reviews')} v ON v.journal_id=j.id JOIN ${q('accounting_events')} e ON e.id=v.event_id WHERE j.id=$1 AND j.branch_id=$2 AND j.state='posted' AND j.reversal_of IS NULL AND e.source_type='credit_note' AND e.source_id=$3 AND e.event_type='recognition'`,[note.journal_id,note.branch_id,String(noteId)])).rows[0];
+  if(!raw)throw new HttpError(409,'سند واقعی اعتبارنامه برای برگشت یافت نشد.');
+  const original=headerOf(raw),input=normalizeJournal({branch_id:original.branch_id,posting_date:date,memo:ledgerText(reason,'دلیل برگشت'),event_key:'reversal:'+original.id,source_type:'journal_reversal',source_id:String(original.id),reversal_of:original.id,lines:(await linesOf(db,schema,original.id)).map(line=>({...line,debit:line.credit,credit:line.debit}))});
+  const reversal=await writeDraft(db,schema,scope,input);await postRecord(db,schema,scope,reversal.id,undefined,true);
+  await db.query(`UPDATE ${q('accounting_journals')} SET state='reversed' WHERE id=$1`,[original.id]);
+  await audit(db,schema,scope,'reverse',original.id,original.branch_id,{state:'posted'},{state:'reversed',reversal_id:reversal.id,reason:input.memo,branch_id:original.branch_id});
+  return {id:reversal.id,state:'posted',duplicate:false};
+ });
 }
 export async function postgresEditManualJournal(db:PostgresDatabase,schema:string,token:string,id:number,input:{posting_date:string;memo:string;lines:JournalInput['lines'];expected_hash:string}){
  return db.transaction(async()=>{const scope=await authorizePostgresScope(db,schema,token,'finance.manage',null,true);return locked(db,schema,async()=>{

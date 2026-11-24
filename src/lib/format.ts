@@ -1,7 +1,7 @@
-/** این ماژول باید در سرور و کلاینت قابل استفاده باشد — هیچ وابستگی به node:sqlite ندارد */
-import { multiplyRial,moneyInputRial } from "@/lib/money";
+/** این ماژول باید در سرور و کلاینت قابل استفاده باشد — هیچ وابستگی به ماژول‌های مخصوص پایگاه داده ندارد */
+import { moneyInputRial } from "@/lib/money";
 
-/** Convert sqlite rows (null-prototype objects) into plain JSON-safe objects for client components */
+/** Serialize server read models as plain JSON values for client components */
 export function plain<T>(value: T): T {
   return JSON.parse(JSON.stringify(value ?? null));
 }
@@ -27,16 +27,6 @@ export function getCurrencyUnit(): CurrencyUnit {
   return CURRENCY_UNIT;
 }
 
-/** خواندن واحد پول از تنظیمات (فقط سمت سرور — در layout از setCurrencyUnit استفاده کنید) */
-export function loadCurrencyUnit(): CurrencyUnit {
-  // پیاده‌سازی سرور در src/lib/currency-server.ts است تا این فایل کلاینت‌پسند بماند
-  return CURRENCY_UNIT;
-}
-
-/** تبدیل عدد از واحد نمایش به ریال (برای ذخیره‌سازی) */
-export function displayToRial(v: number, unit: CurrencyUnit = CURRENCY_UNIT): number {
-  return multiplyRial(unit === "toman" ? 10 : 1, v);
-}
 /** Parse raw form text before any Number conversion, preserving the last rial.
  * Reject sub-rial values and nonnumeric text rather than stripping or rounding. */
 export function parseMoneyInput(value:string,unit:CurrencyUnit=CURRENCY_UNIT,allowZero=false):number {
@@ -81,17 +71,18 @@ export function faQty(n: number | null |undefined): string {
 
 /* ------------------------------- پول -------------------------------- */
 
-function canonicalDisplayNumber(value: number|bigint, unit: CurrencyUnit, grouping: boolean): string {
+function canonicalDisplayNumber(value: number|bigint|string, unit: CurrencyUnit, grouping: boolean): string {
+  if(typeof value==='string'&&!/^-?\d+$/.test(value))throw new Error('Canonical money must be an integer rial amount');
   // Keep the last rial even near MAX_SAFE_INTEGER; dividing a Number by ten
   // can lose the fractional toman at that magnitude.
-  if (typeof value==='bigint'||Number.isSafeInteger(value)) {
+  if (typeof value!=='number'||Number.isSafeInteger(value)) {
     const signed = BigInt(value);
     const amount = signed < BigInt(0) ? -signed : signed;
     const divisor = BigInt(unit === "toman" ? 10 : 1);
     let whole = String(amount / divisor);
     if (grouping) whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     const fraction = amount % divisor;
-    return `${value < 0 ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
+    return `${signed < BigInt(0) ? "-" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
   }
   // Some legacy report expressions still produce fractional rials. Formatting
   // them does not certify or mutate their accounting basis.
@@ -99,13 +90,13 @@ function canonicalDisplayNumber(value: number|bigint, unit: CurrencyUnit, groupi
 }
 
 /** قالب اصلی مبالغ: ورودی ریال، خروجی بر اساس واحد فعال */
-export function fmtMoney(rial: number|bigint | null | undefined, unit?: CurrencyUnit): string {
+export function fmtMoney(rial: number|bigint|string | null | undefined, unit?: CurrencyUnit): string {
   const u = unit ?? CURRENCY_UNIT;
   return `${fmtMoneyNumber(rial,u)} ${currencyUnitLabel(u)}`;
 }
 
 /** Printed tables put the unit in the column heading without changing precision. */
-export function fmtMoneyNumber(rial:number|bigint|null|undefined,unit:CurrencyUnit=CURRENCY_UNIT):string{
+export function fmtMoneyNumber(rial:number|bigint|string|null|undefined,unit:CurrencyUnit=CURRENCY_UNIT):string{
   return toFaDigits(canonicalDisplayNumber(rial??0,unit,true));
 }
 export function currencyUnitLabel(unit:CurrencyUnit=CURRENCY_UNIT):string{
@@ -160,7 +151,6 @@ export function toGregorian(jy: number, jm: number, jd: number) {
   return { gy: d.getUTCFullYear(), gm: d.getUTCMonth() + 1, gd: d.getUTCDate() };
 }
 
-export const JALALI_MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
 export const WEEK_DAYS = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"];
 const WEEK_SHORT = ["ش", "ی", "د", "س", "چ", "پ", "ج"];
 
@@ -202,14 +192,6 @@ export function fmtDate(d: string | Date | null | undefined): string {
   return toFaDigits(`${j.jy}/${String(j.jm).padStart(2, "0")}/${String(j.jd).padStart(2, "0")}`);
 }
 
-/** تاریخ بلند: ۱ مهر ۱۴۰۴ */
-export function fmtDateLong(d: string | Date | null | undefined): string {
-  const date = parseDate(d);
-  if (!date) return "—";
-  const j = presentationDate(date);
-  return `${toFaDigits(j.jd)} ${JALALI_MONTHS[j.jm - 1]} ${toFaDigits(j.jy)}`;
-}
-
 /** تاریخ و ساعت شمسی: ۱۴۰۴/۰۷/۰۱ - ۱۴:۳۰ */
 export function fmtDateTime(d: string | Date | null | undefined): string {
   const date = parseDate(d);
@@ -231,19 +213,6 @@ export function timeAgo(d: string | Date | null | undefined): string {
   const days = Math.floor(hrs / 24);
   if (days < 30) return `${toFaDigits(days)} روز پیش`;
   return fmtDate(date);
-}
-
-export function daysSince(d: string | null | undefined): number {
-  if (!d) return 0;
-  const date = parseDate(d);
-  if (!date) return 0;
-  return Math.floor((Date.now() - date.getTime()) / 86400000);
-}
-
-/** رشته ISO (yyyy-mm-dd) از تاریخ شمسی — برای ذخیره در دیتابیس */
-export function jalaaliToISO(jy: number, jm: number, jd: number): string {
-  const g = toGregorian(jy, jm, jd);
-  return `${g.gy}-${String(g.gm).padStart(2, "0")}-${String(g.gd).padStart(2, "0")}`;
 }
 
 /** تاریخ امروز به شمسی */

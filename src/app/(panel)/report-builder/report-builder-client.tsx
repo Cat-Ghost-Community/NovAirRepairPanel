@@ -1,7 +1,7 @@
 "use client";
+import {postFinancial} from '@/lib/financial-client';
 
 import { SearchableSelect } from "@/components/searchable-select";
-
 
 import { useEffect, useMemo, useState } from "react";
 import { useToast } from "@/components/ui";
@@ -35,7 +35,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
   const [selectedCols, setSelectedCols] = useState<string[]>([]);
   const [sort, setSort] = useState("");
   const [desc, setDesc] = useState(true);
-  const [result, setResult] = useState<{ cols: Col[]; rows: Record<string, any>[] } | null>(null);
+  const [result, setResult] = useState<{ cols: Col[]; rows: Record<string, any>[]; truncated?:boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [showSave, setShowSave] = useState(false);
@@ -68,7 +68,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
       const res = await fetch("/api/report-builder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const d = await res.json();
       if (!res.ok || d.error) throw new Error(d.error);
-      setResult({ cols: d.cols, rows: d.rows });
+      setResult({ cols: d.cols, rows: d.rows, truncated:d.truncated===true });
       return d;
     } catch (e: any) {
       toast(e.message ?? "خطا در اجرای گزارش", "error");
@@ -79,12 +79,8 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
 
   const save = async () => {
     if (!saveName.trim()) { toast("نام گزارش را وارد کنید", "error"); return; }
-    const res = await fetch("/api/report-builder", {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: saveName, source, from, to, filters, cols: selectedCols, sort, desc }),
-    });
-    if (res.ok) { toast("گزارش ذخیره شد"); setSaveName(""); setShowSave(false); fetch("/api/report-builder").then((r) => r.json()).then((d) => setSaved(d.saved ?? [])); }
-    else toast("خطا در ذخیره", "error");
+    if(busy)return;setBusy(true);
+    try{await postFinancial('/api/report-builder',{name:saveName,source,from,to,filters,cols:selectedCols,sort,desc},'PUT');const response=await fetch('/api/report-builder',{cache:'no-store'});if(!response.ok)throw Error('گزارش ذخیره شد؛ دریافت فهرست ناموفق بود.');const result=await response.json();setSaved(result.saved??[]);toast('گزارش ذخیره شد');setSaveName('');setShowSave(false);}catch(error){toast(error instanceof Error?error.message:'ذخیره ناموفق بود.','error');}finally{setBusy(false);}
   };
 
   const loadSaved = (s: Saved) => {
@@ -100,8 +96,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
   };
 
   const deleteSaved = async (id: number) => {
-    await fetch(`/api/report-builder?id=${id}`, { method: "DELETE" });
-    setSaved((p) => p.filter((x) => x.id !== id));
+    if(busy)return;setBusy(true);try{await postFinancial(`/api/report-builder?id=${id}`,{},'DELETE');setSaved((p) => p.filter((x) => x.id !== id));}catch(error){toast(error instanceof Error?error.message:'حذف گزارش انجام نشد.','error');}finally{setBusy(false);}
   };
 
   const exportCsv = () => {
@@ -120,7 +115,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
     const head = result.cols.map((c) => `<th style="border:1px solid #999;padding:6px;background:#f1f5f9">${escapeHtml(c.label)}</th>`).join("");
     const body = result.rows.map((r) => `<tr>${result.cols.map((c) => {
       let v = r[c.key] ?? "";
-      if (c.type === "money" && v) v = fmtMoney(Number(v));
+      if (c.type === "money" && v) v = fmtMoney(v);
       if (c.type === "date" && v) v = fmtDate(String(v));
       return `<td style="border:1px solid #ccc;padding:5px;text-align:center">${escapeHtml(v)}</td>`;
     }).join("")}</tr>`).join("");
@@ -131,7 +126,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
 
   const cell = (c: Col, v: any) => {
     if (v == null || v === "") return "—";
-    if (c.type === "money") return fmtMoney(Number(v));
+    if (c.type === "money") return fmtMoney(v);
     if (c.type === "date") return fmtDate(String(v));
     return String(v);
   };
@@ -140,7 +135,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
     if (!result) return null;
     const moneyCol = result.cols.find((c) => c.type === "money");
     if (!moneyCol) return null;
-    return result.rows.reduce((s, r) => s + (Number(r[moneyCol.key]) || 0), 0);
+    return result.rows.reduce((sum, row) => sum + BigInt(String(row[moneyCol.key]??0)), BigInt(0));
   }, [result]);
 
   return (
@@ -237,6 +232,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
       {/* نتیجه */}
       {result && (
         <div className="card overflow-x-auto">
+          {result.truncated&&<p role="status" className="px-5 py-3 text-sm text-amber-700 dark:text-amber-300">فقط هزار ردیف نخست نمایش داده شده است. پیش از خروجی یا چاپ، بازه یا فیلترها را محدود کنید.</p>}
           <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
             <span className="text-sm text-zinc-500">{toFaDigits(result.rows.length)} ردیف</span>
             {totalMoney != null && <span className="text-sm font-semibold">جمع: {fmtMoney(totalMoney)}</span>}

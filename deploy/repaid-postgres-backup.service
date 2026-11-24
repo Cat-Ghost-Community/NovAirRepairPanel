@@ -1,0 +1,24 @@
+[Unit]
+Description=Repaid encrypted PostgreSQL and uploaded-file recovery point
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=repaid
+Group=repaid
+WorkingDirectory=/opt/repaid
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/repaid/repaid.env
+EnvironmentFile=-/etc/repaid/backup.env
+EnvironmentFile=/etc/repaid/postgres-backup.env
+ExecStart=/usr/bin/node /opt/repaid/.database-tools/linux-recovery.cjs create
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/repaid/postgres-recovery
+TimeoutStartSec=2h
+StandardOutput=journal
+StandardError=journal

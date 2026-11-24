@@ -77,7 +77,7 @@ it('pages a larger collection through the real service without missing or duplic
  assert.equal(seen.size,125);await assert.rejects(()=>devices.list(one,1,{perPage:201}),status(400));
 });
 it('updates and archives customer metadata atomically without moving financial identity or losing history',async()=>{
- const customer=await new PostgresCustomersRepository(db,schema).create(one,1,{first_name:'Editable original'},'ops-edit-customer');
+ const customer=await new PostgresCustomersRepository(db,schema).create(one,1,{last_name:'Fixture family',first_name:'Editable original'},'ops-edit-customer');
  const result=await mutatePostgresCustomer(db,schema,one,1,customer.id,{action:'update',first_name:'نام تازه',mobile:'۰۹۱۲۰۰۸۸۰۰۱'},'ops-profile-update');
  assert.equal((await new PostgresCustomersRepository(db,schema).get(one,1,customer.id)).mobile,'09120088001');
  const audit=(await db.query(`SELECT "before","after" FROM ${t('audit_logs')} WHERE entity='customer' AND entity_id=$1 AND action='update'`,[customer.id])).rows[0];assert.equal(JSON.parse(audit.before).first_name,'Editable original');assert.equal(JSON.parse(audit.after).first_name,'نام تازه');
@@ -116,7 +116,7 @@ it('rolls branch metadata and durable result back when audit persistence fails',
  finally{await db.query(`DROP TRIGGER ops_branch_audit_failure ON ${t('audit_logs')}`);await db.query(`DROP FUNCTION "${schema}".ops_branch_audit_failure()`);}
 });
 it('edits proven legacy NULL ownership without assigning it to a branch and protects shared profiles',async()=>{
- await mutatePostgresCustomer(db,schema,one,1,502,{action:'update',notes:'Local documented profile correction'},'ops-legacy-local-update');
+ await mutatePostgresCustomer(db,schema,one,1,502,{action:'update',last_name:'Documented family',notes:'Local documented profile correction'},'ops-legacy-local-update');
  assert.equal((await db.query(`SELECT branch_id FROM ${t('customers')} WHERE id=502`)).rows[0].branch_id,null);
  await assert.rejects(()=>mutatePostgresCustomer(db,schema,one,1,503,{action:'blacklist'},'ops-legacy-shared-denied'),status(403));
  await assert.rejects(()=>mutatePostgresCustomer(db,schema,owner,null,503,{action:'blacklist'},'ops-legacy-context-required'),status(409));

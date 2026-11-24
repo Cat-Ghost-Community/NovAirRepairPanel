@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for explicitly requested PostgreSQL recovery work
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+Unit=repaid-postgres-recovery-worker.service
+
+[Install]
+WantedBy=timers.target

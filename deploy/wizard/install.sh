@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 gather_settings() {
+  DATABASE_ENGINE=postgres
   APP_DIR=${REPAID_APP_DIR:-/opt/repaid}; DATA_DIR=${REPAID_DATA_DIR:-/var/lib/repaid}; BACKUP_DIR=${REPAID_BACKUP_DIR:-/var/backups/repaid}
   GIT_REPO=${REQUESTED_REPO:-${REPAID_REPO:-$GIT_REPO_DEFAULT}}; GIT_REF=${REQUESTED_REF:-${REPAID_REF:-$GIT_REF_DEFAULT}}; APP_PORT=${REPAID_PORT:-3000}
   DOMAIN=${DOMAIN:-}; SERVER_IP=${SERVER_IP:-}; CONTACT_EMAIL=${ADMIN_EMAIL:-}; SSL_TYPE=${SSL_TYPE:-}
@@ -58,7 +59,8 @@ gather_settings() {
 }
 print_plan() {
   divider
-  printf '  Source: %s\n  Ref: %s\n  Address: %s\n  Code: %s/releases\n  SQLite/objects: %s\n  Encrypted recovery: %s\n' "$GIT_REPO" "$GIT_REF" "$(origin)" "$APP_DIR" "$DATA_DIR" "$BACKUP_DIR"
+  printf '  Source: %s\n  Ref: %s\n  Address: %s\n  Code: %s/releases\n  Private objects/work: %s\n  Encrypted recovery: %s\n' "$GIT_REPO" "$GIT_REF" "$(origin)" "$APP_DIR" "$DATA_DIR" "$BACKUP_DIR"
+  printf '  Database: %s; fresh PostgreSQL installs include a separate restore cluster.\n' "${DATABASE_ENGINE}"
   printf '  One loopback web process; dedicated build identity; no demo data.\n'
   printf '  No database wipe, key regeneration or unrelated Nginx/firewall reset.\n'
   divider
@@ -98,7 +100,8 @@ show_install_complete() {
   printf '  sudo repaid                 # management panel\n  sudo repaid --logs          # application logs\n  sudo repaid --doctor        # database and recovery checks\n\n'
   if [[ $SSL_TYPE == ip ]]; then warn 'Self-signed TLS: verify and trust the certificate on each client. Public CA trust is not enabled.'; fi
   printf '  Next: sign in with your owner account; configure branches and staff.\n'
-  printf '  Retain /etc/repaid/repaid.env and backup.env under separate, private key custody.\n'
+  printf '  Escrow /etc/repaid/postgres-installation.json and restic-password privately, outside this server.\n'
+  printf '  Keep the original application encryption key; configure an independent off-host backup repository.\n'
   printf '  Note: Off-host recovery and commercial accounting acceptance require separate verification.\n'
 }
 fresh_install() {
@@ -130,27 +133,29 @@ fresh_install() {
   resource_preflight && ensure_packages && ensure_identities && ensure_node || return 1
   local parent=$DATA_DIR filesystem
   filesystem=$(findmnt -no FSTYPE -T "$parent") || return 1
-  case $filesystem in nfs*|cifs|smb*|fuse.sshfs) fail 'SQLite requires local durable storage, not a shared network filesystem.'; return 1;; esac
+  case $filesystem in nfs*|cifs|smb*|fuse.sshfs) fail 'Private objects and recovery work require local durable storage.'; return 1;; esac
   APP_PORT=$(select_app_port) || return 1; save_config || return 1
   progress_step 2 8 'Preserve encryption keys and protected configuration'
+  postgres_prepare_host || return 1
   "$NODE_BIN" "$WIZARD_ROOT/deploy/wizard/host.cjs" env-init "$APP_ENV" "$BACKUP_ENV" "$DATA_DIR" "$BACKUP_DIR" "$(origin)" "$(id -g "$SERVICE")" || return 1
   assert_root_file "$APP_ENV" && assert_root_file "$BACKUP_ENV" || return 1
   progress_step 3 8 'Fetch and build the pinned release; details stay in the private log'
   fetch_release && build_candidate || return 1
   progress_step 4 8 'Verify or create the company owner'
   local users owner_email owner_name owner_password confirmation
-  users=$(run_app "$CANDIDATE" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).users') || return 1
+  users=$(installation_deployment "$CANDIDATE" inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).users') || return 1
   if [[ $users == 0 ]]; then
     if [[ -n ${REPAID_OWNER_FILE:-} ]]; then
       assert_secret_file "$REPAID_OWNER_FILE" || return 1
-      "$NODE_BIN" -e 'const fs=require("fs"),v=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));for(const k of ["email","password","name"]){if(typeof v[k]!=="string"||v[k].includes("\0"))throw Error("Invalid owner input");process.stdout.write(v[k]+"\0")}' "$REPAID_OWNER_FILE" | run_app "$CANDIDATE" deployment bootstrap >> "$DEPLOY_LOG" 2>&1 || return 1
+      "$NODE_BIN" -e 'const fs=require("fs"),v=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));for(const k of ["email","password","name"]){if(typeof v[k]!=="string"||v[k].includes("\0"))throw Error("Invalid owner input");process.stdout.write(v[k]+"\0")}' "$REPAID_OWNER_FILE" | installation_deployment "$CANDIDATE" bootstrap >> "$DEPLOY_LOG" 2>&1 || return 1
     else
       [[ ${HAS_TTY:-0} == 1 ]] || { fail 'For unattended setup provide a private REPAID_OWNER_FILE; no default password is created.'; return 1; }
       collect_owner_credentials || return $?
-      printf '%s\0%s\0%s\0' "$owner_email" "$owner_password" "$owner_name" | run_app "$CANDIDATE" deployment bootstrap >> "$DEPLOY_LOG" 2>&1 || return 1
+      printf '%s\0%s\0%s\0' "$owner_email" "$owner_password" "$owner_name" | installation_deployment "$CANDIDATE" bootstrap >> "$DEPLOY_LOG" 2>&1 || return 1
       unset owner_password confirmation
     fi
   else info 'Existing owner retained; no account or password reset.'; fi
+  postgres_apply_grants || return 1
   progress_step 5 8 'Configure this application service and TLS proxy'
   touch "$MAINTENANCE_FILE"; chmod 0644 "$MAINTENANCE_FILE"
   if [[ -f /etc/systemd/system/repaid.service ]]; then
@@ -161,8 +166,9 @@ fresh_install() {
   progress_step 6 8 'Start one web process and verify its database health'
   systemctl enable --now "$SERVICE" && backend_health || return 1
   progress_step 7 8 'Create and independently verify the initial encrypted recovery set'
-  run_app "$CANDIDATE" scheduled >> "$DEPLOY_LOG" 2>&1 && run_app "$CANDIDATE" recovery-set check >> "$DEPLOY_LOG" 2>&1 || { fail 'Initial complete backup verification failed; maintenance remains.'; return 1; }
+    postgres_initial_recovery "$CANDIDATE" || { fail 'Initial PostgreSQL encrypted backup/restore rehearsal failed; maintenance remains.'; return 1; }
   systemctl enable --now repaid-backup.timer repaid-backup-check.timer || return 1
+  systemctl enable --now repaid-postgres-recovery-worker.timer || return 1
   progress_step 8 8 'Install management command and verify HTTPS'
   install_command || return 1
   rm -f -- "$MAINTENANCE_FILE" || return 1

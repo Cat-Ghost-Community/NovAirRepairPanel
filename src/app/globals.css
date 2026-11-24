@@ -3,7 +3,7 @@
 
 @source "./**/*.tsx";
 @source "../components/**/*.tsx";
-/* جلوگیری از اسکن دیتابیس SQLite توسط Tailwind (فایل‌های قفل‌شده باعث panic می‌شوند) */
+/* جلوگیری از اسکن دیتابیس historical local storage توسط Tailwind (فایل‌های قفل‌شده باعث panic می‌شوند) */
 @source not "../../data";
 
 @custom-variant dark (&:where(.dark, .dark *));

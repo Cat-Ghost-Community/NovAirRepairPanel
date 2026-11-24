@@ -14,10 +14,6 @@ const ROUTE_PERMISSIONS: Record<string, string> = {
   chat: "chat.view", labels: "repairs.view", "daily-report": "dashboard.view",
 };
 
-export function isPublicPage(pathname: string): boolean {
-  return pathname === "/login" || pathname === "/track" || pathname.startsWith("/track/");
-}
-
 export function pagePermission(pathname: string): string {
   if (pathname === "/") return "dashboard.view";
   return ROUTE_PERMISSIONS[pathname.split("/")[1]] ?? "settings.view";

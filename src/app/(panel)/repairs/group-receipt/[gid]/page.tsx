@@ -1,20 +1,24 @@
+import { hasPerm } from '@/lib/perms-shared';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import {readPostgresRepairGroupReceipt} from '@/lib/db/pg-repair-receipt';
 import {customerDisplayName} from '@/lib/customer-identity';
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
 import {deviceTypeLabel} from '@/lib/device-catalog';
 import { requirePageAccess } from "@/lib/page-access";
-import { requireRepairRowsAccess } from "@/lib/repair-access";
+
 import { notFound } from "next/navigation";
 import { cookies } from "next/headers";
-import { getDb } from "@/lib/db/schema";
-import { fmtMoney, fmtDate, toFaDigits } from "@/lib/format";
+
+import { fmtMoney as formatMoney, fmtDate, toFaDigits } from "@/lib/format";
 import PrintControls from "@/app/(panel)/repairs/[id]/receipt/print-controls";
-import {repairReceiptPositions,groupReceiptPosition} from '@/lib/repair-receipt-position';
+
 import Link from 'next/link';
-import {canUser} from '@/lib/auth';
-import {HttpError} from '@/lib/api';
+
 import {EmptyState} from '@/components/ui';
 import {DocumentPrintStyles,DocumentFooter,DocumentBrand} from '@/components/document-print';
-import {readPrintSettings} from '@/lib/print-settings-server';
+
 import {printPaper} from '@/lib/print-settings';
 
 export const dynamic = "force-dynamic";
@@ -24,33 +28,22 @@ export default async function GroupReceiptPage({ params,searchParams }: { params
   const session = await requirePageAccess("/repairs/group-receipt/[gid]");
   const deviceCatalog=await currentDeviceCatalog();
   const { gid } = await params;
-  const db = getDb();
-  const tickets = db
-    .prepare(
-      `SELECT t.*, s.name status_name, s.color status_color, c.first_name, c.last_name, c.salutation, c.mobile, c.phone,
-        d.type, d.brand, d.model, d.serial, d.imei
-       FROM repair_tickets t
-       JOIN repair_statuses s ON s.id = t.status_id
-       JOIN customers c ON c.id = t.customer_id
-       JOIN devices d ON d.id = t.device_id
-       WHERE t.group_receipt_id = ? ORDER BY t.id LIMIT 101`
-    )
-    .all(gid) as any[];
+  const store=await cookies();const nativeData=await(async()=>{const {database,schema}=await readyApplicationPostgres(),branch=await postgresCookieBranch(database,schema,session,store.get('repaid_branch')?.value);return readPostgresRepairGroupReceipt(database,schema,store.get('repaid_session')?.value,branch,gid);})();
+  const fmtMoney=(value:number|bigint|string|null|undefined)=>formatMoney(value,nativeData?.currencyUnit);
+  const tickets = nativeData.tickets;
   if (tickets.length === 0) notFound();
-  const branchCookie = (await cookies()).get("repaid_branch")?.value;
-  try{requireRepairRowsAccess(session, tickets, branchCookie);}catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))notFound();throw error;}
   if(tickets.length>100)notFound();
 
   const c = tickets[0];
   if(tickets.some(t=>t.customer_id!==c.customer_id||t.branch_id!==c.branch_id))return <div className="mx-auto max-w-3xl p-4 sm:p-6"><div className="card card-pad" role="alert"><EmptyState title="قبض گروهی نیازمند بررسی اسناد است" body="این شناسه به بیش از یک مشتری یا شعبه تعلق دارد؛ برای حفظ محرمانگی، چاپ متوقف شد. مدیر باید اسناد اصلی را بررسی کند." action={<Link className="btn-secondary" href="/repairs">بازگشت به پذیرش‌ها</Link>}/></div></div>;
-  const shop = (db.prepare("SELECT value FROM settings WHERE key = 'business_name'").get() as any)?.value ?? "RePaird";
-  const amounts=repairReceiptPositions(db,tickets.map(t=>t.id),c.branch_id);
+  const shop = nativeData.shop;
+  const amounts=nativeData.amounts;
   const depositTotal=[...amounts.values()].reduce((sum,p)=>sum+p.net,BigInt(0));
   const receiptReview=[...amounts.values()].some(p=>p.review);
-  const groupCash=groupReceiptPosition(db,gid,c.customer_id,c.branch_id);
+  const groupCash=nativeData.groupCash;
 
-  const documentSettings=readPrintSettings(db),query=await searchParams,paper=printPaper(query.paper,documentSettings.print_receipt_paper);
-  const showPrices = query.price==null?!(await cookies()).get("repaid_receipt_hide_prices"):query.price!=='0';
+  const documentSettings=nativeData.documentSettings,query=await searchParams,paper=printPaper(query.paper,documentSettings.print_receipt_paper);
+  const showPrices = !nativeData?.hidePrices&&(query.price==null?!store.get("repaid_receipt_hide_prices"):query.price!=='0');
 
   return (
     <div className="min-h-dvh bg-zinc-100 dark:bg-zinc-950 print:bg-white" dir="rtl">
@@ -120,7 +113,7 @@ export default async function GroupReceiptPage({ params,searchParams }: { params
           <p>این وجه بین دستگاه‌ها تقسیم نشده است؛ تخصیص به فاکتورها از گردش تأیید اعتبار مشتری انجام می‌شود.</p>
           <p>وضعیت دفترکل: {groupCash.accounting_state==='posted'?'ثبت‌شده':'در انتظار بررسی مالی'}</p>
           <p>مرجع دریافت: {String(groupCash.evidence_reference)}</p>
-          {canUser(session,'finance.manage')&&<Link className="btn-secondary btn-sm print:hidden" href={`/payments/credit?customer_id=${c.customer_id}`}>مدیریت اعتبار مشتری</Link>}
+          {hasPerm(nativeData.permissions,'finance.manage')&&<Link className="btn-secondary btn-sm print:hidden" href={`/payments/credit?customer_id=${c.customer_id}`}>مدیریت اعتبار مشتری</Link>}
         </section>}
 
         {/* شرایط */}

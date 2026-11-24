@@ -37,19 +37,6 @@ export function sourceFa(value?: string | null): string {
   return SOURCE_FA[v] ?? v;
 }
 
-/** نوع دستگاه */
-export const DEVICE_TYPE_FA: Record<string, string> = {
-  mobile: "موبایل", laptop: "لپ‌تاپ", desktop: "دسکتاپ", tablet: "تبلت",
-  console: "کنسول بازی", smartwatch: "ساعت هوشمند", printer: "پرینتر",
-  network: "تجهیزات شبکه", other: "سایر",
-};
-
-/** روش پرداخت */
-export const PAYMENT_METHOD_FA: Record<string, string> = {
-  cash: "نقدی", card: "کارتخوان", transfer: "کارت به کارت", credit: "نسیان",
-  online: "درگاه آنلاین", cheque: "چک",
-};
-
 /** برچسب فارسی کلیدهای دسترسی (repairs.view ← مشاهده پذیرش‌ها) */
 export const PERM_FA: Record<string, string> = {
   "repairs.view": "مشاهده پذیرش‌ها",
@@ -132,7 +119,3 @@ export const PERM_FA: Record<string, string> = {
   "inventory.view": "مشاهده انبار", "sales.view": "مشاهده فروش", "purchasing.view": "مشاهده خرید", "finance.view": "مشاهده امور مالی",
   "hide.prices": "پنهان‌سازی قیمت‌ها از تعمیرکار", "repairs.only_assigned": "فقط پذیرش‌های ارجاع‌شده به خود",
 };
-
-export function permFa(key: string): string {
-  return PERM_FA[key] ?? key;
-}

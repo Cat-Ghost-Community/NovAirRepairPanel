@@ -1,13 +1,15 @@
+
+import {postgresFinancialRequest} from '@/lib/db/pg-financial-http';
+import {postgresFailure} from '@/lib/db/pg-http';
 import { NextRequest } from "next/server";
 import QRCode from "qrcode";
-import { requireSession, fail } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
 /** تولید QR — فقط با نشست معتبر (ابزار داخلی چاپ رسید/سند) */
 export async function GET(req: NextRequest) {
   try {
-    requireSession(req);
+    await postgresFinancialRequest(req,undefined);
     const text = (req.nextUrl.searchParams.get("text") ?? "").slice(0, 300);
     if (!text) return new Response("متن ورودی لازم است", { status: 400 });
     // مسیرهای نسبی اپ به آدرس مطلق تبدیل می‌شوند
@@ -18,6 +20,6 @@ export async function GET(req: NextRequest) {
       headers: { "Content-Type": "image/png", "Cache-Control": "private, max-age=86400" },
     });
   } catch (e) {
-    return fail(e);
+    return (postgresFailure(e));
   }
 }

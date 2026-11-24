@@ -1,15 +1,18 @@
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import type {Session} from '@/lib/auth';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresInvoicePages} from '@/lib/db/pg-invoice-pages';
 import { requirePageAccess } from "@/lib/page-access";
 import { toFaDigits, fmtMoney, fmtDate } from "@/lib/format";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { getDb } from "@/lib/db/schema";
+
 import { EmptyState } from "@/components/ui";
 import { InvStatusBadge } from "@/app/(panel)/repairs/[id]/workspace-client";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
-import { BRANCH_COOKIE, activeBranch, branchWhere } from "@/lib/branch";
-import { redirect } from "next/navigation";
+
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { InvoiceFilters } from "./invoice-filters";
 
 export const dynamic = "force-dynamic";
@@ -19,92 +22,9 @@ const TYPE_BADGE: Record<string, string> = { purchase: "badge-amber", sale: "bad
 
 /** فهرست یکپارچهٔ فاکتورها: خرید، فروش و تعمیر + فیلتر نوع/وضعیت/جست‌وجو/بازه */
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requirePageAccess("/invoices");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "invoices.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-  const q = (sp.q ?? "").trim();
-  const from = /^\d{4}-\d{2}-\d{2}$/.test(sp.from ?? "") ? sp.from : undefined;
-  const to = /^\d{4}-\d{2}-\d{2}$/.test(sp.to ?? "") ? sp.to : undefined;
-  const type = ["purchase", "sale", "repair"].includes(sp.type ?? "") ? sp.type : undefined;
-
-  const where: string[] = ["1=1"];
-  const params: any[] = [];
-  const scope = activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value);
-  const bScope = branchWhere(scope, "i");
-  if (bScope.sql !== "1=1") {
-    where.push(bScope.sql);
-    params.push(...bScope.params);
-  }
-  if (type) {
-    where.push("COALESCE(i.type,'repair') = ?");
-    params.push(type);
-  }
-  if (sp.status === "unpaid") where.push("i.status IN ('issued','partially_paid','overdue')");
-  else if (sp.status) {
-    where.push("i.status = ?");
-    params.push(sp.status);
-  }
-  if (from) {
-    where.push("date(i.date) >= date(?)");
-    params.push(from);
-  }
-  if (to) {
-    where.push("date(i.date) <= date(?)");
-    params.push(to);
-  }
-  if (q) {
-    const like = `%${q}%`;
-    where.push("(i.number LIKE ? OR i.external_number LIKE ? OR (COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) LIKE ? OR sup.name LIKE ? OR t.number LIKE ?)");
-    params.push(like, like, like, like, like);
-  }
-  const whereSql = where.join(" AND ");
-  const base = `FROM effective_invoices i
-    LEFT JOIN customers c ON c.id = i.customer_id AND COALESCE(i.type,'repair') != 'purchase'
-    LEFT JOIN suppliers sup ON sup.id = i.supplier_id
-    LEFT JOIN repair_tickets t ON t.id = i.ticket_id
-    WHERE ${whereSql}`;
-
-  const total = countOf(db, `SELECT COUNT(*) c ${base}`, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  const invoices = JSON.parse(
-    JSON.stringify(
-      db
-        .prepare(
-          `SELECT i.*, c.first_name, c.last_name, c.company, sup.name supplier_name, t.number ticket_number ${base}
-           ORDER BY i.created_at DESC, i.id DESC LIMIT ${perPage} OFFSET ${offset}`
-        )
-        .all(...params) as any[]
-    )
-  ) as any[];
-
-  // مانده و Aging فقط برای مطالبات (فروش/تعمیر)؛ خرید پرداختی است
-  const dueRow = db
-    .prepare(
-      `SELECT COALESCE(SUM(i.total - i.paid),0) due, COUNT(*) c ${base} AND i.status IN ('issued','partially_paid','overdue') AND COALESCE(i.type,'repair') != 'purchase'`
-    )
-    .get(...params) as any;
-  const openInvoices = db
-    .prepare(
-      `SELECT i.total, i.paid, COALESCE(i.due_date, i.date) due ${base} AND i.status IN ('issued','partially_paid','overdue') AND COALESCE(i.type,'repair') != 'purchase'`
-    )
-    .all(...params) as any[];
-  const aging = { current: 0, d30: 0, d60: 0, d90: 0, d90p: 0 };
-  for (const i of openInvoices) {
-    // eslint-disable-next-line react-hooks/purity
-    const days = Math.floor((Date.now() - new Date(String(i.due) + "T00:00:00Z").getTime()) / 86400000);
-    const bal = i.total - i.paid;
-    if (days <= 0) aging.current += bal;
-    else if (days <= 30) aging.d30 += bal;
-    else if (days <= 60) aging.d60 += bal;
-    else if (days <= 90) aging.d90 += bal;
-    else aging.d90p += bal;
-  }
-  const canCreate = canUser(session, "invoices.create");
-  const canPurchase = canUser(session, "purchasing.manage");
+  const session=await requirePageAccess('/invoices'),cookieStore=await cookies(),sp=await searchParams;
+  const q=(sp.q??'').trim(),from=sp.from,to=sp.to,type=['purchase','sale','repair'].includes(sp.type??'')?sp.type:undefined;
+  const {invoices,dueRow,aging,total,page,perPage,totalPages,canCreate,canPurchase}=await loadInvoices(session,cookieStore,sp);
 
   const chipHref = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
@@ -235,4 +155,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
       )}
     </div>
   );
+}
+
+async function loadInvoices(session:Session,cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const app=await readyApplicationPostgres();return new PostgresInvoicePages(app.database,app.schema).list(cookieStore.get('repaid_session')?.value,await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value),sp);}
+
+// مانده و Aging فقط برای مطالبات (فروش/تعمیر)؛ خرید پرداختی است
+
 }

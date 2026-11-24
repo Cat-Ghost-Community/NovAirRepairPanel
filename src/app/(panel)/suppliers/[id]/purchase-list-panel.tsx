@@ -41,7 +41,7 @@ const NEXT_STATUS: Record<string, string> = { pending: "ordered", ordered: "purc
 const NEXT_LABEL: Record<string, string> = { ordered: "سفارش شد", purchased: "خریداری شد" };
 
 const EMPTY_FORM = { name: "", qty: "1", unit: "", est_cost: "", note: "", priority: "normal", part_id: 0 };
-const num = (v: string) => Number(toEnDigits(String(v ?? "")).replace(/\D/g, "")) || 0;
+const quantityInput = (value:string) => toEnDigits(value).trim().replace(/٫/g,'.');
 
 /** لیست خرید تأمین‌کننده — اقلام آزاد یا متصل به قطعهٔ انبار */
 export function SupplierPurchaseList({
@@ -74,11 +74,11 @@ export function SupplierPurchaseList({
   const load = useCallback(
     () =>
       fetch(url)
-        .then((r) => r.json())
+        .then(async r => {const data=await r.json();if(!r.ok)throw new Error(data.error??'دریافت لیست خرید انجام نشد.');return data;})
         .then((d) => setItems(d.items ?? []))
-        .catch(() => {})
+        .catch(error => toast(error instanceof Error?error.message:'دریافت لیست خرید انجام نشد.','error'))
         .finally(() => setLoading(false)),
-    [url]
+    [url,toast]
   );
 
   useEffect(() => {
@@ -103,27 +103,22 @@ export function SupplierPurchaseList({
   };
 
   const add = async () => {
+    if(busy)return;
     if (!form.name.trim()) {
       toast("نام کالا الزامی است.", "error");
       return;
     }
     setBusy(true);
     try {
-      const res = await fetch(`/api/suppliers/${supplierId}/purchase-list`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      await postFinancial(`/api/suppliers/${supplierId}/purchase-list`, {
           name: form.name.trim(),
           part_id: form.part_id || undefined,
-          qty: num(form.qty) || 1,
+          qty: quantityInput(form.qty),
           unit: form.unit.trim(),
           est_cost: parseMoneyInput(String(form.est_cost||'0'),undefined,true),
           note: form.note.trim(),
           priority: form.priority,
-        }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.error) throw new Error(data.error ?? "ذخیره نشد.");
       toast("قلم به لیست خرید اضافه شد");
       setForm({ ...EMPTY_FORM });
       setSugs([]);
@@ -136,34 +131,27 @@ export function SupplierPurchaseList({
   };
 
   const setStatus = async (item: Item, status: string, label: string) => {
-    const res = await fetch(`/api/suppliers/purchase-list/${item.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) {
-      toast(data.error ?? "وضعیت تغییر نکرد.", "error");
-      return;
-    }
+    if(busy)return;setBusy(true);
+    try{
+    await postFinancial(`/api/suppliers/purchase-list/${item.id}`,{status},'PATCH');
     toast(`«${item.name}» ${label}`);
     await load();
+    }catch(error){toast(error instanceof Error?error.message:'وضعیت تغییر نکرد.','error');}finally{setBusy(false);}
   };
 
   const remove = async (item: Item) => {
+    if(busy)return;
     if (!confirm(`«${item.name}» از لیست خرید حذف شود؟`)) return;
-    const res = await fetch(`/api/suppliers/purchase-list/${item.id}`, { method: "DELETE" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) {
-      toast(data.error ?? "حذف نشد.", "error");
-      return;
-    }
+    setBusy(true);try{
+    await postFinancial(`/api/suppliers/purchase-list/${item.id}`,{},'DELETE');
     toast("قلم حذف شد");
     await load();
+    }catch(error){toast(error instanceof Error?error.message:'حذف نشد.','error');}finally{setBusy(false);}
   };
 
   /** تبدیل همهٔ اقلام باز لیست به یک سفارش خرید واقعی برای همین تأمین‌کننده */
   const convert = async () => {
+    if(busy)return;
     if (!confirm("همهٔ اقلام باز این لیست به یک سفارش خرید تبدیل شود؟")) return;
     setBusy(true);
     try {

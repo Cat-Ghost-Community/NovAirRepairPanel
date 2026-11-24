@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "Canonical schema generated only from an isolated empty SQLite fixture; no customer data.",
+  "source": "Frozen native PostgreSQL application schema; no customer data.",
   "sourceSchemaSha256": "1500c38eb7991f6c161eebd27476013af11799f737194d37ceff09521cc6d3a1",
   "tables": [
     {
@@ -86,7 +86,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -141,7 +141,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "watermarks_json",
@@ -201,7 +201,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -305,7 +305,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -360,7 +360,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
@@ -469,7 +469,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "posted_by",
@@ -655,7 +655,7 @@
         }
       ],
       "checks": [
-        "typeof(debit)='integer' AND typeof(credit)='integer' AND debit BETWEEN 0 AND 9007199254740991 AND credit BETWEEN 0 AND 9007199254740991",
+        "TRUE AND TRUE AND debit BETWEEN 0 AND 9007199254740991 AND credit BETWEEN 0 AND 9007199254740991",
         "(debit>0 AND credit=0) OR (credit>0 AND debit=0)"
       ],
       "unique": [
@@ -843,7 +843,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
@@ -974,7 +974,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
@@ -1070,7 +1070,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
@@ -1180,7 +1180,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -1258,7 +1258,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -1329,7 +1329,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
@@ -1477,7 +1477,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -1555,7 +1555,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -1633,7 +1633,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "check_id",
@@ -1698,7 +1698,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
@@ -1780,7 +1780,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -1901,9 +1901,9 @@
         }
       ],
       "checks": [
-        "typeof(qty_micro)='integer' AND qty_micro>0 AND qty_micro<=9007199254740991",
+        "TRUE AND qty_micro>0 AND qty_micro<=9007199254740991",
         "disposition IN ('restock','damaged','disposed','quarantined','rejected','supplier')",
-        "cost_amount IS NULL OR (typeof(cost_amount)='integer' AND cost_amount>=0)"
+        "cost_amount IS NULL OR (TRUE AND cost_amount>=0)"
       ],
       "unique": [
         [
@@ -2044,7 +2044,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "disposition_reference",
@@ -2172,7 +2172,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "object_key",
@@ -2307,7 +2307,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -2361,7 +2361,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -2397,7 +2397,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "left_at",
@@ -2583,7 +2583,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -2620,7 +2620,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -2664,7 +2664,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -2708,7 +2708,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -2863,7 +2863,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "settled_at",
@@ -2935,11 +2935,11 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
-        "typeof(amount)='integer' AND amount>0 AND amount<=9007199254740991"
+        "TRUE AND amount>0 AND amount<=9007199254740991"
       ],
       "unique": [],
       "foreignKeys": [
@@ -3128,12 +3128,12 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
         "kind IN ('reduction','reinstatement','recovery')",
-        "typeof(amount)='integer' AND amount>0 AND amount<=9007199254740991",
+        "TRUE AND amount>0 AND amount<=9007199254740991",
         "state IN ('proposed','approved','posted','rejected')",
         "approved_by IS NULL OR (approved_by!=proposed_by AND approved_by!=user_id)",
         "(kind='reinstatement' AND reverses_id IS NOT NULL) OR (kind!='reinstatement' AND reverses_id IS NULL)",
@@ -3267,12 +3267,12 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
         "method IN ('cash','card','transfer')",
-        "typeof(amount)='integer' AND amount>0 AND amount<=9007199254740991"
+        "TRUE AND amount>0 AND amount<=9007199254740991"
       ],
       "unique": [],
       "foreignKeys": [
@@ -3377,7 +3377,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -3454,7 +3454,7 @@
         }
       ],
       "checks": [
-        "typeof(net_amount)='integer' AND net_amount>=0"
+        "TRUE AND net_amount>=0"
       ],
       "unique": [
         [
@@ -3613,13 +3613,13 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
-        "typeof(amount)='integer' AND amount>0 AND amount<=9007199254740991",
-        "typeof(net_amount)='integer' AND net_amount>=0",
-        "typeof(tax_amount)='integer' AND tax_amount>=0",
+        "TRUE AND amount>0 AND amount<=9007199254740991",
+        "TRUE AND net_amount>=0",
+        "TRUE AND tax_amount>=0",
         "status IN ('draft','approved','posted','reversed','void')",
         "amount=net_amount+tax_amount",
         "approved_by IS NULL OR approved_by!=requested_by"
@@ -3863,12 +3863,12 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
         "kind IN ('allocation','reversal')",
-        "typeof(amount)='integer' AND amount>0 AND amount<=9007199254740991",
+        "TRUE AND amount>0 AND amount<=9007199254740991",
         "source_account IN ('1100','2010')",
         "state IN ('proposed','approved','posted','rejected')",
         "approved_by IS NULL OR approved_by!=proposed_by",
@@ -4030,11 +4030,11 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
-        "typeof(amount)='integer' AND amount>0",
+        "TRUE AND amount>0",
         "source_account IN ('1100','2010')"
       ],
       "unique": [
@@ -4151,7 +4151,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -4363,7 +4363,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "updated_at",
@@ -4508,7 +4508,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -4669,14 +4669,14 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "updated_at",
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -4739,7 +4739,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -4804,7 +4804,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -5023,7 +5023,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "updated_at",
@@ -5313,7 +5313,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "signature_data",
@@ -5440,7 +5440,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -5553,7 +5553,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "applied_at",
@@ -5566,7 +5566,7 @@
       "checks": [
         "kind='invoice_paid_cache'",
         "status IN ('proposed','approved','rehearsed','applied','rejected')",
-        "expected_paid>=0 AND typeof(expected_paid)='integer'",
+        "expected_paid>=0 AND TRUE",
         "approved_by IS NULL OR approved_by!=proposed_by"
       ],
       "unique": [
@@ -5650,7 +5650,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -5700,11 +5700,11 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
-        "typeof(amount)='integer' AND amount>0"
+        "TRUE AND amount>0"
       ],
       "unique": [],
       "foreignKeys": [
@@ -5781,11 +5781,11 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
-        "typeof(amount)='integer' AND amount>0"
+        "TRUE AND amount>0"
       ],
       "unique": [],
       "foreignKeys": [
@@ -5859,7 +5859,7 @@
         }
       ],
       "checks": [
-        "typeof(amount)='integer' AND amount>0"
+        "TRUE AND amount>0"
       ],
       "unique": [
         [
@@ -6004,12 +6004,12 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
         "purpose IN ('ordinary','credit','credit_reversal')",
-        "typeof(principal)='integer' AND principal>=0",
+        "TRUE AND principal>=0",
         "status IN ('proposed','approved','active','superseded','cancelled','rejected')",
         "approved_by IS NULL OR approved_by!=proposed_by"
       ],
@@ -6170,7 +6170,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "schedule_id",
@@ -6441,7 +6441,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "valuation_json",
@@ -6466,7 +6466,7 @@
         }
       ],
       "checks": [
-        "extended_cost IS NULL OR (typeof(extended_cost)='integer' AND extended_cost>=0)"
+        "extended_cost IS NULL OR (TRUE AND extended_cost>=0)"
       ],
       "unique": [],
       "foreignKeys": []
@@ -6525,7 +6525,7 @@
         }
       ],
       "checks": [
-        "carrying_value IS NULL OR (typeof(carrying_value)='integer' AND carrying_value>=0)"
+        "carrying_value IS NULL OR (TRUE AND carrying_value>=0)"
       ],
       "unique": [
         [
@@ -6621,7 +6621,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [
@@ -6911,7 +6911,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "type",
@@ -7073,7 +7073,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -7205,7 +7205,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -7284,7 +7284,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -7356,7 +7356,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "scope",
@@ -7577,7 +7577,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "quantity_precision",
@@ -7699,7 +7699,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "supplier_id",
@@ -7774,7 +7774,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -7953,7 +7953,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -8159,7 +8159,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -8255,7 +8255,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "return_id",
@@ -8352,7 +8352,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "workflow_revision",
@@ -8480,7 +8480,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "object_key",
@@ -8563,7 +8563,7 @@
       ],
       "checks": [
         "length(trim(evidence_reference)) BETWEEN 5 AND 500",
-        "json_valid(member_ids) AND json_type(member_ids)='array' AND json_array_length(member_ids) BETWEEN 1 AND 100"
+        "\"repaid\".repaid_json_array_bounded(member_ids)"
       ],
       "unique": [
         [
@@ -8644,7 +8644,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -8701,7 +8701,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -8910,7 +8910,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "updated_at",
@@ -9016,7 +9016,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -9304,7 +9304,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "updated_at",
@@ -9436,7 +9436,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -9508,7 +9508,7 @@
           "type": "text",
           "required": true,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "document_reference",
@@ -9519,7 +9519,7 @@
         }
       ],
       "checks": [
-        "typeof(amount)='integer' AND amount>0"
+        "TRUE AND amount>0"
       ],
       "unique": [
         [
@@ -9713,7 +9713,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -9767,7 +9767,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -9888,7 +9888,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -9997,7 +9997,7 @@
         }
       ],
       "checks": [
-        "typeof(net_amount)='integer' AND net_amount>0 AND net_amount<=9007199254740991"
+        "TRUE AND net_amount>0 AND net_amount<=9007199254740991"
       ],
       "unique": [
         [
@@ -10122,7 +10122,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "expires_at",
@@ -10265,7 +10265,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "done_at",
@@ -10393,7 +10393,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -10485,7 +10485,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -10710,7 +10710,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -10835,7 +10835,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         },
         {
           "name": "branch_id",
@@ -10921,7 +10921,7 @@
           "type": "text",
           "required": false,
           "primary": 0,
-          "default": "datetime('now')"
+          "default": "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
         }
       ],
       "checks": [],
@@ -10932,1068 +10932,436 @@
   "indexes": [
     {
       "name": "idx_accounting_event_source",
-      "table": "accounting_events",
-      "sql": "CREATE INDEX idx_accounting_event_source ON accounting_events(source_type,source_id)"
+      "table": "accounting_events"
     },
     {
       "name": "idx_accounting_events_branch",
-      "table": "accounting_events",
-      "sql": "CREATE INDEX idx_accounting_events_branch ON accounting_events(branch_id,id)"
+      "table": "accounting_events"
     },
     {
       "name": "idx_accounting_journal_branch_date",
-      "table": "accounting_journals",
-      "sql": "CREATE INDEX idx_accounting_journal_branch_date ON accounting_journals(branch_id,posting_date,id)"
+      "table": "accounting_journals"
     },
     {
       "name": "idx_accounting_lines_account",
-      "table": "accounting_lines",
-      "sql": "CREATE INDEX idx_accounting_lines_account ON accounting_lines(account_code,journal_id)"
+      "table": "accounting_lines"
     },
     {
       "name": "idx_accounting_opening_branch",
-      "table": "accounting_opening_documents",
-      "sql": "CREATE UNIQUE INDEX idx_accounting_opening_branch ON accounting_opening_documents(branch_id) WHERE status!='rejected'"
+      "table": "accounting_opening_documents"
     },
     {
       "name": "idx_accounting_policy_active",
-      "table": "accounting_recognition_policies",
-      "sql": "CREATE UNIQUE INDEX idx_accounting_policy_active ON accounting_recognition_policies(branch_id,kind) WHERE status='approved'"
+      "table": "accounting_recognition_policies"
     },
     {
       "name": "idx_attachment_ticket_recent",
-      "table": "repair_attachments",
-      "sql": "CREATE INDEX idx_attachment_ticket_recent ON repair_attachments(ticket_id,id DESC)"
+      "table": "repair_attachments"
     },
     {
       "name": "idx_audit_branch_recent",
-      "table": "audit_logs",
-      "sql": "CREATE INDEX idx_audit_branch_recent ON audit_logs(branch_id,id DESC)"
+      "table": "audit_logs"
     },
     {
       "name": "idx_audit_entity_history",
-      "table": "audit_logs",
-      "sql": "CREATE INDEX idx_audit_entity_history ON audit_logs(entity,entity_id,id DESC)"
+      "table": "audit_logs"
     },
     {
       "name": "idx_backup_download_actor",
-      "table": "backup_downloads",
-      "sql": "CREATE INDEX idx_backup_download_actor ON backup_downloads(user_id,state,expires_at)"
+      "table": "backup_downloads"
     },
     {
       "name": "idx_backup_preparation_state",
-      "table": "backup_preparations",
-      "sql": "CREATE INDEX idx_backup_preparation_state ON backup_preparations(state)"
+      "table": "backup_preparations"
     },
     {
       "name": "idx_bank_transactions_check",
-      "table": "bank_transactions",
-      "sql": "CREATE UNIQUE INDEX idx_bank_transactions_check ON bank_transactions(check_id) WHERE check_id IS NOT NULL"
+      "table": "bank_transactions"
     },
     {
       "name": "idx_chat_attachments_message",
-      "table": "chat_attachments",
-      "sql": "CREATE INDEX idx_chat_attachments_message ON chat_attachments(message_id)"
+      "table": "chat_attachments"
     },
     {
       "name": "idx_chat_conversations_entity",
-      "table": "chat_conversations",
-      "sql": "CREATE INDEX idx_chat_conversations_entity ON chat_conversations(entity_type, entity_id)"
+      "table": "chat_conversations"
     },
     {
       "name": "idx_chat_conversations_last",
-      "table": "chat_conversations",
-      "sql": "CREATE INDEX idx_chat_conversations_last ON chat_conversations(last_message_at)"
+      "table": "chat_conversations"
     },
     {
       "name": "idx_chat_events_conv",
-      "table": "chat_events",
-      "sql": "CREATE INDEX idx_chat_events_conv ON chat_events(conversation_id, id)"
+      "table": "chat_events"
     },
     {
       "name": "idx_chat_members_user",
-      "table": "chat_members",
-      "sql": "CREATE INDEX idx_chat_members_user ON chat_members(user_id, left_at)"
+      "table": "chat_members"
     },
     {
       "name": "idx_chat_messages_client_key",
-      "table": "chat_messages",
-      "sql": "CREATE UNIQUE INDEX idx_chat_messages_client_key ON chat_messages(conversation_id, client_key) WHERE client_key IS NOT NULL"
+      "table": "chat_messages"
     },
     {
       "name": "idx_chat_messages_conv",
-      "table": "chat_messages",
-      "sql": "CREATE INDEX idx_chat_messages_conv ON chat_messages(conversation_id, id)"
+      "table": "chat_messages"
     },
     {
       "name": "idx_checks_due",
-      "table": "checks",
-      "sql": "CREATE INDEX idx_checks_due ON checks(due_date)"
+      "table": "checks"
     },
     {
       "name": "idx_checks_invoice",
-      "table": "checks",
-      "sql": "CREATE INDEX idx_checks_invoice ON checks(invoice_id)"
+      "table": "checks"
     },
     {
       "name": "idx_checks_payment",
-      "table": "checks",
-      "sql": "CREATE UNIQUE INDEX idx_checks_payment ON checks(payment_id) WHERE payment_id IS NOT NULL"
+      "table": "checks"
     },
     {
       "name": "idx_commission_correction_branch",
-      "table": "commission_corrections",
-      "sql": "CREATE INDEX idx_commission_correction_branch ON commission_corrections(branch_id,id)"
+      "table": "commission_corrections"
     },
     {
       "name": "idx_commission_correction_run",
-      "table": "commission_corrections",
-      "sql": "CREATE INDEX idx_commission_correction_run ON commission_corrections(run_id,state,id)"
+      "table": "commission_corrections"
     },
     {
       "name": "idx_commission_document",
-      "table": "commission_payments",
-      "sql": "CREATE UNIQUE INDEX idx_commission_document ON commission_payments(run_id,method,document_reference)"
+      "table": "commission_payments"
     },
     {
       "name": "idx_commission_payments_run",
-      "table": "commission_payments",
-      "sql": "CREATE INDEX idx_commission_payments_run ON commission_payments(run_id)"
+      "table": "commission_payments"
     },
     {
       "name": "idx_commission_recovery_reference",
-      "table": "commission_corrections",
-      "sql": "CREATE UNIQUE INDEX idx_commission_recovery_reference ON commission_corrections(run_id,settlement_reference) WHERE kind='recovery' AND state='posted'"
+      "table": "commission_corrections"
     },
     {
       "name": "idx_complaints_branch",
-      "table": "complaints",
-      "sql": "CREATE INDEX idx_complaints_branch ON complaints(branch_id,id)"
+      "table": "complaints"
     },
     {
       "name": "idx_credit_active_return",
-      "table": "credit_notes",
-      "sql": "CREATE UNIQUE INDEX idx_credit_active_return ON credit_notes(return_id) WHERE status IN ('draft','approved','posted')"
+      "table": "credit_notes"
     },
     {
       "name": "idx_credit_invoice",
-      "table": "credit_notes",
-      "sql": "CREATE INDEX idx_credit_invoice ON credit_notes(invoice_id,status)"
+      "table": "credit_notes"
     },
     {
       "name": "idx_credit_replacement",
-      "table": "credit_notes",
-      "sql": "CREATE UNIQUE INDEX idx_credit_replacement ON credit_notes(replaces_note_id) WHERE replaces_note_id IS NOT NULL"
+      "table": "credit_notes"
     },
     {
       "name": "idx_customer_credit_branch",
-      "table": "customer_credit_operations",
-      "sql": "CREATE INDEX idx_customer_credit_branch ON customer_credit_operations(branch_id,customer_id,id)"
+      "table": "customer_credit_operations"
     },
     {
       "name": "idx_customer_credit_invoice",
-      "table": "customer_credit_operations",
-      "sql": "CREATE INDEX idx_customer_credit_invoice ON customer_credit_operations(invoice_id,state,id)"
+      "table": "customer_credit_operations"
     },
     {
       "name": "idx_customer_credit_reversal",
-      "table": "customer_credit_operations",
-      "sql": "CREATE INDEX idx_customer_credit_reversal ON customer_credit_operations(reverses_id,state)"
+      "table": "customer_credit_operations"
     },
     {
       "name": "idx_customer_credit_source",
-      "table": "customer_credit_operations",
-      "sql": "CREATE INDEX idx_customer_credit_source ON customer_credit_operations(payment_id,state,id)"
+      "table": "customer_credit_operations"
     },
     {
       "name": "idx_customer_credit_source_invoice",
-      "table": "customer_credit_operations",
-      "sql": "CREATE INDEX idx_customer_credit_source_invoice ON customer_credit_operations(source_invoice_id,state,kind,id)"
+      "table": "customer_credit_operations"
     },
     {
       "name": "idx_daily_reports_branch_date",
-      "table": "daily_reports",
-      "sql": "CREATE INDEX idx_daily_reports_branch_date ON daily_reports(branch_id,report_date,user_id)"
+      "table": "daily_reports"
     },
     {
       "name": "idx_daily_reports_date",
-      "table": "daily_reports",
-      "sql": "CREATE INDEX idx_daily_reports_date ON daily_reports(report_date)"
+      "table": "daily_reports"
     },
     {
       "name": "idx_daily_reports_user",
-      "table": "daily_reports",
-      "sql": "CREATE INDEX idx_daily_reports_user ON daily_reports(user_id)"
+      "table": "daily_reports"
     },
     {
       "name": "idx_device_blacklist_branch",
-      "table": "device_blacklist",
-      "sql": "CREATE INDEX idx_device_blacklist_branch ON device_blacklist(branch_id,id)"
+      "table": "device_blacklist"
     },
     {
       "name": "idx_devices_branch_customer",
-      "table": "devices",
-      "sql": "CREATE INDEX idx_devices_branch_customer ON devices(branch_id,customer_id,id)"
+      "table": "devices"
     },
     {
       "name": "idx_devices_customer",
-      "table": "devices",
-      "sql": "CREATE INDEX idx_devices_customer ON devices(customer_id)"
+      "table": "devices"
     },
     {
       "name": "idx_group_receipts_cash_reference",
-      "table": "repair_group_receipts",
-      "sql": "CREATE UNIQUE INDEX idx_group_receipts_cash_reference ON repair_group_receipts(branch_id,evidence_reference)"
+      "table": "repair_group_receipts"
     },
     {
       "name": "idx_group_receipts_customer",
-      "table": "repair_group_receipts",
-      "sql": "CREATE INDEX idx_group_receipts_customer ON repair_group_receipts(customer_id,branch_id,payment_id)"
+      "table": "repair_group_receipts"
     },
     {
       "name": "idx_installment_accepted_term",
-      "table": "installments",
-      "sql": "CREATE UNIQUE INDEX idx_installment_accepted_term ON installments(schedule_term_id) WHERE schedule_term_id IS NOT NULL"
+      "table": "installments"
     },
     {
       "name": "idx_installment_active",
-      "table": "installment_schedules",
-      "sql": "CREATE UNIQUE INDEX idx_installment_active ON installment_schedules(invoice_id) WHERE status='active'"
+      "table": "installment_schedules"
     },
     {
       "name": "idx_installment_alloc_line",
-      "table": "installment_allocations",
-      "sql": "CREATE INDEX idx_installment_alloc_line ON installment_allocations(installment_id,id)"
+      "table": "installment_allocations"
     },
     {
       "name": "idx_installment_alloc_receipt",
-      "table": "installment_allocations",
-      "sql": "CREATE INDEX idx_installment_alloc_receipt ON installment_allocations(payment_id,id)"
+      "table": "installment_allocations"
     },
     {
       "name": "idx_installment_alloc_reversal",
-      "table": "installment_allocation_reversals",
-      "sql": "CREATE INDEX idx_installment_alloc_reversal ON installment_allocation_reversals(allocation_id)"
+      "table": "installment_allocation_reversals"
     },
     {
       "name": "idx_installment_credit_revision",
-      "table": "installment_schedules",
-      "sql": "CREATE UNIQUE INDEX idx_installment_credit_revision ON installment_schedules(credit_note_id,purpose) WHERE credit_note_id IS NOT NULL AND status IN ('proposed','approved','active','superseded')"
+      "table": "installment_schedules"
     },
     {
       "name": "idx_installment_schedule_branch",
-      "table": "installment_schedules",
-      "sql": "CREATE INDEX idx_installment_schedule_branch ON installment_schedules(branch_id,invoice_id,id)"
+      "table": "installment_schedules"
     },
     {
       "name": "idx_installments_due",
-      "table": "installments",
-      "sql": "CREATE INDEX idx_installments_due ON installments(due_date)"
+      "table": "installments"
     },
     {
       "name": "idx_inventory_source_line",
-      "table": "inventory_movements",
-      "sql": "CREATE UNIQUE INDEX idx_inventory_source_line ON inventory_movements(ref_type,ref_id,source_line_id,type) WHERE source_line_id IS NOT NULL"
+      "table": "inventory_movements"
     },
     {
       "name": "idx_inventory_ticket_consumption",
-      "table": "inventory_movements",
-      "sql": "CREATE UNIQUE INDEX idx_inventory_ticket_consumption ON inventory_movements(ref_id) WHERE ref_type='ticket_item' AND type='repair_consumption'"
+      "table": "inventory_movements"
     },
     {
       "name": "idx_invoice_items_invoice",
-      "table": "invoice_items",
-      "sql": "CREATE INDEX idx_invoice_items_invoice ON invoice_items(invoice_id, sort, id)"
+      "table": "invoice_items"
     },
     {
       "name": "idx_invoices_branch_recent",
-      "table": "invoices",
-      "sql": "CREATE INDEX idx_invoices_branch_recent ON invoices(branch_id,id DESC)"
+      "table": "invoices"
     },
     {
       "name": "idx_invoices_client_key",
-      "table": "invoices",
-      "sql": "CREATE UNIQUE INDEX idx_invoices_client_key ON invoices(client_key) WHERE client_key IS NOT NULL"
+      "table": "invoices"
     },
     {
       "name": "idx_invoices_customer_branch_recent",
-      "table": "invoices",
-      "sql": "CREATE INDEX idx_invoices_customer_branch_recent ON invoices(customer_id,branch_id,id DESC)"
+      "table": "invoices"
     },
     {
       "name": "idx_invoices_status",
-      "table": "invoices",
-      "sql": "CREATE INDEX idx_invoices_status ON invoices(status)"
+      "table": "invoices"
     },
     {
       "name": "idx_invoices_supplier",
-      "table": "invoices",
-      "sql": "CREATE INDEX idx_invoices_supplier ON invoices(supplier_id)"
+      "table": "invoices"
     },
     {
       "name": "idx_invoices_type",
-      "table": "invoices",
-      "sql": "CREATE INDEX idx_invoices_type ON invoices(type, created_at)"
+      "table": "invoices"
     },
     {
       "name": "idx_login_attempts_window",
-      "table": "login_attempts",
-      "sql": "CREATE INDEX idx_login_attempts_window ON login_attempts(window_start)"
+      "table": "login_attempts"
     },
     {
       "name": "idx_messages_branch_status",
-      "table": "messages",
-      "sql": "CREATE INDEX idx_messages_branch_status ON messages(branch_id,status,id)"
+      "table": "messages"
     },
     {
       "name": "idx_movement_location_history",
-      "table": "inventory_movements",
-      "sql": "CREATE INDEX idx_movement_location_history ON inventory_movements(part_id,location_id,id DESC)"
+      "table": "inventory_movements"
     },
     {
       "name": "idx_movements_part",
-      "table": "inventory_movements",
-      "sql": "CREATE INDEX idx_movements_part ON inventory_movements(part_id)"
+      "table": "inventory_movements"
     },
     {
       "name": "idx_notifications_branch_user",
-      "table": "notifications",
-      "sql": "CREATE INDEX idx_notifications_branch_user ON notifications(branch_id,user_id,read,id)"
+      "table": "notifications"
     },
     {
       "name": "idx_operation_business_key",
-      "table": "operation_receipts",
-      "sql": "CREATE UNIQUE INDEX idx_operation_business_key ON operation_receipts(actor_id,operation,operation_key) WHERE scope='business'"
+      "table": "operation_receipts"
     },
     {
       "name": "idx_payments_customer_branch_recent",
-      "table": "payments",
-      "sql": "CREATE INDEX idx_payments_customer_branch_recent ON payments(customer_id,branch_id,id DESC)"
+      "table": "payments"
     },
     {
       "name": "idx_payments_invoice",
-      "table": "payments",
-      "sql": "CREATE INDEX idx_payments_invoice ON payments(invoice_id)"
+      "table": "payments"
     },
     {
       "name": "idx_payments_invoice_direction",
-      "table": "payments",
-      "sql": "CREATE INDEX idx_payments_invoice_direction ON payments(invoice_id,direction,id DESC)"
+      "table": "payments"
     },
     {
       "name": "idx_payments_ticket_receipt",
-      "table": "payments",
-      "sql": "CREATE INDEX idx_payments_ticket_receipt ON payments(ticket_id,direction,branch_id,id)"
+      "table": "payments"
     },
     {
       "name": "idx_payroll_deduction_branch",
-      "table": "payroll_deductions",
-      "sql": "CREATE INDEX idx_payroll_deduction_branch ON payroll_deductions(branch_id,user_id,date)"
+      "table": "payroll_deductions"
     },
     {
       "name": "idx_payroll_source_ticket",
-      "table": "payroll_runs",
-      "sql": "CREATE UNIQUE INDEX idx_payroll_source_ticket ON payroll_runs(source_ticket_id) WHERE source_ticket_id IS NOT NULL"
+      "table": "payroll_runs"
     },
     {
       "name": "idx_refunds_payment",
-      "table": "refunds",
-      "sql": "CREATE INDEX idx_refunds_payment ON refunds(payment_id)"
+      "table": "refunds"
     },
     {
       "name": "idx_repair_assignments_ticket",
-      "table": "repair_assignments",
-      "sql": "CREATE INDEX idx_repair_assignments_ticket ON repair_assignments(ticket_id, id)"
+      "table": "repair_assignments"
     },
     {
       "name": "idx_repair_assignments_to",
-      "table": "repair_assignments",
-      "sql": "CREATE INDEX idx_repair_assignments_to ON repair_assignments(to_user_id, created_at)"
+      "table": "repair_assignments"
     },
     {
       "name": "idx_repair_group_members",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_repair_group_members ON repair_tickets(group_receipt_id,id)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_repair_tariffs_active",
-      "table": "repair_tariffs",
-      "sql": "CREATE INDEX idx_repair_tariffs_active ON repair_tariffs(is_active, device_type)"
+      "table": "repair_tariffs"
     },
     {
       "name": "idx_return_line_source",
-      "table": "business_return_lines",
-      "sql": "CREATE INDEX idx_return_line_source ON business_return_lines(invoice_item_id,return_id)"
+      "table": "business_return_lines"
     },
     {
       "name": "idx_return_refund_reference",
-      "table": "return_settlements",
-      "sql": "CREATE UNIQUE INDEX idx_return_refund_reference ON return_settlements(return_id,document_reference) WHERE document_reference IS NOT NULL"
+      "table": "return_settlements"
     },
     {
       "name": "idx_return_settlement",
-      "table": "return_settlements",
-      "sql": "CREATE INDEX idx_return_settlement ON return_settlements(return_id)"
+      "table": "return_settlements"
     },
     {
       "name": "idx_return_stock_identity",
-      "table": "inventory_movements",
-      "sql": "CREATE UNIQUE INDEX idx_return_stock_identity ON inventory_movements(ref_id) WHERE ref_type='business_return'"
+      "table": "inventory_movements"
     },
     {
       "name": "idx_returns_branch",
-      "table": "business_returns",
-      "sql": "CREATE INDEX idx_returns_branch ON business_returns(branch_id,id)"
+      "table": "business_returns"
     },
     {
       "name": "idx_returns_invoice",
-      "table": "business_returns",
-      "sql": "CREATE INDEX idx_returns_invoice ON business_returns(invoice_id,state)"
+      "table": "business_returns"
     },
     {
       "name": "idx_saved_reports_branch_user",
-      "table": "saved_reports",
-      "sql": "CREATE INDEX idx_saved_reports_branch_user ON saved_reports(branch_id,user_id,id)"
+      "table": "saved_reports"
     },
     {
       "name": "idx_service_credit_item",
-      "table": "service_credit_lines",
-      "sql": "CREATE INDEX idx_service_credit_item ON service_credit_lines(invoice_item_id,note_id)"
+      "table": "service_credit_lines"
     },
     {
       "name": "idx_sessions_expires",
-      "table": "sessions",
-      "sql": "CREATE INDEX idx_sessions_expires ON sessions(expires_at)"
+      "table": "sessions"
     },
     {
       "name": "idx_sessions_user",
-      "table": "sessions",
-      "sql": "CREATE INDEX idx_sessions_user ON sessions(user_id)"
+      "table": "sessions"
     },
     {
       "name": "idx_supplier_purchase_supplier",
-      "table": "supplier_purchase_items",
-      "sql": "CREATE INDEX idx_supplier_purchase_supplier ON supplier_purchase_items(supplier_id, status)"
+      "table": "supplier_purchase_items"
     },
     {
       "name": "idx_tickets_branch",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_branch ON repair_tickets(branch_id)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tickets_branch_recent",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_branch_recent ON repair_tickets(branch_id,created_at DESC,id DESC)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tickets_branch_status_recent",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_branch_status_recent ON repair_tickets(branch_id,status_id,created_at DESC,id DESC)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tickets_created",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_created ON repair_tickets(created_at)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tickets_customer",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_customer ON repair_tickets(customer_id)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tickets_device",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_device ON repair_tickets(device_id)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tickets_status",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_status ON repair_tickets(status_id)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tickets_technician",
-      "table": "repair_tickets",
-      "sql": "CREATE INDEX idx_tickets_technician ON repair_tickets(technician_id)"
+      "table": "repair_tickets"
     },
     {
       "name": "idx_tracking_tokens_expires",
-      "table": "tracking_tokens",
-      "sql": "CREATE INDEX idx_tracking_tokens_expires ON tracking_tokens(expires_at)"
+      "table": "tracking_tokens"
     },
     {
       "name": "idx_transfer_movement",
-      "table": "inventory_movements",
-      "sql": "CREATE UNIQUE INDEX idx_transfer_movement ON inventory_movements(ref_id,type) WHERE ref_type='inventory_transfer'"
+      "table": "inventory_movements"
     },
     {
       "name": "idx_warranties_branch",
-      "table": "warranties",
-      "sql": "CREATE INDEX idx_warranties_branch ON warranties(branch_id,id)"
+      "table": "warranties"
     }
   ],
   "views": [
     {
-      "name": "active_customer_credit",
-      "sql": "CREATE VIEW active_customer_credit AS SELECT a.*,\n a.amount-COALESCE((SELECT SUM(r.amount) FROM customer_credit_operations r WHERE r.reverses_id=a.id AND r.state='posted'),0) remaining\n FROM customer_credit_operations a WHERE a.kind='allocation' AND a.state='posted'"
+      "name": "active_customer_credit"
     },
     {
-      "name": "commission_positions",
-      "sql": "CREATE VIEW commission_positions AS WITH totals AS(\n SELECT r.id run_id,r.user_id,r.earned_commission,r.net_payable,\n COALESCE((SELECT SUM(amount) FROM commission_payments WHERE run_id=r.id),0) paid,\n COALESCE((SELECT SUM(CASE WHEN kind='reduction' THEN amount WHEN kind='reinstatement' THEN -amount ELSE 0 END) FROM commission_corrections WHERE run_id=r.id AND state='posted'),0) reduction,\n COALESCE((SELECT SUM(amount) FROM commission_corrections WHERE run_id=r.id AND kind='recovery' AND state='posted'),0) recovered\n FROM payroll_runs r\n ) SELECT *,earned_commission-reduction effective_commission,net_payable-reduction effective_net,paid-recovered net_paid,\n MAX(0,net_payable-reduction-paid+recovered) payable,MAX(0,paid-recovered-net_payable+reduction) recoverable FROM totals"
+      "name": "commission_positions"
     },
     {
-      "name": "customer_branch_access",
-      "sql": "CREATE VIEW customer_branch_access AS\n    SELECT id customer_id,branch_id FROM customers WHERE branch_id IS NOT NULL\n    UNION SELECT c.id,t.branch_id FROM customers c JOIN repair_tickets t ON t.customer_id=c.id WHERE c.branch_id IS NULL AND t.branch_id IS NOT NULL\n    UNION SELECT c.id,i.branch_id FROM customers c JOIN invoices i ON i.customer_id=c.id WHERE c.branch_id IS NULL AND i.branch_id IS NOT NULL AND i.type!='purchase'\n    UNION SELECT c.id,s.branch_id FROM customers c JOIN sales s ON s.customer_id=c.id WHERE c.branch_id IS NULL AND s.branch_id IS NOT NULL\n    UNION SELECT c.id,p.branch_id FROM customers c JOIN payments p ON p.customer_id=c.id WHERE c.branch_id IS NULL AND p.branch_id IS NOT NULL AND p.supplier_id IS NULL\n    UNION SELECT c.id,a.branch_id FROM customers c JOIN appointments a ON a.customer_id=c.id WHERE c.branch_id IS NULL AND a.branch_id IS NOT NULL"
+      "name": "customer_branch_access"
     },
     {
-      "name": "device_branch_access",
-      "sql": "CREATE VIEW device_branch_access AS\n    SELECT id device_id,branch_id FROM devices WHERE branch_id IS NOT NULL\n    UNION SELECT d.id,c.branch_id FROM devices d JOIN customers c ON c.id=d.customer_id WHERE d.branch_id IS NULL AND c.branch_id IS NOT NULL\n    UNION SELECT d.id,t.branch_id FROM devices d JOIN customers c ON c.id=d.customer_id JOIN repair_tickets t ON t.device_id=d.id WHERE d.branch_id IS NULL AND c.branch_id IS NULL AND t.branch_id IS NOT NULL\n    UNION SELECT d.id,a.branch_id FROM devices d JOIN customers c ON c.id=d.customer_id JOIN appointments a ON a.device_id=d.id WHERE d.branch_id IS NULL AND c.branch_id IS NULL AND a.branch_id IS NOT NULL\n    UNION SELECT d.id,MIN(access.branch_id) FROM devices d JOIN customers c ON c.id=d.customer_id JOIN customer_branch_access access ON access.customer_id=c.id WHERE d.branch_id IS NULL AND c.branch_id IS NULL GROUP BY d.id HAVING COUNT(DISTINCT access.branch_id)=1"
+      "name": "device_branch_access"
     },
     {
-      "name": "effective_installments",
-      "sql": "CREATE VIEW effective_installments AS SELECT i.id,i.customer_id,i.invoice_id,i.ticket_id,i.seq,i.amount,i.due_date,i.reminder_days_before,i.notes,i.user_id,i.created_at,i.schedule_id,i.schedule_term_id,\n COALESCE(s.branch_id,inv.branch_id) branch_id,s.status schedule_state,i.paid_amount stored_paid_amount,i.status stored_status,i.paid_at stored_paid_at,\n CASE WHEN i.schedule_id IS NULL THEN 1 ELSE 0 END legacy_review,\n COALESCE(a.paid,0) paid_amount,CASE WHEN i.schedule_id IS NULL THEN 'legacy_review' WHEN COALESCE(a.paid,0)>=i.amount THEN 'paid' WHEN COALESCE(a.paid,0)>0 THEN 'partially_paid' WHEN i.due_date<date('now') THEN 'overdue' ELSE 'pending' END status,\n a.paid_at paid_at\n FROM installments i LEFT JOIN installment_schedules s ON s.id=i.schedule_id LEFT JOIN invoices inv ON inv.id=i.invoice_id\n LEFT JOIN (SELECT installment_id,SUM(paid) paid,MAX(created_at) paid_at FROM (\n SELECT installment_id,verified_amount paid,created_at FROM installment_allocation_balances\n UNION ALL SELECT installment_id,remaining,created_at FROM active_customer_credit WHERE installment_id IS NOT NULL) GROUP BY installment_id) a ON a.installment_id=i.id\n WHERE s.status='active' OR (i.schedule_id IS NULL AND NOT EXISTS(SELECT 1 FROM installment_schedules accepted WHERE accepted.invoice_id=i.invoice_id AND accepted.status IN ('active','superseded')))"
+      "name": "effective_installments"
     },
     {
-      "name": "effective_invoices",
-      "sql": "CREATE VIEW effective_invoices AS SELECT i.\"id\",i.\"number\",i.\"customer_id\",i.\"ticket_id\",i.\"sale_id\",i.\"branch_id\",i.\"status\",i.\"date\",i.\"due_date\",i.\"subtotal\",i.\"discount\",i.\"tax\",i.\"notes\",i.\"terms\",i.\"revision\",i.\"created_by\",i.\"created_at\",i.\"type\",i.\"supplier_id\",i.\"employee_id\",i.\"external_number\",i.\"confirmed_at\",i.\"confirmed_by\",i.\"stock_posted\",i.\"cancelled_at\",i.\"cancel_reason\",i.\"client_key\",i.\"purchase_order_id\",i.total original_total,i.paid stored_paid,\n (COALESCE((SELECT SUM(p.amount-COALESCE((SELECT SUM(r.amount) FROM refunds r WHERE r.payment_id=p.id),0))\n    FROM payments p WHERE p.invoice_id=i.id AND p.direction=CASE WHEN i.type='purchase' THEN 'out' ELSE 'in' END AND (p.method NOT IN ('check','cheque') OR EXISTS\n  (SELECT 1 FROM checks c WHERE c.payment_id=p.id AND c.status='passed'))),0)\n    + CASE WHEN CASE WHEN i.type='purchase' THEN 'out' ELSE 'in' END='in' THEN\n      COALESCE((SELECT SUM(a.remaining) FROM active_customer_credit a WHERE a.invoice_id=i.id),0)\n      - COALESCE((SELECT SUM(a.remaining) FROM active_customer_credit a WHERE a.source_invoice_id=i.id),0)\n    ELSE 0 END) paid,\n COALESCE((SELECT SUM(c.amount) FROM credit_notes c WHERE c.invoice_id=i.id AND c.status='posted'),0) credit_total,i.total-COALESCE((SELECT SUM(c.amount) FROM credit_notes c WHERE c.invoice_id=i.id AND c.status='posted'),0) total FROM invoices i"
+      "name": "effective_invoices"
     },
     {
-      "name": "installment_allocation_balances",
-      "sql": "CREATE VIEW installment_allocation_balances AS SELECT a.*,a.amount-COALESCE((SELECT SUM(amount) FROM installment_allocation_reversals WHERE allocation_id=a.id),0) remaining,\n CASE WHEN p.settled AND p.direction='in' AND p.allocated+p.credit_used<=p.amount-p.refunded THEN a.amount-COALESCE((SELECT SUM(amount) FROM installment_allocation_reversals WHERE allocation_id=a.id),0) ELSE 0 END verified_amount\n FROM installment_allocations a JOIN installment_receipt_funds p ON p.id=a.payment_id"
+      "name": "installment_allocation_balances"
     },
     {
-      "name": "installment_receipt_funds",
-      "sql": "CREATE VIEW installment_receipt_funds AS SELECT p.*,(p.method NOT IN ('check','cheque') OR EXISTS\n  (SELECT 1 FROM checks c WHERE c.payment_id=p.id AND c.status='passed')) settled,\n COALESCE((SELECT SUM(amount) FROM refunds WHERE payment_id=p.id),0) refunded,\n COALESCE((SELECT SUM(remaining) FROM active_customer_credit WHERE payment_id=p.id),0) credit_used,\n COALESCE((SELECT SUM(a.amount-COALESCE((SELECT SUM(r.amount) FROM installment_allocation_reversals r WHERE r.allocation_id=a.id),0)) FROM installment_allocations a WHERE a.payment_id=p.id),0) allocated\n FROM payments p"
+      "name": "installment_receipt_funds"
     },
     {
-      "name": "invoice_settlements",
-      "sql": "CREATE VIEW invoice_settlements AS\n SELECT p.invoice_id,p.direction,p.amount-COALESCE((SELECT SUM(r.amount) FROM refunds r WHERE r.payment_id=p.id),0) amount FROM payments p WHERE (p.method NOT IN ('check','cheque') OR EXISTS\n  (SELECT 1 FROM checks c WHERE c.payment_id=p.id AND c.status='passed'))\n UNION ALL SELECT source_invoice_id,'in',-remaining FROM active_customer_credit WHERE source_invoice_id IS NOT NULL\n UNION ALL SELECT invoice_id,'in',remaining FROM active_customer_credit"
+      "name": "invoice_settlements"
     },
     {
-      "name": "party_balance_events",
-      "sql": "CREATE VIEW party_balance_events AS\n SELECT CASE WHEN type='purchase' THEN 'supplier' ELSE 'customer' END kind,CASE WHEN type='purchase' THEN supplier_id ELSE customer_id END party_id,branch_id,total amount\n FROM effective_invoices WHERE status NOT IN ('draft','cancelled')\n UNION ALL SELECT 'customer',s.customer_id,s.branch_id,s.total FROM sales s WHERE s.status!='cancelled'\n AND NOT EXISTS(SELECT 1 FROM invoices i WHERE i.sale_id=s.id AND i.status NOT IN ('draft','cancelled'))\n UNION ALL SELECT CASE WHEN p.direction='out' THEN 'supplier' ELSE 'customer' END,CASE WHEN p.direction='out' THEN p.supplier_id ELSE p.customer_id END,p.branch_id,-p.amount\n FROM payments p WHERE p.direction IN ('in','out') AND (p.method NOT IN ('check','cheque') OR EXISTS\n  (SELECT 1 FROM checks c WHERE c.payment_id=p.id AND c.status='passed'))\n UNION ALL SELECT CASE WHEN p.direction='out' THEN 'supplier' ELSE 'customer' END,CASE WHEN p.direction='out' THEN p.supplier_id ELSE p.customer_id END,r.branch_id,r.amount\n FROM refunds r JOIN payments p ON p.id=r.payment_id WHERE p.direction IN ('in','out') AND (p.method NOT IN ('check','cheque') OR EXISTS\n  (SELECT 1 FROM checks c WHERE c.payment_id=p.id AND c.status='passed'))"
+      "name": "party_balance_events"
     }
   ],
-  "sqliteTriggerInventory": [
-    {
-      "name": "accounting_account_class_locked",
-      "table": "accounting_accounts"
-    },
-    {
-      "name": "accounting_automatic_no_delete",
-      "table": "accounting_automatic_postings"
-    },
-    {
-      "name": "accounting_automatic_no_update",
-      "table": "accounting_automatic_postings"
-    },
-    {
-      "name": "accounting_automatic_valid",
-      "table": "accounting_automatic_postings"
-    },
-    {
-      "name": "accounting_cutover_immutable",
-      "table": "accounting_cutover"
-    },
-    {
-      "name": "accounting_cutover_no_delete",
-      "table": "accounting_cutover"
-    },
-    {
-      "name": "accounting_event_immutable",
-      "table": "accounting_events"
-    },
-    {
-      "name": "accounting_event_no_delete",
-      "table": "accounting_events"
-    },
-    {
-      "name": "accounting_journal_insert_draft",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_lines_delete_guard",
-      "table": "accounting_lines"
-    },
-    {
-      "name": "accounting_lines_insert_guard",
-      "table": "accounting_lines"
-    },
-    {
-      "name": "accounting_lines_update_guard",
-      "table": "accounting_lines"
-    },
-    {
-      "name": "accounting_opening_cutoff",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_opening_cutoff_update",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_opening_initial",
-      "table": "accounting_opening_documents"
-    },
-    {
-      "name": "accounting_opening_link_delete",
-      "table": "accounting_opening_event_links"
-    },
-    {
-      "name": "accounting_opening_link_update",
-      "table": "accounting_opening_event_links"
-    },
-    {
-      "name": "accounting_opening_link_valid",
-      "table": "accounting_opening_event_links"
-    },
-    {
-      "name": "accounting_opening_locked",
-      "table": "accounting_opening_documents"
-    },
-    {
-      "name": "accounting_opening_no_delete",
-      "table": "accounting_opening_documents"
-    },
-    {
-      "name": "accounting_opening_no_reverse",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_period_dates_locked",
-      "table": "accounting_periods"
-    },
-    {
-      "name": "accounting_period_no_delete",
-      "table": "accounting_periods"
-    },
-    {
-      "name": "accounting_period_overlap",
-      "table": "accounting_periods"
-    },
-    {
-      "name": "accounting_policy_initial",
-      "table": "accounting_recognition_policies"
-    },
-    {
-      "name": "accounting_policy_locked",
-      "table": "accounting_recognition_policies"
-    },
-    {
-      "name": "accounting_policy_no_delete",
-      "table": "accounting_recognition_policies"
-    },
-    {
-      "name": "accounting_post_valid",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_posted_immutable",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_posted_no_delete",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_reverse_transition",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_review_immutable",
-      "table": "accounting_event_reviews"
-    },
-    {
-      "name": "accounting_review_no_delete",
-      "table": "accounting_event_reviews"
-    },
-    {
-      "name": "accounting_void_header_delete",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_void_header_update",
-      "table": "accounting_journals"
-    },
-    {
-      "name": "accounting_void_immutable",
-      "table": "accounting_journal_voids"
-    },
-    {
-      "name": "accounting_void_line_delete",
-      "table": "accounting_lines"
-    },
-    {
-      "name": "accounting_void_line_insert",
-      "table": "accounting_lines"
-    },
-    {
-      "name": "accounting_void_line_update",
-      "table": "accounting_lines"
-    },
-    {
-      "name": "accounting_void_no_delete",
-      "table": "accounting_journal_voids"
-    },
-    {
-      "name": "accounting_void_valid",
-      "table": "accounting_journal_voids"
-    },
-    {
-      "name": "cancelled_repair_items",
-      "table": "ticket_items"
-    },
-    {
-      "name": "commission_accrual_amount_locked",
-      "table": "payroll_runs"
-    },
-    {
-      "name": "commission_approval_immutable",
-      "table": "commission_approvals"
-    },
-    {
-      "name": "commission_approval_no_delete",
-      "table": "commission_approvals"
-    },
-    {
-      "name": "commission_approved_amount_locked",
-      "table": "payroll_runs"
-    },
-    {
-      "name": "commission_corrected_run_locked",
-      "table": "payroll_runs"
-    },
-    {
-      "name": "commission_correction_initial",
-      "table": "commission_corrections"
-    },
-    {
-      "name": "commission_correction_locked",
-      "table": "commission_corrections"
-    },
-    {
-      "name": "commission_correction_no_delete",
-      "table": "commission_corrections"
-    },
-    {
-      "name": "commission_correction_post",
-      "table": "commission_corrections"
-    },
-    {
-      "name": "commission_financial_branch_locked",
-      "table": "payroll_runs"
-    },
-    {
-      "name": "commission_paid_requires_documents",
-      "table": "payroll_runs"
-    },
-    {
-      "name": "commission_payment_immutable",
-      "table": "commission_payments"
-    },
-    {
-      "name": "commission_payment_no_delete",
-      "table": "commission_payments"
-    },
-    {
-      "name": "commission_payment_valid",
-      "table": "commission_payments"
-    },
-    {
-      "name": "credit_budget",
-      "table": "credit_notes"
-    },
-    {
-      "name": "credit_initial",
-      "table": "credit_notes"
-    },
-    {
-      "name": "credit_line_initial",
-      "table": "credit_note_lines"
-    },
-    {
-      "name": "credit_line_locked",
-      "table": "credit_note_lines"
-    },
-    {
-      "name": "credit_line_no_delete",
-      "table": "credit_note_lines"
-    },
-    {
-      "name": "credit_locked",
-      "table": "credit_notes"
-    },
-    {
-      "name": "credit_no_delete",
-      "table": "credit_notes"
-    },
-    {
-      "name": "credit_replacement_initial",
-      "table": "credit_notes"
-    },
-    {
-      "name": "customer_credit_initial",
-      "table": "customer_credit_operations"
-    },
-    {
-      "name": "customer_credit_invoice_owner",
-      "table": "invoices"
-    },
-    {
-      "name": "customer_credit_locked",
-      "table": "customer_credit_operations"
-    },
-    {
-      "name": "customer_credit_no_delete",
-      "table": "customer_credit_operations"
-    },
-    {
-      "name": "customer_credit_post_guard",
-      "table": "customer_credit_operations"
-    },
-    {
-      "name": "customer_credit_receipt_link",
-      "table": "payments"
-    },
-    {
-      "name": "customer_credit_refund_no_delete",
-      "table": "customer_credit_refunds"
-    },
-    {
-      "name": "customer_credit_refund_no_update",
-      "table": "customer_credit_refunds"
-    },
-    {
-      "name": "daily_report_version_no_delete",
-      "table": "daily_report_versions"
-    },
-    {
-      "name": "daily_report_version_no_update",
-      "table": "daily_report_versions"
-    },
-    {
-      "name": "daily_reports_capture_branch",
-      "table": "daily_reports"
-    },
-    {
-      "name": "device_blacklist_capture_branch",
-      "table": "device_blacklist"
-    },
-    {
-      "name": "financial_correction_evidence_locked",
-      "table": "financial_corrections"
-    },
-    {
-      "name": "financial_correction_no_delete",
-      "table": "financial_corrections"
-    },
-    {
-      "name": "financial_correction_transition",
-      "table": "financial_corrections"
-    },
-    {
-      "name": "group_member_delete",
-      "table": "repair_tickets"
-    },
-    {
-      "name": "group_member_identity",
-      "table": "repair_tickets"
-    },
-    {
-      "name": "group_member_insert",
-      "table": "repair_tickets"
-    },
-    {
-      "name": "group_payment_identity",
-      "table": "payments"
-    },
-    {
-      "name": "installment_accepted_line_initial",
-      "table": "installments"
-    },
-    {
-      "name": "installment_alloc_no_delete",
-      "table": "installment_allocations"
-    },
-    {
-      "name": "installment_alloc_no_update",
-      "table": "installment_allocations"
-    },
-    {
-      "name": "installment_allocation_budget",
-      "table": "installment_allocations"
-    },
-    {
-      "name": "installment_invoice_cancel_locked",
-      "table": "invoices"
-    },
-    {
-      "name": "installment_invoice_owner_locked",
-      "table": "invoices"
-    },
-    {
-      "name": "installment_original_locked",
-      "table": "installments"
-    },
-    {
-      "name": "installment_original_no_delete",
-      "table": "installments"
-    },
-    {
-      "name": "installment_reversal_budget",
-      "table": "installment_allocation_reversals"
-    },
-    {
-      "name": "installment_reversal_no_delete",
-      "table": "installment_allocation_reversals"
-    },
-    {
-      "name": "installment_reversal_no_update",
-      "table": "installment_allocation_reversals"
-    },
-    {
-      "name": "installment_schedule_evidence_locked",
-      "table": "installment_schedules"
-    },
-    {
-      "name": "installment_schedule_initial",
-      "table": "installment_schedules"
-    },
-    {
-      "name": "installment_schedule_locked",
-      "table": "installment_schedules"
-    },
-    {
-      "name": "installment_schedule_no_delete",
-      "table": "installment_schedules"
-    },
-    {
-      "name": "installment_terms_initial",
-      "table": "installment_schedule_terms"
-    },
-    {
-      "name": "installment_terms_no_delete",
-      "table": "installment_schedule_terms"
-    },
-    {
-      "name": "installment_terms_no_update",
-      "table": "installment_schedule_terms"
-    },
-    {
-      "name": "inventory_movement_immutable",
-      "table": "inventory_movements"
-    },
-    {
-      "name": "inventory_movement_no_delete",
-      "table": "inventory_movements"
-    },
-    {
-      "name": "notifications_capture_branch_v2",
-      "table": "notifications"
-    },
-    {
-      "name": "payroll_deduction_branch_locked",
-      "table": "payroll_deductions"
-    },
-    {
-      "name": "repair_group_receipt_no_delete",
-      "table": "repair_group_receipts"
-    },
-    {
-      "name": "repair_group_receipt_no_update",
-      "table": "repair_group_receipts"
-    },
-    {
-      "name": "repair_group_receipt_validate",
-      "table": "repair_group_receipts"
-    },
-    {
-      "name": "return_extended_cost_locked",
-      "table": "inventory_movements"
-    },
-    {
-      "name": "return_header_identity",
-      "table": "business_returns"
-    },
-    {
-      "name": "return_line_eligible",
-      "table": "business_return_lines"
-    },
-    {
-      "name": "return_line_identity",
-      "table": "business_return_lines"
-    },
-    {
-      "name": "return_line_no_delete",
-      "table": "business_return_lines"
-    },
-    {
-      "name": "return_no_delete",
-      "table": "business_returns"
-    },
-    {
-      "name": "return_original_invoice",
-      "table": "invoices"
-    },
-    {
-      "name": "return_original_lines_delete",
-      "table": "invoice_items"
-    },
-    {
-      "name": "return_original_lines_insert",
-      "table": "invoice_items"
-    },
-    {
-      "name": "return_original_lines_update",
-      "table": "invoice_items"
-    },
-    {
-      "name": "return_settlement_locked",
-      "table": "return_settlements"
-    },
-    {
-      "name": "return_settlement_no_delete",
-      "table": "return_settlements"
-    },
-    {
-      "name": "return_state_transition",
-      "table": "business_returns"
-    },
-    {
-      "name": "return_valuation_locked",
-      "table": "business_return_lines"
-    },
-    {
-      "name": "revoke_repair_supervisor_employment",
-      "table": "users"
-    },
-    {
-      "name": "service_credit_line_delete",
-      "table": "service_credit_lines"
-    },
-    {
-      "name": "service_credit_line_insert",
-      "table": "service_credit_lines"
-    },
-    {
-      "name": "service_credit_line_update",
-      "table": "service_credit_lines"
-    },
-    {
-      "name": "service_credit_no_physical",
-      "table": "business_return_lines"
-    },
-    {
-      "name": "service_credit_source_delete",
-      "table": "service_credit_documents"
-    },
-    {
-      "name": "service_credit_source_update",
-      "table": "service_credit_documents"
-    },
-    {
-      "name": "service_credit_state",
-      "table": "business_returns"
-    }
-  ],
-  "quantityRepresentation": "Canonical quantity columns use exact NUMERIC, including legacy SQLite INTEGER-affinity qty fields that permit fractional values. Explicit qty_micro remains BIGINT."
+  "quantityRepresentation": "Canonical quantities use exact NUMERIC; explicit micro-unit columns remain BIGINT."
 }

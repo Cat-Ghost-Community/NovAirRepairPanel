@@ -1,21 +1,20 @@
-import {readDeviceCatalog,deviceTypeFacets} from '@/lib/device-catalog-store';
+
 import {deviceTypeLabel,deviceTypeIcon} from '@/lib/device-catalog';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { EmptyState } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { toFaDigits } from "@/lib/format";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import {postgresIntegration} from '@/lib/db/pg-integration-config';
+
 import {postgresShellState} from '@/lib/db/pg-shell';
 import {readyApplicationPostgres} from '@/lib/db/pg-application';
 import {PostgresDevicesRepository} from '@/lib/db/pg-operational-profiles';
 import {hasPerm} from '@/lib/perms-shared';
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+import { BRANCH_COOKIE } from "@/lib/branch";
 
 export const dynamic = "force-dynamic";
 
@@ -23,35 +22,13 @@ export default async function DevicesPage({ searchParams }: { searchParams: Prom
   const session=await requirePageAccess("/devices");
   const cookieStore=await cookies(),sp=await searchParams;
   const {devices,total,page,perPage,totalPages,canCreate,catalog,facets}=await(async()=>{
-   if(postgresIntegration()){
+   {
     const state=await postgresShellState(cookieStore.get('repaid_session')?.value,cookieStore.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
     const data=await new PostgresDevicesRepository(database,schema).list(cookieStore.get('repaid_session')?.value,state.scope?.branchId??null,{q:sp.q,type:sp.type,page:Number(sp.page??1),perPage:Number(sp.perPage??50)});
     return {...data,canCreate:hasPerm(state.permissions,'devices.create')};
    }
-  const db = getDb();
-  const q = sp.q?.trim();
-  const branch = activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  let sql = `SELECT d.*, c.first_name, c.last_name, c.id cid,
-    (SELECT COUNT(*) FROM repair_tickets t WHERE t.device_id = d.id AND (? IS NULL OR t.branch_id=?)) repair_count
-    FROM devices d JOIN customers c ON c.id = d.customer_id WHERE d.is_archived = 0`;
-  const params: any[] = [branch, branch];
-  sql += " AND (? IS NULL OR d.id IN (SELECT device_id FROM device_branch_access WHERE branch_id=?))";
-  params.push(branch, branch);
-  if (q) {
-    sql += " AND (d.model LIKE ? OR d.brand LIKE ? OR d.serial LIKE ? OR d.imei LIKE ? OR COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'') LIKE ?)";
-    const like = `%${q}%`;
-    params.push(like, like, like, like, like);
-  }
-  if (sp.type) { sql += " AND d.type = ?"; params.push(sp.type); }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY d.created_at DESC LIMIT ${perPage} OFFSET ${offset}`;
-  const devices = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
 
-
-   const facets=deviceTypeFacets(db,branch);
-   return {devices,total,page,perPage,totalPages,facets,catalog:readDeviceCatalog(db),canCreate:canUser(session,'devices.create')};
-  })();
+})();
   const q=sp.q?.trim();
 
   const types = [...catalog.types.filter(type=>facets.some(facet=>facet.id===type.id)).map(type=>type.id),...facets.filter(facet=>!catalog.types.some(type=>type.id===facet.id)).map(facet=>facet.id)];

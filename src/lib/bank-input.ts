@@ -8,7 +8,7 @@ export function bankAmountInput(value:string,unit:'rial'|'toman'){return parseMo
 export function bankRegisterTotal(accounts:ReadonlyArray<{current_balance:unknown}>):bigint|null {
   let total=BigInt(0);for(const account of accounts){if(typeof account.current_balance!=='number'||!Number.isSafeInteger(account.current_balance))return null;total+=BigInt(account.current_balance);}return total;
 }
-/** Existing register rules, shared by SQLite and the asynchronous port. This
+/** Bank register input contract. This
  * validates a recorded movement; it never executes a provider transaction. */
 export function normalizeBankInput(body:BankInput){
   let amount:number;try{amount=rial(body.amount);}catch(error){throw new HttpError(400,(error as Error).message);}

@@ -69,12 +69,18 @@ export default function IranReportsClient() {
         <StockReport d={data} />
       )}
       {tab==='stock_value'&&!loading&&data&&<div className="flex flex-wrap gap-2"><button className="btn-secondary" disabled={!stockAfter} onClick={()=>setStockAfter(0)}>ابتدای موجودی</button><button className="btn-secondary" disabled={!data.next} onClick={()=>setStockAfter(data.next)}>کالاهای بعدی</button></div>}
+      {tab==='ar_ap'&&!loading&&data?.truncated&&<p className="text-sm text-amber-700 dark:text-amber-400" role="status">در هر گروه حداکثر ۱۰۰ طرف حساب نمایش داده می‌شود؛ برای ادامه، دفتر کامل حسابداری را بررسی کنید.</p>}
     </div>
   );
 }
 
+function reportMargin(profit:number|string,revenue:number|string){
+  const denominator=BigInt(revenue);if(denominator<=BigInt(0))return '—';
+  const numerator=BigInt(profit)*BigInt(100),quotient=numerator/denominator,remainder=numerator%denominator;
+  return toFaDigits(String(quotient+(remainder*BigInt(2)>=denominator?BigInt(1):remainder*BigInt(2)<-denominator?BigInt(-1):BigInt(0))))+'٪';
+}
 function PLReport({ d }: { d: any }) {
-  const rows:Array<{label:string;rev:number;cost:number;profit:number}> = d.ledger_categories??[
+  const rows:Array<{label:string;rev:number|string;cost:number|string;profit:number|string}> = d.ledger_categories??[
     { label: "خدمات تعمیر", rev: (d.services??d.labor).revenue, cost: (d.services??d.labor).cost, profit: (d.services??d.labor).profit },
     { label: "قطعات (فروش در تعمیرات)", rev: d.parts.revenue, cost: d.parts.cost, profit: d.parts.profit },
     { label: "فروشگاه (POS)", rev: d.sales.revenue, cost: d.sales.cost, profit: d.sales.profit },
@@ -82,6 +88,7 @@ function PLReport({ d }: { d: any }) {
   return (
     <div className="space-y-4">
       {d.ledger&&<div className="card card-pad text-sm text-amber-700 dark:text-amber-400" role="status">جمع سود و هزینه‌ها فقط از اسناد نهایی دفترکل است؛ اعتبارنامه و برگشت هزینه در آن لحاظ می‌شوند. رویدادهای ثبت‌نشده: {toFaDigits(d.ledger.pendingEvents)}. توازن سند، جایگزین تأیید افتتاحیه و تطبیق کامل نیست.</div>}
+      {d.operational_cost_basis&&<p className="text-xs text-zinc-500">جزئیات عملیاتی پایین صفحه بر اساس مبالغ و بهای ثبت‌شدهٔ ردیف‌های اصلی است و جایگزین دفترکل نیست؛ حقوق و سربار در آن تخصیص نیافته‌اند. ردیف‌های فاقد بهای ثبت‌شده: {toFaDigits(d.undocumented_cost_lines??0)}.</p>}
       <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -99,8 +106,8 @@ function PLReport({ d }: { d: any }) {
                 <td className="p-3 font-medium">{r.label}</td>
                 <td className="p-3 text-left num">{fmtMoney(r.rev)}</td>
                 <td className="p-3 text-left num text-zinc-400">{fmtMoney(r.cost)}</td>
-                <td className={`p-3 text-left num font-medium ${r.profit >= 0 ? "text-emerald-600" : "text-red-500"}`}>{fmtMoney(r.profit)}</td>
-                <td className="p-3 text-left text-xs">{r.rev > 0 ? `${Math.round((r.profit / r.rev) * 100)}٪` : "—"}</td>
+                <td className={`p-3 text-left num font-medium ${BigInt(r.profit) >= BigInt(0) ? "text-emerald-600" : "text-red-500"}`}>{fmtMoney(r.profit)}</td>
+                <td className="p-3 text-left text-xs">{reportMargin(r.profit,r.rev)}</td>
               </tr>
             ))}
           </tbody>
@@ -260,7 +267,7 @@ function StockReport({ d }: { d: any }) {
               <tr key={r.id} className="border-b border-zinc-50 dark:border-zinc-800/40">
                 <td className="p-2"><a href={`/parts/${r.id}`} className="hover:text-brand-600">{r.name}</a></td>
                 <td className="p-2 text-xs">{r.category ?? "—"}</td>
-                <td className="p-2 text-left num">{r.qty.toLocaleString("fa-IR")}</td>
+                <td className="p-2 text-left num">{typeof r.qty==='string'?toFaDigits(r.qty):r.qty.toLocaleString("fa-IR")}</td>
                 <td className="p-2 text-left num">{fmtMoney(r.stock_value)}</td>
                 <td className="p-2 text-left num text-brand-600">{fmtMoney(r.retail_value)}</td>
               </tr>

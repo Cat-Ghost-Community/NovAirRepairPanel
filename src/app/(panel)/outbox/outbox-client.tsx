@@ -1,7 +1,7 @@
 "use client";
+import {postFinancial} from '@/lib/financial-client';
 
 import { SearchableSelect } from "@/components/searchable-select";
-
 
 import { useCallback, useEffect, useState } from "react";
 import { useToast, EmptyState } from "@/components/ui";
@@ -64,11 +64,7 @@ export function OutboxClient({ initialSettings,canConfigure }: { initialSettings
     if (acting) return;
     setActing(true);
     try {
-    const res = await fetch("/api/messages/dispatch", {
-      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    });
-    const d = await res.json();
-    if (!res.ok || d.error) { toast(d.error ?? "خطا", "error"); return d; }
+    const d = await postFinancial('/api/messages/dispatch',body,'PATCH');
     toast(msg);
     load();
     return d;
@@ -80,12 +76,8 @@ export function OutboxClient({ initialSettings,canConfigure }: { initialSettings
     if (savingSms) return;
     setSavingSms(true);
     try {
-    const res = await fetch("/api/settings", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ values: { sms_provider: provider, sms_api_key: apiKey, sms_sender: sender, sms_webhook_url: webhook } }),
-    });
-    if (res.ok) { setApiKey(""); toast("تنظیمات درگاه ذخیره شد"); }
-    else { const data = await res.json(); toast(data.error ?? "خطا در ذخیره تنظیمات", "error"); }
+    await postFinancial('/api/settings',{values:{sms_provider:provider,sms_api_key:apiKey,sms_sender:sender,sms_webhook_url:webhook}},'POST',{persistIdentity:false});
+    setApiKey(""); toast("تنظیمات درگاه ذخیره شد");
     } catch { toast("ارتباط با سرور برقرار نشد. دوباره تلاش کنید.", "error"); }
     finally { setSavingSms(false); }
   };

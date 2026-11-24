@@ -1,0 +1,18 @@
+[Unit]
+Description=Read and authenticate all Repaid encrypted recovery repository data
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=repaid
+Group=repaid
+WorkingDirectory=/opt/repaid
+EnvironmentFile=/etc/repaid/postgres-backup.env
+ExecStart=/usr/bin/node /opt/repaid/.database-tools/linux-recovery.cjs scrub
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/repaid/postgres-recovery
+TimeoutStartSec=2h

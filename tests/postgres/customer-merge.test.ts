@@ -12,7 +12,7 @@ const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST
 if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database)throw Error('Disposable PostgreSQL runner required');
 const db=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),other=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),schema='repaid_integration_'+randomBytes(12).toString('hex'),t=(name:string)=>'"'+schema+'"."'+name+'"',owner=randomBytes(24).toString('hex'),staff=randomBytes(24).toString('hex'),peer=randomBytes(24).toString('hex');
 const customers=new PostgresCustomersRepository(db,schema),devices=new PostgresDevicesRepository(db,schema),status=(n:number)=>(error:unknown)=>(error as {status?:number}).status===n;
-let seq=0;async function customer(branch=1){const key='merge-customer-'+(++seq);return (await customers.create(owner,branch,{first_name:key},key)).id;}
+let seq=0;async function customer(branch=1){const key='merge-customer-'+(++seq);return (await customers.create(owner,branch,{last_name:'Fixture family',first_name:key},key)).id;}
 async function device(id:number){return devices.create(owner,1,{customer_id:id,type:'mobile',brand:'Fixture',model:'Device',serial:'MERGE-'+(++seq)},'merge-device-'+seq);}
 before(async()=>{
  await applyPostgresMigrations(db,schema);

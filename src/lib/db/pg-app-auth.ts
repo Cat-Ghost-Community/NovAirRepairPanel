@@ -1,3 +1,4 @@
+import {lockPostgresFinancialShared} from './pg-financial-admission';
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import type {Session} from '../auth';
 import {deriveLoginHash,hashLoginPassword} from '../credential-verification';
@@ -12,7 +13,7 @@ export type PostgresIdentity={session:Session;permissions:string[]};
 export const postgresSessionDigest=(token:string)=>'sha256:'+createHash('sha256').update(token).digest('hex');
 const validToken=(token:unknown):token is string=>typeof token==='string'&&/^[a-f0-9]{48}$/.test(token);
 
-/** No schema startup, SQLite import, fallback, or seed is performed by authentication. */
+/** Authentication reads current native employment, permissions and session state. */
 export async function authenticatePostgres(db:PostgresDatabase,schema:string,emailInput:unknown,passwordInput:unknown,previousToken?:string):Promise<string>{
  if(typeof emailInput!=='string'||typeof passwordInput!=='string'||emailInput.length>254||emailInput.includes('\0')||passwordInput.length>1024||!emailInput.trim()||!passwordInput)throw new HttpError(400,'ایمیل و گذرواژه معتبر وارد کنید.');
  const table=(name:string)=>postgresRelation(schema,name),email=emailInput.trim().toLowerCase(),key=createHash('sha256').update(email).digest('hex'),now=Date.now();
@@ -55,11 +56,14 @@ export async function authenticatePostgres(db:PostgresDatabase,schema:string,ema
  * request actor/session row locks only inside their own domain transaction. */
 export async function loadPostgresIdentity(db:PostgresDatabase,schema:string,token:string|undefined,lockActor=false):Promise<PostgresIdentity|null>{
  if(!validToken(token))return null;
+ if(lockActor&&db.isTransaction())await lockPostgresFinancialShared(db,schema);
  const table=(name:string)=>postgresRelation(schema,name),rows=await db.query<UserRow>(`SELECT u.id,u.name,u.email,u.role,u.branch_id,u.avatar_color,s.expires_at,b.is_active branch_active FROM ${table('sessions')} s JOIN ${table('users')} u ON u.id=s.user_id LEFT JOIN ${table('branches')} b ON b.id=u.branch_id WHERE s.token=ANY($1::text[]) AND u.is_active=1 ORDER BY s.expires_at DESC LIMIT 1${lockActor?' FOR UPDATE OF u,s':''}`,[[token,postgresSessionDigest(token)]]),row=rows.rows[0];
  if(!row)return null;
  const expiration=row.expires_at instanceof Date?row.expires_at.getTime():Date.parse(row.expires_at);
  if(!Number.isFinite(expiration)||expiration<=Date.now()){
-  await db.query(`DELETE FROM ${table('sessions')} WHERE token=ANY($1::text[])`,[[token,postgresSessionDigest(token)]]);return null;
+  // Read repositories may own a READ ONLY snapshot. Expiration still denies
+  // access immediately; cleanup is performed outside an active transaction.
+  if(!db.isTransaction())await db.query(`DELETE FROM ${table('sessions')} WHERE token=ANY($1::text[])`,[[token,postgresSessionDigest(token)]]);return null;
  }
  if(!['owner','admin'].includes(row.role)&&(row.branch_id==null||Number(row.branch_active)!==1))return null;
  const user:Session['user']={id:safePostgresInteger(row.id),name:String(row.name),email:String(row.email),role:String(row.role),branch_id:row.branch_id==null?null:safePostgresInteger(row.branch_id),avatar_color:String(row.avatar_color??'#0ea5e9')};

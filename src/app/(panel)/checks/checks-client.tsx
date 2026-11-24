@@ -2,11 +2,10 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast, Modal, EmptyState } from "@/components/ui";
-import { fmtMoney, fmtDate, faNum, toFaDigits, todayISO, parseMoneyInput, getCurrencyUnit } from "@/lib/format";
+import { fmtMoney, fmtDate, faNum, todayISO, parseMoneyInput, getCurrencyUnit } from "@/lib/format";
 import { postFinancial } from "@/lib/financial-client";
 
 type Check = {

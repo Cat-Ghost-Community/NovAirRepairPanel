@@ -1,15 +1,15 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresFinancePages} from '@/lib/db/pg-finance-pages';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, fmtDateTime } from "@/lib/format";
 import { EmptyState } from "@/components/ui";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { BRANCH_COOKIE, activeBranch, branchWhere } from "@/lib/branch";
-import { redirect } from "next/navigation";
-import {settledCashTotals,SETTLED_PAYMENT} from '@/lib/payment-state';
 
 export const dynamic = "force-dynamic";
 
@@ -17,46 +17,8 @@ const METHOD_LABELS: Record<string, string> = { cash: "نقدی", card: "کار�
 
 export default async function PaymentsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePageAccess("/payments");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "payments.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-  let sql = `SELECT p.*, ${SETTLED_PAYMENT} settled, c.first_name, c.last_name, i.number invoice_number, s.number sale_number
-       FROM payments p
-       LEFT JOIN customers c ON c.id = p.customer_id
-       LEFT JOIN invoices i ON i.id = p.invoice_id
-       LEFT JOIN sales s ON s.id = p.sale_id
-       WHERE 1=1`;
-  const params: any[] = [];
-  const bScope = branchWhere(activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value), "p");
-  if (bScope.sql !== "1=1") { sql += ` AND ${bScope.sql}`; params.push(...bScope.params); }
-  if (sp.method) { sql += " AND p.method = ?"; params.push(sp.method); }
-  if (sp.direction) { sql += " AND p.direction = ?"; params.push(sp.direction); }
-  if (sp.q) {
-    sql += " AND (p.number LIKE ? OR (COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) LIKE ?)";
-    const like = `%${sp.q}%`;
-    params.push(like, like);
-  }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY p.created_at DESC LIMIT ${perPage} OFFSET ${offset}`;
-  const payments = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
-  const refunds = db
-    .prepare(
-      `SELECT r.*, c.first_name, c.last_name, u.name user_name FROM refunds r
-       LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN users u ON u.id = r.user_id
-       WHERE ${bScope.sql.replace("p.", "r.")}
-       ORDER BY r.created_at DESC LIMIT 5`
-    )
-    .all(...bScope.params) as any[];
-
-  const now=new Date(),today = now.toISOString().slice(0, 10);
-  const until=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)).toISOString().slice(0,10),branch=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  const inToday=settledCashTotals(db,branch,today,until).inflow;
-  const inMonth=settledCashTotals(db,branch,today.slice(0,7)+'-01',until).inflow;
-  const refunded = (db.prepare(`SELECT COALESCE(SUM(r.amount),0) v FROM refunds r WHERE r.created_at >= datetime('now','start of month') AND ${bScope.sql.replace("p.", "r.")}`).get(...bScope.params) as any).v;
+  const sp=await searchParams;
+  const {payments,refunds,total,page,perPage,totalPages,inToday,inMonth,refunded}=await loadFinancePage(await cookies(),sp);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -105,7 +67,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                   <td className="td hidden md:table-cell">
                     {p.invoice_number ? <span className="chip">INV {p.invoice_number}</span> : p.sale_number ? <span className="chip">SALE {p.sale_number}</span> : "—"}
                   </td>
-                  <td className="td"><span>{METHOD_LABELS[p.method] ?? p.method}</span>{!p.settled&&<span className="badge-amber mt-1 block w-fit">وصول‌نشده</span>}</td>
+                  <td className="td"><span>{METHOD_LABELS[p.method??''] ?? p.method}</span>{!p.settled&&<span className="badge-amber mt-1 block w-fit">وصول‌نشده</span>}</td>
                   <td className={`td font-semibold ${p.direction === "out" ? "text-red-600" : "text-emerald-600"}`}>
                     {p.direction === "out" ? "−" : ""}{fmtMoney(p.amount)}
                   </td>
@@ -120,4 +82,9 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
       )}
     </div>
   );
+}
+
+async function loadFinancePage(cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get('repaid_branch')?.value),{database,schema}=await readyApplicationPostgres();return new PostgresFinancePages(database,schema).payments(token,state.scope?.branchId??null,sp);}
+
 }

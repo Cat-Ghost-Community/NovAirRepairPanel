@@ -1,16 +1,19 @@
+
+import {readyApplicationPostgres} from "@/lib/db/pg-application";
+import {PostgresEstimates} from "@/lib/db/pg-estimates";
+import {postgresCookieBranch} from "@/lib/db/pg-branch";
 import {TableScroll} from '@/components/table-scroll';
 import { SignatureView } from "@/components/signature-pad";
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, fmtDate, toFaDigits } from "@/lib/format";
 import { EstStatusBadge } from "@/app/(panel)/repairs/[id]/workspace-client";
 import { EstimateActions } from "./estimate-actions";
 import {chargeKindLabel} from '@/lib/charge-category';
 import {cookies} from 'next/headers';
-import {requireRepairAccess} from '@/lib/repair-access';
-import {assertBranchResource} from '@/lib/branch-access';
+
 import {HttpError} from '@/lib/api';
 
 export const dynamic = "force-dynamic";
@@ -18,24 +21,7 @@ export const dynamic = "force-dynamic";
 export default async function EstimateDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session=await requirePageAccess("/estimates/[id]");
   const { id } = await params;
-  const db = getDb();
-  const estId = Number(id);
-  const e = db
-    .prepare(
-      `SELECT e.*, c.first_name, c.last_name, c.company, c.mobile, c.email, d.brand, d.model, t.number ticket_number
-       FROM estimates e
-       JOIN customers c ON c.id = e.customer_id
-       LEFT JOIN devices d ON d.id = e.device_id
-       LEFT JOIN repair_tickets t ON t.id = e.ticket_id
-       WHERE e.id = ?`
-    )
-    .get(estId) as any;
-  if (!e) notFound();
-  try{
-    const branch=(await cookies()).get('repaid_branch')?.value;
-    if(e.ticket_id)requireRepairAccess(session,Number(e.ticket_id),branch);else assertBranchResource(db,session,branch,'customer',e.customer_id);
-  }catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))notFound();throw error;}
-  const items = db.prepare("SELECT * FROM estimate_items WHERE estimate_id = ? ORDER BY sort, id").all(estId) as any[];
+  const {e,items}=await loadEstimate(session,id);
 
   return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
@@ -73,7 +59,7 @@ export default async function EstimateDetailPage({ params }: { params: Promise<{
             {items.map((i) => (
               <tr key={i.id} className="border-b border-zinc-100 dark:border-zinc-800/60">
                 <td className="td">{i.name}</td>
-                <td className="td"><span className="badge-gray">{chargeKindLabel(i.kind)}</span></td>
+                <td className="td"><span className="badge-gray">{chargeKindLabel(i.kind??'')}</span></td>
                 <td className="td text-right">{i.qty}</td>
                 <td className="td text-right">{fmtMoney(i.unit_price)}</td>
                 <td className="td text-right font-medium">{fmtMoney(i.total)}</td>
@@ -113,4 +99,9 @@ export default async function EstimateDetailPage({ params }: { params: Promise<{
       </div>
     </div>
   );
+}
+
+async function loadEstimate(session:Awaited<ReturnType<typeof requirePageAccess>>,id:string){
+ {const app=await readyApplicationPostgres(),cookieStore=await cookies(),branch=await postgresCookieBranch(app.database,app.schema,session,cookieStore.get("repaid_branch")?.value);try{return await new PostgresEstimates(app.database,app.schema).detail(cookieStore.get("repaid_session")?.value,branch,Number(id));}catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))notFound();throw error;}}
+
 }

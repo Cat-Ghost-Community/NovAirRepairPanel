@@ -1,13 +1,16 @@
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { TrackLookup } from "./track-lookup";
 import {trackingExample} from '@/lib/tracking-example';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresTracking} from '@/lib/db/pg-tracking';
 
 export const dynamic = "force-dynamic";
 
 export default async function TrackPage({searchParams}:{searchParams:Promise<{ticket?:string}>}) {
   const query=await searchParams,initialTicket=typeof query.ticket==='string'?query.ticket.slice(0,100):'';
-  const settings=Object.fromEntries((getDb().prepare("SELECT key,value FROM settings WHERE key IN ('tracking_ticket_example','ticket_prefix','ticket_suffix')").all() as {key:string;value:string}[]).map(row=>[row.key,row.value]));
+  const settings=(await (async()=>{const app=await readyApplicationPostgres();return new PostgresTracking(app.database,app.schema).settings();})());
   return (
     <div className="min-h-dvh bg-zinc-100 dark:bg-zinc-950 flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md">

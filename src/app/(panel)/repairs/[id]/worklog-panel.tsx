@@ -1,5 +1,5 @@
 "use client";
-import {printWhenReady} from '@/lib/print-ready';
+import { printWhenReady } from '@/lib/print-ready';
 
 import { useMemo, useState } from "react";
 import { Avatar } from "@/components/ui";
@@ -7,16 +7,7 @@ import { Icon } from "@/components/icon";
 import { Select } from "@/components/select";
 import { fmtDate, timeAgo, toFaDigits } from "@/lib/format";
 import { statusFa } from "@/lib/status-fa";
-import {
-  KIND_LABEL,
-  describeEntry,
-  groupByDay,
-  hhmm,
-  humanMinutes,
-  weekdayName,
-  type WorkLogKind,
-  type WorkLogRow,
-} from "@/lib/worklog-shared";
+import { KIND_LABEL, describeEntry, groupByDay, hhmm, humanMinutes, weekdayName, type WorkLogKind, type WorkLogRow } from "@/lib/worklog-shared";
 import { LiveElapsed } from "./time-tracker";
 
 /**

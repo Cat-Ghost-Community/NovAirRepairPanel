@@ -1,3 +1,5 @@
+import type {PostgresReadTables} from './pg-read-types';
+import {POSTGRES_BASELINE} from './pg-production-schema';
 import {createHash} from 'node:crypto';
 import {HttpError} from '../http-error';
 import {postgresRelation} from './postgres-auth';
@@ -14,9 +16,9 @@ import {readPostgresDeviceCatalog} from './pg-device-catalog';
 
 export const DEVICE_TYPES=['mobile','laptop','desktop','tablet','console','smartwatch','printer','network','other'] as const;
 const legacyTypes:Record<string,string>={'موبایل':'mobile','لپ‌تاپ':'laptop','دسکتاپ':'desktop','تبلت':'tablet','کنسول بازی':'console','ساعت هوشمند':'smartwatch','پرینتر':'printer','تجهیزات شبکه':'network','سایر':'other'};
-export function operationalRow(row:Record<string,unknown>){
- const numeric=new Set(['id','customer_id','branch_id','created_by','is_archived','is_blacklisted','battery_health','service_interval_days','repair_count','cid','credit_limit','is_vip','is_colleague']);
- return Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value!=null&&numeric.has(key)?safePostgresInteger(value as string|number|bigint):value]));
+export function operationalRow<T=Record<string,unknown>>(row:Record<string,unknown>){
+ const numeric=new Set(['repair_count','cid',...POSTGRES_BASELINE.tables.filter(t=>['devices','suppliers','repair_tickets','warranties'].includes(t.name)).flatMap(t=>t.columns.filter(c=>c.type==='bigint').map(c=>c.name))]);
+ return Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value!=null&&numeric.has(key)?safePostgresInteger(value as string|number|bigint):value])) as T;
 }
 function paging(query:{page?:number;perPage?:number;q?:string}){
  const page=query.page??1,perPage=query.perPage??50,q=(query.q??'').trim();
@@ -36,7 +38,7 @@ export class PostgresDevicesRepository{
    const from=`${t('devices')} d JOIN ${t('customers')} c ON c.id=d.customer_id`,predicate=where.join(' AND '),total=safePostgresInteger((await this.db.query(`SELECT COUNT(*) n FROM ${from} WHERE ${predicate}`,values)).rows[0].n);
    const rows=(await this.db.query(`SELECT d.*,c.first_name,c.last_name,c.id cid,COALESCE(history.repair_count,0) repair_count FROM ${from} LEFT JOIN (SELECT device_id,COUNT(*) repair_count FROM ${t('repair_tickets')} WHERE ($1::bigint IS NULL OR branch_id=$1) GROUP BY device_id) history ON history.device_id=d.id WHERE ${predicate} ORDER BY d.created_at DESC,d.id DESC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,perPage,(page-1)*perPage])).rows;
    const facets=(await this.db.query(`SELECT d.type,COUNT(*) n FROM ${t('devices')} d WHERE d.is_archived=0 AND ($1::bigint IS NULL OR EXISTS(SELECT 1 FROM ${t('device_branch_access')} access WHERE access.device_id=d.id AND access.branch_id=$1)) GROUP BY d.type ORDER BY d.type`,[scope.branchId])).rows.map(row=>({id:String(row.type),count:safePostgresInteger(row.n)}));
-   return {devices:rows.map(operationalRow),catalog:await readPostgresDeviceCatalog(this.db,this.schema),facets,total,page,perPage,totalPages:Math.max(1,Math.ceil(total/perPage)),hasMore:page*perPage<total};
+   return {devices:rows.map(row=>operationalRow<PostgresReadTables['devices']&{first_name:string|null;last_name:string|null;cid:number;repair_count:number}>(row)),catalog:await readPostgresDeviceCatalog(this.db,this.schema),facets,total,page,perPage,totalPages:Math.max(1,Math.ceil(total/perPage)),hasMore:page*perPage<total};
   },{isolation:'repeatable read'});
  }
  async detail(token:string|undefined,branch:number|null,id:number,page=1){
@@ -56,7 +58,7 @@ export class PostgresDevicesRepository{
    const total=safePostgresInteger((await this.db.query(`SELECT COUNT(*) n FROM ${t('repair_tickets')} t WHERE ${predicate}`,parameters)).rows[0].n);
    const repairs=(await this.db.query(`SELECT t.*,s.name status_name,s.color status_color FROM ${t('repair_tickets')} t JOIN ${t('repair_statuses')} s ON s.id=t.status_id WHERE ${predicate} ORDER BY t.created_at DESC,t.id DESC LIMIT 50 OFFSET $5`,[...parameters,(page-1)*50])).rows;
    const warranties=(await this.db.query(`SELECT w.* FROM ${t('warranties')} w JOIN ${t('repair_tickets')} t ON t.id=w.ticket_id WHERE ${predicate} AND w.status='active' ORDER BY w.id DESC LIMIT 200`,parameters)).rows;
-   return {device:operationalRow(row),catalog:await readPostgresDeviceCatalog(this.db,this.schema),repairs:repairs.map(operationalRow),warranties:warranties.map(operationalRow),page,total,totalPages:Math.max(1,Math.ceil(total/50))};
+   return {device:operationalRow<PostgresReadTables['devices']&{first_name:string|null;last_name:string|null;cid:number;mobile:string|null}>(row),catalog:await readPostgresDeviceCatalog(this.db,this.schema),repairs:repairs.map(row=>operationalRow<PostgresReadTables['repair_tickets']&{status_name:string;status_color:string|null}>(row)),warranties:warranties.map(row=>operationalRow<PostgresReadTables['warranties']>(row)),page,total,totalPages:Math.max(1,Math.ceil(total/50))};
   },{isolation:'repeatable read'});
  }
  async create(token:string|undefined,branch:number|null,payload:unknown,key:string|null){
@@ -97,7 +99,7 @@ export async function mutatePostgresCustomer(db:PostgresDatabase,schema:string,t
  if(source.branch_id==null&&!['owner','admin'].includes(scope.session.user.role)&&safePostgresInteger(source.branches)!==1)throw new HttpError(403,'این نمایهٔ قدیمی مشترک است؛ ویرایش آن فقط برای مدیر شرکت مجاز است.');
  const target=source.branch_id==null?scope.branchId??(safePostgresInteger(source.branches)===1?safePostgresInteger(source.only_branch):null):safePostgresInteger(source.branch_id);
  if(target==null)throw new HttpError(409,'برای ویرایش نمایهٔ قدیمی، شعبهٔ دارای سابقه را مشخص کنید؛ مالکیت اصلی تغییر نمی‌کند.');
- if(!['update','archive','blacklist','unblacklist'].includes(String(action)))throw new HttpError(409,'این تغییر مالکیت یا ادغام هنوز به مسیر کنترل‌شدهٔ PostgreSQL متصل نشده است.');
+ if(!['update','archive','blacklist','unblacklist'].includes(String(action)))throw new HttpError(400,'عملیات نمایهٔ مشتری معتبر نیست.');
  for(const field of ['branch_id','customer_id','code','created_at','created_by','credit_limit','referrer_customer_id','referrer_commission_type','referrer_commission_value'])if(Object.hasOwn(body,field))throw new HttpError(409,'مالکیت و مدارک مالی از فرم مشخصات قابل تغییر نیستند.');
  const editable=['salutation','national_id','job','nickname','referral_source','first_name','last_name','company','mobile','phone','email','address','city','tax_id','notes','postal_code','organization_name','customer_type','is_colleague'];
  const allowed=['action','expected_updated_at',...(action==='update'?editable:action==='blacklist'?['reason']:[])];

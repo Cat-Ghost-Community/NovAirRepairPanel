@@ -29,7 +29,9 @@ before(async()=>{
  await db.query(`INSERT INTO ${t('branch_repair_workflows')}(branch_id,mode,revision,updated_by) VALUES(1,'legacy',1,1)`);
  await applyPostgresMigrations(db,schema);
  for(let id=1;id<=4;id++)await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(tokens[id]),id,new Date(Date.now()+3600000).toISOString()]);
- revision=(await savePostgresWorkflow(db,schema,owner,{branch_id:1,mode:'managed',revision,supervisors:[]},'work-managed')).revision;
+ // Shared technical work is independent of the mandatory approval chain tested
+ // end to end in managed-repair.test.ts.
+ revision=(await savePostgresWorkflow(db,schema,owner,{branch_id:1,mode:'shared',revision,supervisors:[]},'work-shared')).revision;
 });
 after(async()=>{await peer.close();await db.query('DROP SCHEMA "'+schema+'" CASCADE');await db.close();});
 async function intake(key:string){key='fixture-'+key;const ticket=await createPostgresRepairIntake(db,schema,owner,1,{customer_id:1,device_id:1,problem:'Real technical work'},key);const assigned=await assignPostgresRepairs(db,schema,owner,1,{items:[{id:ticket.id,expect:null,version:0,workflow_revision:revision}],technician_id:2},key+'-assign');assert.equal(assigned.summary.ok,1);return ticket.id;}
@@ -42,7 +44,7 @@ it('assigned start preserves one timer, two real transitions, queued notices, au
  assert.deepEqual(await work(id,'start',body,'work-start-command'),result);
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('time_entries')} WHERE ticket_id=$1`,[id])).rows[0].n,'1');
  assert.deepEqual((await db.query(`SELECT from_status,to_status FROM ${t('repair_status_history')} WHERE ticket_id=$1 AND work_command_id IS NOT NULL ORDER BY id`,[id])).rows,[{from_status:'1',to_status:'2'},{from_status:'2',to_status:'3'}]);
- assert.deepEqual((await db.query(`SELECT status,COUNT(*) n FROM ${t('messages')} WHERE ticket_id=$1 GROUP BY status`,[id])).rows,[{status:'queued',n:'2'}]);
+ assert.deepEqual((await db.query(`SELECT status,COUNT(*) n FROM ${t('messages')} WHERE ticket_id=$1 AND work_command_id IS NOT NULL GROUP BY status`,[id])).rows,[{status:'queued',n:'2'}]);
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('audit_logs')} WHERE entity='repair_work' AND entity_id=$1`,[result.work_id])).rows[0].n,'1');
  await assert.rejects(()=>work(id,'start',{...body,version:2},'work-start-command'),status(409));
  const state=await readPostgresRepairTime(db,schema,tech,1,id);assert.equal(state.running?.id,result.id);assert.equal(state.work_version,1);
@@ -75,7 +77,8 @@ it('failure after all technical effects rolls back timer, status, message, audit
  const id=await intake('work-rollback'),body={expected_work_version:0,version:1,workflow_revision:revision};let injected=false;
  const failing:PostgresDatabase={...db,query:async<Row extends QueryResultRow=QueryResultRow>(sql:string,values:unknown[]=[])=>{if(sql.includes('INSERT INTO')&&sql.includes('operation_receipts')&&values[2]==='repair.work.start'){injected=true;return db.query<Row>('SELECT 1/0');}return db.query<Row>(sql,values);}};
  await assert.rejects(()=>work(id,'start',body,'work-injected',tech,failing));assert.equal(injected,true);assert.equal((await snapshot(id)).work_version,'0');
- for(const table of ['messages','time_entries','pg_repair_work_commands'])assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t(table)} WHERE ticket_id=$1`,[id])).rows[0].n,'0');
+ for(const table of ['messages','time_entries','pg_repair_work_commands'])assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t(table)} WHERE ticket_id=$1${table==='messages'?' AND work_command_id IS NOT NULL':''}`,[id])).rows[0].n,'0');
+ assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('messages')} WHERE ticket_id=$1 AND work_command_id IS NULL`,[id])).rows[0].n,'1');
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('repair_status_history')} WHERE ticket_id=$1`,[id])).rows[0].n,'1');
  assert.equal((await work(id,'start',body,'work-injected')).work_version,1);
 });

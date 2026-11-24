@@ -6,6 +6,7 @@ umask 077
 WIZARD_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=deploy/wizard/core.sh
 . "$WIZARD_ROOT/deploy/wizard/core.sh"
+. "$WIZARD_ROOT/deploy/wizard/postgres.sh"
 . "$WIZARD_ROOT/deploy/wizard/proxy.sh"
 . "$WIZARD_ROOT/deploy/wizard/releases.sh"
 . "$WIZARD_ROOT/deploy/wizard/install.sh"
@@ -30,36 +31,13 @@ doctor() {
   local release; release=$(readlink -f "$APP_DIR/current"); assert_release "$release" && nginx -t || return 1
   # Inspect without startup/DDL before any HTTP route can call getDb.
   run_app "$release" deployment inspect --require-existing --integrity || return 1
-  backend_health && run_app "$release" recovery-set check || return 1
+  backend_health && run_pg_recovery "$release" check || return 1
   df -h "$DATA_DIR" "$BACKUP_DIR"; info 'Local health checked. External TLS, key recovery and off-host failure domains need target verification.'
 }
-backup_only() { load_config && site_lock || return 1; run_app "$(readlink -f "$APP_DIR/current")" scheduled; }
+backup_only() { load_config && site_lock || return 1; run_pg_recovery "$(readlink -f "$APP_DIR/current")" create; }
 backup_menu() {
   load_config || return 1
-  local choice input output reason release; release=$(readlink -f "$APP_DIR/current")
-  while true; do
-    show_banner 'Recovery Center'
-    printf '  Restore always prepares a separate offline copy.\n\n'
-    menu_item 1 'Create complete encrypted backup'
-    menu_item 2 'Verify latest backup and configured second copy'
-    menu_item 3 'Verify a retained recovery set'
-    menu_item 4 'Restore to a NEW OFFLINE directory' 'Never replaces or activates over live data.'
-    menu_item 5 'View backup schedule and recent logs'
-    menu_item 6 'Change backup interval (5-60 minutes)'
-    menu_item 0 'Back'
-    choice=$(ask_choice 'Choice' 0 '0 1 2 3 4 5 6') || return $?
-    case $choice in
-      1) backup_only || return 1;;
-      2) run_app "$release" recovery-set check || return 1;;
-      3) input=$(ask 'Absolute recovery-set directory'); run_app "$release" recovery-set verify "$input" || return 1;;
-      4) input=$(ask 'Recovery-set directory'); output=$(ask 'New offline restore directory'); reason=$(ask 'Documented recovery reason'); confirm_exact RESTORE 'prepare a separate offline copy' || continue
-         run_app "$release" recovery-set restore "$input" "$output" "$reason" || return 1;;
-      5) systemctl list-timers --no-pager 'repaid-backup*'; journalctl -u repaid-backup -n 20 --no-pager;;
-      6) REQUESTED_INTERVAL=$(ask 'Interval in minutes (5-60)' 60); backup_interval || return 1;;
-      0) return;; *) warn 'Invalid choice';;
-    esac
-    pause_screen || return 0
-  done
+  postgres_backup_menu
 }
 backup_interval() {
   load_config && site_lock || return 1

@@ -1,52 +1,23 @@
-import { activeBranch,BRANCH_COOKIE } from '@/lib/branch';
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import type {Session} from '@/lib/auth';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresSupplierPages} from '@/lib/db/pg-supplier-pages';
+import { BRANCH_COOKIE } from '@/lib/branch';
 import { requirePageAccess } from "@/lib/page-access";
 import { fmtMoney, toFaDigits } from "@/lib/format";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { EmptyState } from "@/components/ui";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function SuppliersPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requirePageAccess("/suppliers");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "suppliers.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-  const financialBranch=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  let sql = `SELECT s.*,
-        (SELECT COUNT(*) FROM purchase_orders po WHERE po.supplier_id = s.id AND (:financialBranch IS NULL OR po.branch_id=:financialBranch)) po_count,
-        (SELECT COALESCE(SUM(po.total),0) FROM purchase_orders po WHERE po.supplier_id = s.id AND po.status != 'cancelled' AND (:financialBranch IS NULL OR po.branch_id=:financialBranch)) po_total,
-        (SELECT COUNT(*) FROM parts p WHERE p.preferred_supplier_id = s.id) part_count,
-        (SELECT COUNT(*) FROM supplier_purchase_items i WHERE i.supplier_id = s.id AND i.status IN ('pending','ordered') AND (:financialBranch IS NULL OR i.branch_id=:financialBranch)) open_list_count
-       FROM suppliers s WHERE s.is_archived = 0`;
-  const params: any[] = [{financialBranch}];
-  if (sp.q) {
-    sql += " AND (s.name LIKE ? OR s.company LIKE ? OR s.phone LIKE ? OR s.contact_person LIKE ?)";
-    const like = `%${sp.q}%`;
-    params.push(like, like, like, like);
-  }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY s.name LIMIT ${perPage} OFFSET ${offset}`;
-  const suppliers = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
-
-  // بدهی به تأمین‌کنندگان: سفارش‌های خرید باز + سنی‌بندی بر اساس تاریخ انتظار
-  const payables=db.prepare(`WITH due AS(SELECT supplier_id,COALESCE(due_date,date) due,MAX(0,total-paid) balance FROM effective_invoices WHERE type='purchase' AND status NOT IN ('draft','cancelled') AND (:financialBranch IS NULL OR branch_id=:financialBranch))
-    SELECT s.id,s.name supplier_name,COUNT(*) open_pos,SUM(d.balance) due_total,
-    SUM(CASE WHEN d.due>=date('now') THEN d.balance ELSE 0 END) not_due,
-    SUM(CASE WHEN d.due<date('now') AND d.due>=date('now','-30 days') THEN d.balance ELSE 0 END) d30,
-    SUM(CASE WHEN d.due<date('now','-30 days') AND d.due>=date('now','-60 days') THEN d.balance ELSE 0 END) d60,
-    SUM(CASE WHEN d.due<date('now','-60 days') THEN d.balance ELSE 0 END) d60p
-    FROM due d JOIN suppliers s ON s.id=d.supplier_id WHERE d.balance>0 GROUP BY s.id ORDER BY due_total DESC LIMIT 12`).all({financialBranch}) as any[];
-  const payablesTotal = payables.reduce((sum, r) => sum + Number(r.due_total ?? 0), 0);
+  const session=await requirePageAccess('/suppliers'),cookieStore=await cookies(),sp=await searchParams;
+  const {suppliers,payables,payablesTotal,total,page,perPage,totalPages}=await loadSuppliers(session,cookieStore,sp);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -127,4 +98,11 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
       )}
     </div>
   );
+}
+
+async function loadSuppliers(session:Session,cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const app=await readyApplicationPostgres();return new PostgresSupplierPages(app.database,app.schema).list(cookieStore.get('repaid_session')?.value,await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value),sp);}
+
+// بدهی به تأمین‌کنندگان: سفارش‌های خرید باز + سنی‌بندی بر اساس تاریخ انتظار
+
 }

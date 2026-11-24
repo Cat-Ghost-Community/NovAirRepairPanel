@@ -5,18 +5,16 @@ import {PostgresAppointments} from '@/lib/db/pg-appointments';
 import {hasPerm} from '@/lib/perms-shared';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtDateTime, toFaDigits } from "@/lib/format";
 import { EmptyState } from "@/components/ui";
 import { ConvertButton } from "./convert-button";
 import { NewAppointmentButton } from "./new-appointment";
 import { AppointmentActions } from "./appointment-actions";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { BRANCH_COOKIE, activeBranch, branchWhere } from "@/lib/branch";
-import { redirect } from "next/navigation";
+import { BRANCH_COOKIE } from "@/lib/branch";
 
 export const dynamic = "force-dynamic";
 
@@ -31,43 +29,13 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
   const sp=await searchParams;
   const native=Boolean(postgresIntegration());
   const {appts,customers,technicians,upcoming,total,page,perPage,totalPages,canCreate,canManage,canConvert}=await(async()=>{
-    if(native){
+    {
       const state=await postgresShellState(cookieStore.get('repaid_session')?.value,cookieStore.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres(),repo=new PostgresAppointments(database,schema),token=cookieStore.get('repaid_session')?.value,branch=state.scope?.branchId??null;
       const data=await repo.list(token,branch,{q:sp.q,status:sp.status,page:Number(sp.page??1),perPage:Number(sp.perPage??50)}),customerData=await repo.selectors(token,branch,{kind:'customers'}),techData=await repo.selectors(token,branch,{kind:'technicians'});
       return {...data,appts:data.appointments as any[],customers:customerData.options.map(c=>({id:Number(c.id),first_name:String(c.first_name??''),last_name:String(c.last_name??''),mobile:String(c.mobile??'')})),technicians:techData.options.map(u=>({id:Number(u.id),name:String(u.name),role:String(u.role)})),canCreate:hasPerm(state.permissions,'appointments.create'),canManage:hasPerm(state.permissions,'appointments.manage'),canConvert:hasPerm(state.permissions,'repairs.create')};
     }
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "appointments.view")) redirect("/");
-  const db = getDb();
-  let sql = `SELECT a.*, c.first_name, c.last_name, c.mobile, d.brand, d.model, u.name tech_name
-       FROM appointments a
-       LEFT JOIN customers c ON c.id = a.customer_id
-       LEFT JOIN devices d ON d.id = a.device_id
-       LEFT JOIN users u ON u.id = a.technician_id
-       WHERE 1=1`;
-  const params: any[] = [];
-  const bScope = branchWhere(activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value), "a");
-  if (bScope.sql !== "1=1") { sql += ` AND ${bScope.sql}`; params.push(...bScope.params); }
-  if (sp.status) { sql += " AND a.status = ?"; params.push(sp.status); }
-  if (sp.q) {
-    sql += " AND (a.repair_type LIKE ? OR (COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) LIKE ? OR c.mobile LIKE ?)";
-    const like = `%${sp.q}%`;
-    params.push(like, like, like);
-  }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY a.preferred_at DESC LIMIT ${perPage} OFFSET ${offset}`;
-  const appts = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
 
-  const selectorBranch=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  const customers = (db.prepare("SELECT id, first_name, last_name, mobile FROM customers WHERE (? IS NULL OR id IN (SELECT customer_id FROM customer_branch_access WHERE branch_id=?)) ORDER BY first_name LIMIT 500").all(selectorBranch,selectorBranch) as any[]).map((c) => ({ id: c.id, first_name: c.first_name, last_name: c.last_name, mobile: c.mobile }));
-  const technicians = (db.prepare("SELECT id, name, role FROM users WHERE role='technician' AND is_active=1 AND (? IS NULL OR branch_id=?) ORDER BY name LIMIT 500").all(selectorBranch,selectorBranch) as any[]).map((u) => ({ id: u.id, name: u.name, role: u.role }));
-
-  const upcoming = Number((db.prepare(`SELECT COUNT(*) c FROM appointments a WHERE a.status IN ('requested','confirmed') AND ${bScope.sql}`).get(...bScope.params) as any).c);
-
-    return {appts,customers,technicians,upcoming,total,page,perPage,totalPages,canCreate:canUser(session,'appointments.create'),canManage:canUser(session,'appointments.manage'),canConvert:canUser(session,'repairs.create')};
-  })();
+})();
 
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6">
@@ -105,10 +73,10 @@ export default async function AppointmentsPage({ searchParams }: { searchParams:
               <div className="flex flex-wrap items-center gap-2">
                 <span className={STATUS_BADGE[a.status] ?? "badge-gray"}>{STATUS_LABEL[a.status] ?? a.status}</span>
                 {canConvert && ['requested','confirmed'].includes(a.status) && a.customer_id && (
-                  <ConvertButton appointmentId={Number(a.id)} customerId={Number(a.customer_id)} deviceId={a.device_id ? Number(a.device_id) : null} repairType={a.repair_type ?? null} native={native} version={native?Number(a.version):undefined} />
+                  <ConvertButton appointmentId={Number(a.id)} customerId={Number(a.customer_id)} deviceId={a.device_id ? Number(a.device_id) : null} repairType={a.repair_type ?? null} native={native} version={(Number(a.version))} />
                 )}
                 {canManage && a.status !== "converted" && a.customer_id && (
-                  <AppointmentActions id={Number(a.id)} status={a.status} preferredAt={a.preferred_at} notes={a.notes} version={native?Number(a.version):undefined} />
+                  <AppointmentActions id={Number(a.id)} status={a.status} preferredAt={a.preferred_at} notes={a.notes} version={(Number(a.version))} />
                 )}
               </div>
             </div>

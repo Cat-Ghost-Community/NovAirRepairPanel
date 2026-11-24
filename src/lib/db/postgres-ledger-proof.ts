@@ -32,5 +32,5 @@ export async function verifyPostgresLedgerEvidence(db:PostgresDatabase,schema:st
     try{const payload=JSON.parse(String(row.payload_json));if(String(payload.document.id)!==row.source_id||(payload.document.branch_id!=null&&payload.document.branch_id!==safePostgresInteger(row.branch_id))){problem(id,'source_event_reference');errorCount++;}}catch{problem(id,'source_event_payload');errorCount++;}after=id;events++;
    }
   }return {count,events,valid:errorCount===0,error_count:errorCount,errors,errors_truncated:errorCount>errors.length,application_ready:false};
- },{isolation:'repeatable read',readOnly:true});
+ },db.isTransaction()?{}:{isolation:'repeatable read',readOnly:true});
 }

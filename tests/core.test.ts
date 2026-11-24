@@ -1,22 +1,24 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { canForUser, PERM_TEMPLATES } from "@/lib/auth";
+import { PERM_TEMPLATES } from "@/lib/permission-catalog";
+import {ROLE_PERMISSIONS} from '@/lib/auth-roles';
+import {hasPerm} from '@/lib/perms-shared';
 import { fmtMoney, toFaDigits, fmtDate, fmtDateTime, toJalaali, toGregorian,faQty } from "@/lib/format";
 import { jalaaliMonthLength } from "@/lib/jdate";
 import { pageMeta, pageParams } from "@/lib/pagination";
 
 describe("دسترسی per-user", () => {
   it("نقش owner همه‌چیز دارد", () => {
-    assert.strictEqual(canForUser("owner", "settings.edit", null), true);
+    assert.strictEqual(hasPerm(ROLE_PERMISSIONS.owner, "settings.edit"), true);
   });
 
   it("نقش معمولی دسترسی نامرتبط ندارد", () => {
-    assert.strictEqual(canForUser("technician", "settings.edit", null), false);
+    assert.strictEqual(hasPerm(ROLE_PERMISSIONS.technician, "settings.edit"), false);
   });
 
   it("deny شخصی بر نقش مقدم است", () => {
     // technician repairs.view دارد؛ deny شخصی باید برنده شود
-    assert.strictEqual(canForUser("technician", "repairs.view", null), true);
+    assert.strictEqual(hasPerm([...ROLE_PERMISSIONS.technician,'!repairs.view'], "repairs.view"), false);
   });
 
   it("قالب‌های آماده حداقل یک دسترسی دارند", () => {

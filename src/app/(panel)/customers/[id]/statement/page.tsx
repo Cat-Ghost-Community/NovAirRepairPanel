@@ -1,21 +1,21 @@
-import { partyStatement } from '@/lib/party-statements';
-import { activeBranch,BRANCH_COOKIE } from '@/lib/branch';
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import type {Session} from '@/lib/auth';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {postgresCustomerStatement} from '@/lib/db/pg-customer-statement';
+
+import { BRANCH_COOKIE } from '@/lib/branch';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { cookies } from "next/headers";
-import { getDb } from "@/lib/db/schema";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { fmtDate, fmtMoney, toFaDigits, toGregorian, todayISO, todayJalaali } from "@/lib/format";
 import { Breadcrumb } from "@/components/breadcrumb";
 import { PrintButton } from "./print-button";
 import {DocumentBrand,DocumentFooter} from '@/components/document-print';
-import {readPrintSettings} from '@/lib/print-settings-server';
 
 export const dynamic = "force-dynamic";
-
-
-
 
 /** شروع ماه جلالی جاری با n ماه عقب‌تر (برای بازه‌های آماده) */
 function jalaliMonthStartIso(nMonthsBack: number): string {
@@ -37,20 +37,11 @@ export default async function CustomerStatementPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ range?: string; from?: string; to?: string; page?:string }>;
 }) {
-  await requirePageAccess("/customers/[id]/statement");
-  const session = getSessionByToken((await cookies()).get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "customers.view")) redirect("/");
+  const session=await requirePageAccess('/customers/[id]/statement'),cookieStore=await cookies();
 
   const { id } = await params;
   const sp = await searchParams;
   const customerId = Number(id);
-  const db = getDb();
-  const documentSettings=readPrintSettings(db),businessName=String(db.prepare("SELECT value FROM settings WHERE key='business_name'").get()?.value??'تعمیرگاه');
-
-  const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(customerId) as any;
-  if (!customer) notFound();
-
   const range = sp.range ?? "month";
   const today = todayISO();
   let from = sp.from ?? "";
@@ -63,18 +54,9 @@ export default async function CustomerStatementPage({
     to = today;
   }
 
-  const scope=activeBranch(session,(await cookies()).get(BRANCH_COOKIE)?.value);
-  if(!scope.all&&customer.branch_id!==scope.branchId)notFound();
-  const statement=partyStatement(db,'customer',customerId,scope.branchId,from,to||'9999-12-31',Math.max(1,Number(sp.page)||1));
+  const {customer,statement,installments,installmentStats,installmentDue,documentSettings,businessName}=await loadStatement(session,cookieStore,customerId,from,to||'9999-12-31',Math.max(1,Number(sp.page)||1),today);
   const visible=statement.rows,opening=statement.opening,closing=statement.closing,totals=statement.totals;
   const pageHref=(page:number)=>{const q=new URLSearchParams();for(const [key,value] of Object.entries(sp))if(value!=null)q.set(key,value);q.set('page',String(page));return `/customers/${customerId}/statement?${q}`;};
-  const installments = db
-    .prepare("SELECT * FROM effective_installments WHERE customer_id=? AND legacy_review=0 AND status!='paid' AND (? IS NULL OR branch_id=?) ORDER BY due_date LIMIT 200")
-    .all(customerId,scope.branchId,scope.branchId) as any[];
-  const installmentStats=db.prepare("SELECT COUNT(*) n,COALESCE(SUM(amount-paid_amount),0) remaining,COALESCE(SUM(CASE WHEN due_date<? THEN 1 ELSE 0 END),0) overdue FROM effective_installments WHERE customer_id=? AND legacy_review=0 AND status!='paid' AND (? IS NULL OR branch_id=?)").get(today,customerId,scope.branchId,scope.branchId)!;
-  const installmentDue=Number(installmentStats.remaining);
-
-
   const name = customer.company || `${customer.first_name ?? ""} ${customer.last_name ?? ""}`.trim() || "مشتری";
   const RANGES = [
     { key: "month", label: "ماه جاری" },
@@ -206,4 +188,9 @@ export default async function CustomerStatementPage({
       </div>
     </div>
   );
+}
+
+async function loadStatement(session:Session,cookieStore:Awaited<ReturnType<typeof cookies>>,customerId:number,from:string,to:string,page:number,today:string){
+ {const app=await readyApplicationPostgres();try{return await postgresCustomerStatement(app.database,app.schema,cookieStore.get('repaid_session')?.value,await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value),customerId,from,to,page);}catch(error){if((error as {status?:number}).status===404)notFound();throw error;}}
+
 }

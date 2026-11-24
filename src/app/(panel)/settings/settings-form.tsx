@@ -1,7 +1,7 @@
 "use client";
+import {postFinancial} from '@/lib/financial-client';
 
 import { SearchableSelect } from "@/components/searchable-select";
-
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -120,13 +120,7 @@ export function SettingsForm({ values }: { values: Record<string, string> }) {
       const payload: Record<string, string> = { ...form };
       // ورودی پولی بر پایهٔ واحد نمایش است؛ برای ذخیره به ریال تبدیل می‌شود
       for (const key of MONEY_KEYS) payload[key] = String(parseMoneyInput(String(form[key]||'0'),undefined,true));
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ values: payload }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.error) throw new Error(data.error ?? "ذخیره ناموفق بود.");
+      await postFinancial('/api/settings',{values:payload},'POST',{persistIdentity:false});
       toast("تنظیمات ذخیره شد");
       setSavedAt(new Date().toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }));
       router.refresh();

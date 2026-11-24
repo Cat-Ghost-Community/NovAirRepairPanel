@@ -1,0 +1,95 @@
+import {postgresTextFields} from './pg-read-fields';
+import {createHash,randomBytes} from 'node:crypto';
+import {HttpError} from '../http-error';
+import {signatureValidationError} from '../signature-validation';
+import {multiplyRial,percentRial,sumRial} from '../money';
+import {postgresRelation} from './postgres-auth';
+import {postgresDurableOperation} from './postgres-operations';
+import {postgresRepairAccess} from './pg-repair-workflow';
+import {postgresEffectivePermissions} from './postgres-auth';
+import {hasPerm} from '../perms-shared';
+import {requirePostgresIdentity} from './pg-app-auth';
+import {pgId,pgMoney,pgRecord,pgText,nextPostgresNumber,lockPostgresCustomerFunds} from './pg-customer-finance';
+import {mutatePostgresRepairItems} from './pg-repair-items';
+import {PostgresTracking} from './pg-tracking';
+import {PostgresSms} from './pg-sms';
+import {safePostgresInteger,type PostgresDatabase} from './postgres';
+import {ESTIMATE_CONSENT_V1,estimateQuoteEvidence,repairQuoteEvidence} from './pg-estimate-contract';
+import {postgresRepairReadAccess} from './pg-repair-read';
+import {resolvePaging} from '../pagination';
+import {assertPostgresManagedQuote,recordPostgresManagedCustomerDecision} from './pg-managed-repair-policy';
+
+const integer=(value:unknown)=>safePostgresInteger(value as string|number|bigint);
+export class PostgresEstimates{
+ constructor(private db:PostgresDatabase,private schema:string){}
+ private q=(table:string)=>postgresRelation(this.schema,table);
+ async create(token:string|undefined,branch:number|null,id:number,payload:unknown,key:string|null){
+  const b=pgRecord(payload),q=this.q,initial=await postgresRepairAccess(this.db,this.schema,token,branch,pgId(id),{permission:'estimates.create'}),target=pgId(initial.ticket.branch_id);
+  return postgresDurableOperation(this.db,this.schema,token??'',{permission:'estimates.create',branchId:target,operation:'repair.estimate',key,payload:{ticket_id:id,...b},authorizeReplay:async()=>{await postgresRepairAccess(this.db,this.schema,token,target,id,{permission:'estimates.create'});}},async scope=>{
+   const {ticket}=await postgresRepairAccess(this.db,this.schema,token,target,id,{permission:'estimates.create',mutation:true,lock:true,scope});
+   if(ticket.delivered_at||ticket.status_category==='closed'||['Cancelled','Delivered'].includes(String(ticket.status_name)))throw new HttpError(409,'پذیرش بسته به بازبینی کنترل‌شده نیاز دارد.');
+   const managed=(await this.db.query(`SELECT stage FROM ${q('managed_repair_cases')} WHERE ticket_id=$1 FOR SHARE`,[id])).rows[0];
+   if(managed&&(managed.stage!=='diagnosis'||scope.session.user.role!=='owner'&&![ticket.technician_id,ticket.technician2_id].includes(String(scope.session.user.id))))throw new HttpError(409,'ساخت برآورد فقط برای تعمیرکار مسئول در مرحلهٔ عیب‌یابی مجاز است.');
+   if((await this.db.query(`SELECT 1 FROM ${q('invoices')} WHERE ticket_id=$1 AND status!='cancelled' LIMIT 1`,[id])).rowCount)throw new HttpError(409,'ابتدا فاکتور فعال را از مسیر مجاز تعیین تکلیف کنید.');
+   if(b.extra_tariffs!=null){if(!Array.isArray(b.extra_tariffs)||b.extra_tariffs.length>100)throw new HttpError(400,'فهرست تعرفه‌ها معتبر نیست.');const tariffs=b.extra_tariffs.map(pgId);if(tariffs.length)await mutatePostgresRepairItems(this.db,this.schema,token,target,id,{items:tariffs.map(tariff_id=>({kind:'labor',tariff_id,qty:1}))},'estimate_tariffs_'+createHash('sha256').update(String(key)).digest('hex'));}
+   const work=(await this.db.query(`SELECT id,kind,ref_id,name,qty,unit_price,warranty_days FROM ${q('ticket_items')} WHERE ticket_id=$1 ORDER BY id LIMIT 1001`,[id])).rows;if(!work.length||work.length>1000)throw new HttpError(400,'از یک تا هزار قلم معتبر برای برآورد لازم است.');
+   const lines=work.map(row=>({kind:String(row.kind),ref_id:row.ref_id==null?null:pgId(row.ref_id),name:String(row.name),qty:Number(row.qty),unit_price:pgMoney(row.unit_price),total:multiplyRial(pgMoney(row.unit_price),Number(row.qty))}));
+   const diagnostic=pgMoney(ticket.diagnostic_fee??0);if(diagnostic>0)lines.push({kind:'fee',ref_id:null,name:'هزینه عیب‌یابی',qty:1,unit_price:diagnostic,total:diagnostic});
+   const subtotal=sumRial(lines.map(line=>line.total)),setting=(await this.db.query(`SELECT CASE WHEN EXISTS(SELECT 1 FROM ${q('settings')} WHERE key='vat_enabled' AND value='0') THEN '0' ELSE value END value FROM ${q('settings')} WHERE key='tax_rate'`)).rows[0]?.value??'0',tax=percentRial(subtotal,Number(setting)),total=sumRial([subtotal,tax]),deposit=pgMoney(b.deposit??0);if(deposit>total)throw new HttpError(400,'پیش‌دریافت درخواستی از برآورد بیشتر است.');
+   const version=integer((await this.db.query(`SELECT COALESCE(max(version),0) version FROM ${q('estimates')} WHERE ticket_id=$1`,[id])).rows[0].version)+1;if(!Number.isSafeInteger(version))throw new HttpError(409,'شمارهٔ نسخهٔ برآورد نیازمند بررسی است.');
+   const number=await nextPostgresNumber(this.db,this.schema,'estimate','EST-');await this.db.query(`SELECT set_config('repaid.estimate_actor',$1,true),set_config('repaid.estimate_action','create',true)`,[String(scope.session.user.id)]);
+   const row=(await this.db.query(`INSERT INTO ${q('estimates')}(number,ticket_id,customer_id,device_id,status,subtotal,discount,tax,total,deposit,valid_until,terms,public_token,created_by,source_work_version,version,native_transaction_id) VALUES($1,$2,$3,$4,$5,$6,0,$7,$8,$9,to_char((clock_timestamp() AT TIME ZONE 'UTC')+interval '7 days','YYYY-MM-DD'),$10,$11,$12,$13,$14,pg_current_xact_id()) RETURNING id,created_at`,[number,id,ticket.customer_id,ticket.device_id,managed?'draft':'sent',subtotal,tax,total,deposit,'اعتبار این برآورد ۷ روز است.',randomBytes(32).toString('hex'),scope.session.user.id,ticket.work_version,version])).rows[0],estimateId=pgId(row.id);
+   await this.db.query(`SELECT set_config('repaid.estimate_id',$1,true)`,[String(estimateId)]);
+   for(const line of lines)await this.db.query(`INSERT INTO ${q('estimate_items')}(estimate_id,kind,ref_id,name,qty,unit_price,total) VALUES($1,$2,$3,$4,$5,$6,$7)`,[estimateId,line.kind,line.ref_id,line.name,line.qty,line.unit_price,line.total]);
+   await this.db.query(`UPDATE ${q('repair_tickets')} SET estimate_id=$2,work_version=work_version+1,updated_at=$3 WHERE id=$1`,[id,estimateId,row.created_at]);
+   await this.db.query(`INSERT INTO ${q('customer_events')}(customer_id,ticket_id,type,title,user_id,branch_id) VALUES($1,$2,'estimate',$3,$4,$5)`,[ticket.customer_id,id,'برآورد '+number+(managed?' برای بررسی داخلی آماده شد':' ارسال شد'),scope.session.user.id,target]);
+   if(!managed)await new PostgresSms(this.db,this.schema).enqueueStatus(id,{name:'Waiting for Customer Approval',notify_customer:1},scope.session.user.id,'estimate_ready','estimate:'+estimateId);
+   return {id:estimateId,number,ticket_id:id,work_version:integer(ticket.work_version)+1};
+  });
+ }
+ async publicDetail(token:unknown){
+  if(typeof token!=='string'||!/^([a-f0-9]{32}|[a-f0-9]{64})$/.test(token))return null;const q=this.q;
+  return this.db.transaction(async()=>{
+   const row=(await this.db.query(`SELECT e.id,e.number,e.ticket_id,e.status,e.subtotal,e.discount,e.tax,e.total,e.deposit,e.valid_until,e.notes,e.terms,e.public_token,e.signature_data,e.signed_name,e.signed_at,e.approved_at,e.rejected_at,e.rejection_reason,c.first_name,c.last_name,c.salutation,d.brand,d.model,t.number ticket_number FROM ${q('estimates')} e JOIN ${q('repair_tickets')} t ON t.id=e.ticket_id JOIN ${q('customers')} c ON c.id=e.customer_id LEFT JOIN ${q('devices')} d ON d.id=e.device_id LEFT JOIN ${q('managed_repair_cases')} m ON m.ticket_id=t.id WHERE e.public_token=$1 AND e.status IN ('sent','viewed','approved','rejected') AND (e.status IN ('approved','rejected') OR (t.estimate_id=e.id AND (NULLIF(e.valid_until,'') IS NULL OR left(e.valid_until,10)>=to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD')) AND (m.ticket_id IS NULL OR m.stage='customer_approval' AND m.estimate_id=e.id)))`,[token])).rows[0];if(!row)return null;
+   const e={...row,...Object.fromEntries(['id','ticket_id','subtotal','discount','tax','total','deposit'].map(key=>[key,integer(row[key])]))},items=(await this.db.query(`SELECT id,kind,ref_id,name,qty,unit_price,total FROM ${q('estimate_items')} WHERE estimate_id=$1 ORDER BY id LIMIT 1002`,[row.id])).rows.map(item=>({...postgresTextFields(item,['name','kind']),id:pgId(item.id),qty:Number(item.qty),unit_price:pgMoney(item.unit_price),total:pgMoney(item.total)}));if(items.length>1001)throw new HttpError(409,'برآورد بزرگ نیازمند دریافت سند از پذیرش است.');
+   const settings=Object.fromEntries((await this.db.query(`SELECT key,value FROM ${q('settings')} WHERE key IN ('business_name','currency_unit')`)).rows.map(row=>[String(row.key),String(row.value)]));return {e,items,shop:settings.business_name||'تعمیرگاه',currencyUnit:settings.currency_unit==='rial'?'rial' as const:'toman' as const};
+  },{isolation:'repeatable read',readOnly:true});
+ }
+ async respond(payload:unknown,ip:string|null,userAgent:string|null){
+  const b=pgRecord(payload),q=this.q;if(typeof b.token!=='string'||!/^([a-f0-9]{32}|[a-f0-9]{64})$/.test(b.token)||!['approve','reject'].includes(String(b.action)))throw new HttpError(400,'پیوند یا پاسخ برآورد معتبر نیست.');
+  if(await this.db.transaction(()=>new PostgresTracking(this.db,this.schema).rate('estimate:'+b.token,20)))throw new HttpError(429,'تلاش‌های زیادی ثبت شده است؛ پنج دقیقه دیگر دوباره تلاش کنید.');
+  const approve=b.action==='approve',name=typeof b.signed_name==='string'?b.signed_name.trim():'',signature=typeof b.signature==='string'?b.signature:'',reason=pgText(b.reason,2000);
+  if(approve){if(b.consent!==true||name.length<3||name.length>120||name.includes('\0'))throw new HttpError(400,'نام امضاکننده و پذیرش مفاد برآورد الزامی است.');const invalid=signatureValidationError(signature,true);if(invalid)throw new HttpError(400,invalid);}
+  return this.db.transaction(async()=>{
+   const initial=(await this.db.query(`SELECT e.ticket_id,e.customer_id,e.created_by,COALESCE(m.internal_approved_by,e.created_by) authorizing_staff,m.ticket_id managed_ticket FROM ${q('estimates')} e LEFT JOIN ${q('managed_repair_cases')} m ON m.ticket_id=e.ticket_id WHERE e.public_token=$1`,[b.token])).rows[0];if(!initial)throw new HttpError(404,'پیوند برآورد یافت نشد.');
+   const author=(await this.db.query(`SELECT * FROM ${q('users')} WHERE id=$1 AND is_active=1 FOR UPDATE`,[initial.authorizing_staff])).rows[0];if(!author)throw new HttpError(409,'مسئول برآورد باید این نسخه را دوباره بررسی کند.');
+   await lockPostgresCustomerFunds(this.db,this.schema,pgId(initial.customer_id));
+   const ticket=(await this.db.query(`SELECT t.*,s.category FROM ${q('repair_tickets')} t JOIN ${q('repair_statuses')} s ON s.id=t.status_id JOIN ${q('branches')} branch ON branch.id=t.branch_id AND branch.is_active=1 WHERE t.id=$1 FOR UPDATE OF t`,[initial.ticket_id])).rows[0],e=(await this.db.query(`SELECT *,to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') now FROM ${q('estimates')} WHERE public_token=$1 FOR UPDATE`,[b.token])).rows[0];
+   if(!ticket||!e||String(e.customer_id)!==String(initial.customer_id)||String(ticket.customer_id)!==String(e.customer_id)||String(ticket.estimate_id)!==String(e.id)||String(ticket.device_id)!==String(e.device_id))throw new HttpError(409,'مالک یا نسخهٔ فعال برآورد تغییر کرده است.');
+   if(e.status===(approve?'approved':'rejected')){if(approve&&e.signature_data===signature&&e.signed_name===name&&e.consent_text===ESTIMATE_CONSENT_V1||!approve&&String(e.rejection_reason??'')===String(reason??''))return {ok:true,duplicate:true,signed:approve};throw new HttpError(409,'پاسخ ثبت‌شده قابل بازنویسی نیست.');}
+   if(!['sent','viewed'].includes(String(e.status)))throw new HttpError(409,'این نسخه برای پاسخ مشتری فعال نیست.');if(e.valid_until&&String(e.valid_until).slice(0,10)<String(e.now).slice(0,10))throw new HttpError(410,'مهلت پاسخ این برآورد پایان یافته است.');
+   if(ticket.category==='closed'||ticket.delivered_at)throw new HttpError(409,'پذیرش بسته است.');
+   const perms=await postgresEffectivePermissions(this.db,this.schema,pgId(author.id),String(author.role));if(!hasPerm(perms,initial.managed_ticket?'approvals.repair_estimate':'estimates.create')||!hasPerm(perms,'repairs.view')||!['owner','admin'].includes(String(author.role))&&String(author.branch_id)!==String(ticket.branch_id))throw new HttpError(409,'مجوز مسئول برآورد تغییر کرده است؛ بررسی تازه لازم است.');
+   const managed=await assertPostgresManagedQuote(this.db,this.schema,pgId(ticket.id));if(managed&&(managed.stage!=='customer_approval'||String(managed.estimate_id)!==String(e.id)||String(managed.internal_approved_by)!==String(author.id)))throw new HttpError(409,'این نسخه دیگر برای پاسخ مشتری فعال نیست.');
+   if(!(await this.db.query(`SELECT ${estimateQuoteEvidence(this.schema,'$1')}=${repairQuoteEvidence(this.schema,'$2')} matches`,[e.id,ticket.id])).rows[0].matches)throw new HttpError(409,'اقلام هزینه تغییر کرده‌اند؛ برآورد تازه لازم است.');
+   const next=approve?(await this.db.query(`SELECT id,name,notify_customer FROM ${q('repair_statuses')} WHERE name='Approved'`)).rows[0]:null;if(approve&&!next)throw new HttpError(409,'وضعیت تأیید برآورد تنظیم نشده است.');
+   await this.db.query(`SELECT set_config('repaid.estimate_id',$1,true),set_config('repaid.estimate_actor',$2,true),set_config('repaid.estimate_action','respond',true),set_config('repaid.estimate_bearer',$3,true)`,[String(e.id),String(author.id),createHash('sha256').update(b.token as string).digest('hex')]);
+   await this.db.query(`UPDATE ${q('estimates')} SET status=$2,approved_at=$3,rejected_at=$4,rejection_reason=$5,signature_data=$6,signed_name=$7,signed_at=$3,signed_ip=$8,signed_ua=$9,consent_text=$10,decision_transaction_id=pg_current_xact_id(),decision_from_status=$11,decision_work_version=$12 WHERE id=$1`,[e.id,approve?'approved':'rejected',approve?e.now:null,approve?null:e.now,approve?null:reason,approve?signature:null,approve?name:null,ip,userAgent?.slice(0,300)??null,approve?ESTIMATE_CONSENT_V1:null,ticket.status_id,ticket.work_version]);
+   await recordPostgresManagedCustomerDecision(this.db,this.schema,ticket,e,approve,approve?name:reason??'',String(e.now));
+   await this.db.query(`UPDATE ${q('repair_tickets')} SET status_id=$2,work_version=work_version+1,updated_at=$3 WHERE id=$1`,[ticket.id,next?.id??ticket.status_id,e.now]);
+   if(next&&String(next.id)!==String(ticket.status_id)){await this.db.query(`INSERT INTO ${q('repair_status_history')}(ticket_id,from_status,to_status,user_id,note,created_at,estimate_decision_id) VALUES($1,$2,$3,NULL,$4,$5,$6)`,[ticket.id,ticket.status_id,next.id,'تأیید برآورد و امضا توسط مشتری',e.now,e.id]);await new PostgresSms(this.db,this.schema).enqueueStatus(pgId(ticket.id),{name:String(next.name),notify_customer:Number(next.notify_customer)},pgId(author.id),'Approved','estimate:'+e.id+':customer-response');}
+   await this.db.query(`INSERT INTO ${q('customer_events')}(customer_id,ticket_id,type,title,detail,branch_id) VALUES($1,$2,'estimate',$3,$4,$5)`,[e.customer_id,ticket.id,'برآورد '+e.number+(approve?' توسط مشتری تأیید شد':' توسط مشتری رد شد'),approve?null:reason,ticket.branch_id]);
+   return {ok:true,signed:approve,duplicate:false};
+  });
+ }
+ async detail(token:string|undefined,branch:number|null,id:number){const q=this.q;return this.db.transaction(async()=>{
+  await requirePostgresIdentity(this.db,this.schema,token,'estimates.view',branch);if((await postgresRepairReadAccess(this.db,this.schema,token,branch)).hidePrices)throw new HttpError(403,'نمایش سند مالی برای این حساب مجاز نیست.');const source=(await this.db.query(`SELECT ticket_id FROM ${q('estimates')} WHERE id=$1`,[pgId(id)])).rows[0];if(!source?.ticket_id)throw new HttpError(404,'برآورد دارای پذیرش معتبر یافت نشد.');
+  const {scope}=await postgresRepairAccess(this.db,this.schema,token,branch,pgId(source.ticket_id),{permission:'estimates.view'}),row=(await this.db.query(`SELECT e.*,c.first_name,c.last_name,c.salutation,c.company,c.mobile,c.email,d.brand,d.model,t.number ticket_number FROM ${q('estimates')} e JOIN ${q('customers')} c ON c.id=e.customer_id LEFT JOIN ${q('devices')} d ON d.id=e.device_id JOIN ${q('repair_tickets')} t ON t.id=e.ticket_id WHERE e.id=$1`,[id])).rows[0];if(!row||row.status==='draft'&&String(row.created_by)!==String(scope.session.user.id)&&!['owner','admin','manager','repair_manager'].includes(scope.session.user.role))throw new HttpError(404,'برآورد یافت نشد.');
+  const e={...row,...Object.fromEntries(['id','ticket_id','customer_id','device_id','version','subtotal','discount','tax','total','deposit'].map(key=>[key,row[key]==null?null:integer(row[key])]))},items=(await this.db.query(`SELECT * FROM ${q('estimate_items')} WHERE estimate_id=$1 ORDER BY sort,id LIMIT 1002`,[id])).rows.map(row=>({...postgresTextFields(row,['name','kind']),id:pgId(row.id),qty:Number(row.qty),unit_price:pgMoney(row.unit_price),total:pgMoney(row.total)}));if(items.length>1001)throw new HttpError(409,'برآورد بزرگ به بررسی نیاز دارد.');return {e,items};
+ },{isolation:'repeatable read',readOnly:true});}
+ async list(token:string|undefined,branch:number|null,sp:Record<string,string|undefined>={}){const q=this.q;return this.db.transaction(async()=>{
+  await requirePostgresIdentity(this.db,this.schema,token,'estimates.view',branch);const scope=await postgresRepairReadAccess(this.db,this.schema,token,branch),search=pgText(sp.q??'',200)??'',status=sp.status??'';if(status&&!['draft','sent','viewed','approved','rejected','expired'].includes(status))throw new HttpError(400,'وضعیت برآورد معتبر نیست.');
+  const args=[scope.branchId,scope.session.user.id,['owner','admin','manager','repair_manager'].includes(scope.session.user.role),scope.assigned],base=`FROM ${q('estimates')} e JOIN ${q('repair_tickets')} t ON t.id=e.ticket_id JOIN ${q('customers')} c ON c.id=e.customer_id WHERE ($1::bigint IS NULL OR t.branch_id=$1) AND (e.status!='draft' OR e.created_by=$2 OR $3::boolean) AND (NOT $4::boolean OR t.technician_id=$2 OR t.technician2_id=$2)`,filtered=base+` AND ($5='' OR e.status=$5) AND ($6='' OR e.number ILIKE '%'||$6||'%' OR concat_ws(' ',c.first_name,c.last_name,c.company) ILIKE '%'||$6||'%')`,count=(await this.db.query(`SELECT count(*) total ${filtered}`,[...args,status,search])).rows[0],total=integer(count.total),paging=resolvePaging(sp,total),pending=integer((await this.db.query(`SELECT count(*) n ${base} AND t.estimate_id=e.id AND e.status IN ('sent','viewed')`,args)).rows[0].n),estimates=(await this.db.query(`SELECT e.id,e.number,e.version,e.status,e.total,e.valid_until,e.created_at,c.first_name,c.last_name,c.company,t.number ticket_number ${filtered} ORDER BY e.id DESC LIMIT $7 OFFSET $8`,[...args,status,search,paging.perPage,paging.offset])).rows.map(row=>({...postgresTextFields(row,['number','status','valid_until','created_at','first_name','last_name','company','ticket_number']),id:pgId(row.id),version:integer(row.version),total:scope.hidePrices?null:pgMoney(row.total)}));
+  return {estimates,pending,...paging};
+ },{isolation:'repeatable read',readOnly:true});}
+}

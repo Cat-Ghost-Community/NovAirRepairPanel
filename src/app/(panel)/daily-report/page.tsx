@@ -1,11 +1,14 @@
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+import type {Session} from '@/lib/auth';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresDailyReports} from '@/lib/db/pg-daily-reports';
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { requirePageAccess } from "@/lib/page-access";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
-import { getSessionByToken } from "@/lib/auth";
+
 import { toJalaali, toGregorian, jalaaliMonthLength, jWeekdayIndexOfMonthStart } from "@/lib/jdate";
-import { monthOverview } from "@/lib/daily-report";
+
 import { DailyReportClient } from "./daily-report-client";
 import type { DayCell } from "./calendar-view";
 import type { DailyReport } from "./report-sheet";
@@ -17,10 +20,7 @@ export default async function DailyReportPage({
 }: {
   searchParams: Promise<{ jy?: string; jm?: string }>;
 }) {
-  await requirePageAccess("/daily-report");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
+  const session=await requirePageAccess('/daily-report'),cookieStore=await cookies();
 
   const sp = await searchParams;
   const now = new Date();
@@ -39,24 +39,14 @@ export default async function DailyReportPage({
   const pad = (n: number) => String(n).padStart(2, "0");
   const todayIso = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}`;
 
-  const db = getDb();
-  const userId = session.user.id;
-  const branch = activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
+  const {reportRows,overview,branch,streak}=await loadDailyMonth(session,cookieStore,fromIso,toIso,todayIso);
 
-  const reportRows = db
-    .prepare(
-      `SELECT * FROM daily_reports WHERE user_id = ? AND report_date BETWEEN ? AND ? AND (? IS NULL OR branch_id=?) ORDER BY report_date`,
-    )
-    .all(userId, fromIso, toIso,branch,branch) as any[];
-
-  // ردیف‌های node:sqlite پروتوتایل null دارند و React آن‌ها را به کلاینت نمی‌پذیرد
+  // Pass JSON-safe values through the server/client boundary.
   const plainReports = JSON.parse(JSON.stringify(reportRows)) as DailyReport[];
   const reports: Record<string, DailyReport> = {};
   for (const r of plainReports) reports[r.report_date] = r;
 
-  const overview = monthOverview(userId, fromIso, toIso,branch);
-
-  // خانه‌های تقویم: وضعیت گزارش + فعالیت واقعی هر روز
+// خانه‌های تقویم: وضعیت گزارش + فعالیت واقعی هر روز
   const days: DayCell[] = [];
   for (let jd = 1; jd <= monthLen; jd++) {
     const g = toGregorian(jy, jm, jd);
@@ -95,17 +85,6 @@ export default async function DailyReportPage({
   const avgMood = moods.length ? moods.reduce((a: number, b: number) => a + b, 0) / moods.length : 0;
 
   // زنجیرهٔ پیوسته
-  let streak = 0;
-  const todayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const streakFrom = new Date(todayMs - 119 * 86400000).toISOString().slice(0, 10);
-  const submittedDates = new Set((db.prepare(`SELECT report_date FROM daily_reports WHERE user_id=? AND status='submitted' AND report_date BETWEEN ? AND ? AND (? IS NULL OR branch_id=?)`).all(userId, streakFrom, todayIso, branch, branch) as {report_date: string}[]).map(row => row.report_date));
-  for (let i = 0; i < 120; i++) {
-    const iso = new Date(todayMs - i * 86400000).toISOString().slice(0, 10);
-    if (submittedDates.has(iso)) streak++;
-    else if (i === 0) continue;
-    else break;
-  }
-
   const monthMinutes = [...overview.values()].reduce((s, v) => s + v.minutes, 0);
 
   return (
@@ -128,4 +107,9 @@ export default async function DailyReportPage({
       todayIso={todayIso}
     />
   );
+}
+
+async function loadDailyMonth(session:Session,cookieStore:Awaited<ReturnType<typeof cookies>>,fromIso:string,toIso:string,todayIso:string){
+ {const app=await readyApplicationPostgres(),selectedBranch=await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value),repo=new PostgresDailyReports(app.database,app.schema),token=cookieStore.get('repaid_session')?.value;return app.database.transaction(async()=>{const result=await repo.get(token,selectedBranch,new URLSearchParams({from:fromIso,to:toIso}));if(!result.reports||!result.stats)throw Error('Daily month report contract differs');return {reportRows:result.reports,overview:await repo.overview(token,selectedBranch,session.user.id,fromIso,toIso),branch:selectedBranch,streak:result.stats.streak};},{isolation:'repeatable read',readOnly:true});}
+
 }

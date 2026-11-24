@@ -12,3 +12,8 @@ export function postgresExperienceStatements(schema:string){
   ...postgresCompanyChatNotificationStatements(schema),
  ];
 }
+
+/** Retain the exact timestamp spelling of historical delivery evidence. */
+export function postgresDeliveryEvidenceStatements(schema:string){
+ return [`ALTER TABLE ${postgresRelation(schema,'notification_deliveries')} ADD COLUMN source_delivered_at text`];
+}

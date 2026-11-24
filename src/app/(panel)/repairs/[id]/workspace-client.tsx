@@ -1,16 +1,15 @@
 "use client";
+import {multiplyRial} from '@/lib/money';
 import { SignatureView } from "@/components/signature-pad";
 
-
 import { SearchableSelect } from "@/components/searchable-select";
-
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useToast, Modal, EmptyState, Avatar } from "@/components/ui";
+import { useToast, Modal, EmptyState } from "@/components/ui";
 import { Icon } from "@/components/icon";
-import { fmtMoney, fmtDate, fmtDateTime, timeAgo, toFaDigits, parseMoneyInput, moneyDisplayValue } from "@/lib/format";
+import { fmtMoney, fmtDateTime, timeAgo, toFaDigits, parseMoneyInput, moneyDisplayValue } from "@/lib/format";
 import { statusFa, sourceFa } from "@/lib/status-fa";
 import type { WorkLogRow } from "@/lib/worklog-shared";
 import { WorkLogPanel } from "./worklog-panel";
@@ -30,16 +29,16 @@ type Props = {
   /** گزارش کار تعمیرکار روی این دستگاه (زمان‌سنج + وضعیت + شرح کار) */
   workLog: WorkLogRow[];
   activeTimer: any | null;
-  estimate: { id: number; number: string; status: string; total: number; version: number; public_token: string } | null;
-  invoice: { id: number; number: string; status: string; total: number; paid: number } | null;
-  warranty: { id: number; end_date: string; terms: string } | null;
+  estimate: { id: number; number: string|null; status: string; total: number|null; version: number|null } | null;
+  invoice: { id: number; number: string|null; status: string; total: number|null; paid: number|null } | null;
+  warranty: { id: number; end_date: string|null; terms: string|null } | null;
   messages: any[];
   parts: Array<{ id: number; name: string; sku: string; stock: number; price: number; avg_cost: number }>;
   services: any[];
   /** تعرفه‌های فعال تعمیرات (بخش تعرفه تعمیرات) — انتخاب سریع اجرت */
   tariffs: any[];
   users: any[];
-  flags: { canEdit: boolean; canTechnical?:boolean;canQc?:boolean;canNotes?:boolean; canTrack?:boolean;canStatus: boolean; canFinancial: boolean; canReveal: boolean; hidePrices?: boolean };
+  flags: { canEdit: boolean; canTechnical?:boolean;canItems?:boolean;canEstimate?:boolean;canQc?:boolean;canNotes?:boolean; canTrack?:boolean;canStatus: boolean; canFinancial: boolean; canReveal: boolean; hidePrices?: boolean };
   financialSummary: { subtotal: number|null; cost: number|null; paid: number|null;availableAdvance?:number|null;pendingAdvance?:number|null };
   nativeReadOnly?:boolean;
   nativeTimeSnapshot?:{totalMinutes:number;lastEntryId:number;running:{id:number;started_at:string}|null};
@@ -54,7 +53,7 @@ const SECURITY_TYPE_FA: Record<string, string> = {
 
 import { TimeTracker } from "./time-tracker";
 import { PatternLockView } from "@/components/pattern-lock";
-import { postFinancial } from "@/lib/financial-client";
+import {postFinancial,postAttachment} from "@/lib/financial-client";
 
 export function RepairWorkspaceClient(p: Props) {
   const router = useRouter();
@@ -76,7 +75,7 @@ export function RepairWorkspaceClient(p: Props) {
     try {
       let data: any;
       if (p.nativeReadOnly&&/\/(diagnosis|checklist|qc|status)$/.test(url)) data=await postFinancial(url,{...body,expected_work_version:p.ticket.work_version});
-      else if (/\/(items|invoice|settle|notes)$/.test(url)) data = await postFinancial(url, body);
+      else if (/\/(items|estimate|invoice|settle|notes|postal)$/.test(url)||/\/items\/[1-9][0-9]*\/remove$/.test(url)) data = await postFinancial(url, body);
       else {
         const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         data = await res.json();
@@ -167,9 +166,9 @@ export function RepairWorkspaceClient(p: Props) {
                       <td className="td">{i.qty}</td>
                       <td className="td">{Number(i.warranty_days ?? 0) > 0 ? `${toFaDigits(i.warranty_days)} روز` : "—"}</td>
                       {!p.flags.hidePrices && <><td className="td">{fmtMoney(i.unit_price)}</td>
-                      <td className="td font-medium">{fmtMoney(i.qty * i.unit_price)}</td></>}
+                      <td className="td font-medium">{fmtMoney(multiplyRial(i.unit_price,i.qty))}</td></>}
                       <td className="td">
-                        {p.flags.canEdit&&!i.consumed&&p.statusName!=='Cancelled' && (
+                        {(p.flags.canItems??p.flags.canEdit)&&!i.consumed&&p.statusName!=='Cancelled' && (
                           <button className="btn-ghost btn-sm text-red-600" disabled={busy}
                             onClick={() => call(`/api/repairs/${ticket.id}/items/${i.id}/remove`, {}, "ردیف حذف شد")}>
                             حذف
@@ -182,12 +181,13 @@ export function RepairWorkspaceClient(p: Props) {
               </table>
             )}
           </div>
-          {p.flags.canEdit&&p.statusName!=='Cancelled' && (
+          {(p.flags.canItems??p.flags.canEdit)&&p.statusName!=='Cancelled' && (
             <div className="grid md:grid-cols-2 gap-4">
               <AddPartCard ticketId={ticket.id} parts={p.parts} busy={busy} call={call} quoteOnly={p.quoteOnly}/>
               <RepairServiceCard ticketId={ticket.id} services={p.services} tariffs={p.tariffs??[]} busy={busy} call={call} hidePrices={!!p.flags.hidePrices}/>
             </div>
           )}
+          {p.flags.hidePrices&&(p.flags.canEstimate??p.flags.canFinancial)&&<button className="btn-primary" disabled={busy} onClick={()=>call(`/api/repairs/${ticket.id}/estimate`,{},'پیش‌نویس برآورد از اقلام فعلی آماده شد')}>{p.estimate?'ساخت نسخهٔ تازهٔ برآورد از اقلام فعلی':'آماده‌سازی پیش‌نویس برآورد'}</button>}
         </div>
         );
       })()}
@@ -284,7 +284,7 @@ export function RepairWorkspaceClient(p: Props) {
       {tab === "یادداشت‌ها" && <NotesSection ticketId={ticket.id} notes={p.notes} busy={busy} call={call} canEdit={p.flags.canNotes??p.flags.canEdit} />}
 
       {tab === "فایل‌ها" && (
-        <FilesSection ticketId={ticket.id} attachments={p.attachments} busy={busy} canEdit={p.flags.canEdit} readOnly={p.nativeReadOnly} onUploaded={()=>router.refresh()} />
+        <FilesSection ticketId={ticket.id} attachments={p.attachments} busy={busy} canEdit={p.flags.canTechnical??p.flags.canEdit} onUploaded={()=>router.refresh()} />
       )}
 
       {tab === "مالی"&&p.flags.hidePrices&&<div className="card card-pad text-sm text-zinc-500">نمایش اطلاعات مالی برای نقش شما محدود است.</div>}
@@ -294,30 +294,31 @@ export function RepairWorkspaceClient(p: Props) {
             <h3 className="section-title">برآورد</h3>
             {p.estimate ? (
               <div className="space-y-2 text-sm">
-                <div className="flex justify-between"><span className="text-zinc-500">برآورد</span><Link className="font-medium text-brand-600 hover:underline" href={p.nativeReadOnly?'#':`/estimates/${p.estimate.id}`} aria-disabled={p.nativeReadOnly} onClick={event=>{if(p.nativeReadOnly)event.preventDefault();}}>{p.estimate.number} (نسخهٔ {toFaDigits(p.estimate.version)})</Link></div>
+                <div className="flex justify-between"><span className="text-zinc-500">برآورد</span><Link className="font-medium text-brand-600 hover:underline" href={`/estimates/${p.estimate.id}`}>{p.estimate.number} (نسخهٔ {toFaDigits(p.estimate.version??'—')})</Link></div>
                 <div className="flex justify-between"><span className="text-zinc-500">وضعیت</span><EstStatusBadge status={p.estimate.status} /></div>
                 <div className="flex justify-between"><span className="text-zinc-500">جمع کل</span><span className="font-semibold">{fmtMoney(p.estimate.total)}</span></div>
                 <div className="flex gap-2 pt-2">
-                  <Link href={p.nativeReadOnly?'#':`/estimates/${p.estimate.id}`} aria-disabled={p.nativeReadOnly} onClick={event=>{if(p.nativeReadOnly)event.preventDefault();}} className="btn-secondary btn-sm">مشاهده برآورد</Link>
-                  <a href={p.nativeReadOnly?undefined:`/api/estimates/${p.estimate.id}/document`} aria-disabled={p.nativeReadOnly} target="_blank" className="btn-secondary btn-sm"><Icon name="printer" size={14} /> چاپ</a>
+                  <Link href={`/estimates/${p.estimate.id}`} className="btn-secondary btn-sm">مشاهده برآورد</Link>
+                  <a href={`/api/estimates/${p.estimate.id}/document`} target="_blank" className="btn-secondary btn-sm"><Icon name="printer" size={14} /> چاپ</a>
                 </div>
               </div>
             ) : (
-              <EstimateCreate ticketId={ticket.id} subtotal={p.financialSummary.subtotal??0} busy={busy} call={call} tariffs={p.tariffs ?? []} canFinancial={p.flags.canFinancial&&p.statusName!=='Cancelled'} />
+              <EstimateCreate ticketId={ticket.id} subtotal={p.financialSummary.subtotal??0} busy={busy} call={call} tariffs={p.tariffs ?? []} canFinancial={(p.flags.canEstimate??p.flags.canFinancial)&&p.statusName!=='Cancelled'} />
             )}
+            {p.estimate&&(p.flags.canEstimate??p.flags.canFinancial)&&<button className="btn-secondary btn-sm" disabled={busy} onClick={()=>call(`/api/repairs/${ticket.id}/estimate`,{},'نسخهٔ تازهٔ برآورد آماده شد')}>ساخت نسخهٔ تازه از اقلام فعلی</button>}
           </section>
           <section className="card card-pad space-y-3">
             <h3 className="section-title">فاکتور و پرداخت</h3>
             {p.invoice ? (
               <div className="space-y-2 text-sm">
-                <div className="flex justify-between"><span className="text-zinc-500">فاکتور</span><Link className="font-medium text-brand-600 hover:underline" href={p.nativeReadOnly?'#':`/invoices/${p.invoice.id}`} aria-disabled={p.nativeReadOnly} onClick={event=>{if(p.nativeReadOnly)event.preventDefault();}}>{p.invoice.number}</Link></div>
+                <div className="flex justify-between"><span className="text-zinc-500">فاکتور</span><Link className="font-medium text-brand-600 hover:underline" href={`/invoices/${p.invoice.id}`} >{p.invoice.number}</Link></div>
                 <div className="flex justify-between"><span className="text-zinc-500">وضعیت</span><InvStatusBadge status={p.invoice.status} /></div>
                 <div className="flex justify-between"><span className="text-zinc-500">جمع کل</span><span className="font-medium">{fmtMoney(p.invoice.total)}</span></div>
                 <div className="flex justify-between"><span className="text-zinc-500">پرداخت‌شده</span><span className="font-medium text-emerald-600">{fmtMoney(p.invoice.paid)}</span></div>
-                <div className="flex justify-between border-t border-zinc-200 dark:border-zinc-800 pt-2"><span className="text-zinc-500">مانده حساب</span><span className="font-semibold">{fmtMoney(p.invoice.total - p.invoice.paid)}</span></div>
+                <div className="flex justify-between border-t border-zinc-200 dark:border-zinc-800 pt-2"><span className="text-zinc-500">مانده حساب</span><span className="font-semibold">{p.invoice.total==null||p.invoice.paid==null?'نیازمند بررسی':fmtMoney(p.invoice.total-p.invoice.paid)}</span></div>
                 <div className="flex gap-2 pt-2">
-                  <Link href={p.nativeReadOnly?'#':`/invoices/${p.invoice.id}`} aria-disabled={p.nativeReadOnly} onClick={event=>{if(p.nativeReadOnly)event.preventDefault();}} className="btn-secondary btn-sm">مشاهده فاکتور</Link>
-                  <Link href={p.nativeReadOnly?'#':`/payments/new?invoice_id=${p.invoice.id}`} aria-disabled={p.nativeReadOnly} onClick={event=>{if(p.nativeReadOnly)event.preventDefault();}} className="btn-primary btn-sm">ثبت پرداخت</Link>
+                  <Link href={`/invoices/${p.invoice.id}`}  className="btn-secondary btn-sm">مشاهده فاکتور</Link>
+                  <Link href={`/payments/new?invoice_id=${p.invoice.id}`}  className="btn-primary btn-sm">ثبت پرداخت</Link>
                 </div>
               </div>
             ) : (
@@ -340,7 +341,7 @@ export function RepairWorkspaceClient(p: Props) {
               {p.financialReview?.notes.map((note,index)=><p key={index} role="status" className="text-xs text-amber-700 dark:text-amber-300 break-words">{note}</p>)}
             </div>
           </section>
-          <PostalSection ticket={ticket} busy={busy} call={call} canEdit={p.flags.canEdit} />
+          <PostalSection ticket={ticket} busy={busy} call={call} canEdit={p.flags.canTechnical??p.flags.canEdit} />
         </div>
       )}
 
@@ -564,7 +565,7 @@ function NotesSection({ ticketId, notes, busy, call, canEdit }: any) {
   );
 }
 
-function FilesSection({ ticketId, attachments, busy,canEdit,onUploaded,readOnly }: {ticketId:number;attachments:Array<{id:number;filename:string;mime:string;phase:string|null;size:number}>;busy:boolean;canEdit:boolean;onUploaded:()=>void;readOnly?:boolean}) {
+function FilesSection({ ticketId, attachments, busy,canEdit,onUploaded }: {ticketId:number;attachments:Array<{id:number;filename:string;mime:string;phase:string|null;size:number}>;busy:boolean;canEdit:boolean;onUploaded:()=>void}) {
   const toast = useToast();
   const [uploading,setUploading]=useState(false),[uploadError,setUploadError]=useState('');
   return (
@@ -590,8 +591,7 @@ function FilesSection({ ticketId, attachments, busy,canEdit,onUploaded,readOnly 
                 const fd = new FormData();
                 fd.append("file", file);
                 fd.append("phase", phase);
-                const res = await fetch(`/api/repairs/${ticketId}/attachments`, { method: "POST", body: fd });
-                if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.error??'بارگذاری ناموفق بود؛ دوباره تلاش کنید.');}
+                await postAttachment(`/api/repairs/${ticketId}/attachments`,fd);
                 toast('فایل با موفقیت ثبت شد');onUploaded();
                 }catch(error){setUploadError(error instanceof Error?error.message:'ارتباط قطع شد؛ فهرست فایل‌ها را بررسی کنید و دوباره تلاش کنید.');}finally{setUploading(false);input.value='';}
               }}
@@ -606,7 +606,7 @@ function FilesSection({ ticketId, attachments, busy,canEdit,onUploaded,readOnly 
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {attachments.map((a: any) => (
-            <a key={a.id} href={readOnly?undefined:`/api/files/${a.id}`} aria-disabled={readOnly} title={readOnly?'دریافت فایل در انتظار یکپارچه‌سازی PostgreSQL است.':undefined} target="_blank" className="card p-3 text-center hover:border-brand-400">
+            <a key={a.id} href={`/api/files/${a.id}`} target="_blank" className="card p-3 text-center hover:border-brand-400">
               <div className="flex h-10 items-center justify-center text-zinc-400" aria-hidden><Icon name={a.mime?.startsWith("image") ? "image" : a.mime?.startsWith("video") ? "video" : "file"} size={22} strokeWidth={1.6} /></div>
               <div className="mt-1 text-xs truncate">{a.filename}</div>
               <div className="text-xs text-zinc-400">{a.phase ?? "file"} · {(a.size / 1024).toFixed(0)} KB</div>

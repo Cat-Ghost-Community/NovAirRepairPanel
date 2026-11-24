@@ -3,6 +3,25 @@ const url=process.env.REPAID_PG_TEST_URL??'',name=process.env.REPAID_PG_TEST_DAT
 const db=createPostgresDatabase({connectionString:url,allowLocalPlaintext:['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname),maxConnections:3,statementTimeoutMs:2000,lockTimeoutMs:150}),other=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true,maxConnections:2,statementTimeoutMs:2000,lockTimeoutMs:150});
 before(async()=>{assert.equal((await db.query('SELECT current_database() name')).rows[0].name,name);await db.query('CREATE TABLE database_test_rows(id bigint PRIMARY KEY,amount bigint NOT NULL CHECK(amount>=0),source text UNIQUE)');await db.query("INSERT INTO database_test_rows VALUES(1,1000,'original')");});after(async()=>{await other.close();await db.close();});
 describe('real PostgreSQL transaction and connection safety',()=>{
+ it('keeps legacy unzoned historical local storage instants in UTC independently of the host timezone',async()=>{
+  for(const connection of [db,other]){
+   assert.equal((await connection.query('SHOW TimeZone')).rows[0].TimeZone,'UTC');
+   const row=(await connection.query("SELECT EXTRACT(EPOCH FROM '2026-11-20 12:34:56'::timestamptz)::text legacy,EXTRACT(EPOCH FROM '2026-11-20T12:34:56Z'::timestamptz)::text explicit_utc")).rows[0];assert.equal(row.legacy,row.explicit_utc);
+  }
+ });
+ it('validates deferred references before maintenance DDL without exposing manual or savepoint transaction settings',async()=>{
+  await db.query('CREATE TABLE constraint_test_parent(id bigint PRIMARY KEY)');
+  await db.query('CREATE TABLE constraint_test_child(id bigint PRIMARY KEY,parent_id bigint REFERENCES constraint_test_parent(id) DEFERRABLE INITIALLY DEFERRED)');
+  await assert.rejects(()=>db.validateConstraints(),/active outer/);
+  await assert.rejects(()=>db.transaction(async()=>{await db.query('INSERT INTO constraint_test_child VALUES(1,900)');await db.validateConstraints();}),error=>(error as {code?:string}).code==='23503');
+  assert.equal((await db.query('SELECT COUNT(*) n FROM constraint_test_child')).rows[0].n,'0');
+  await db.transaction(async()=>{
+   await assert.rejects(()=>db.transaction(()=>db.validateConstraints()),/active outer/);
+   await db.query('INSERT INTO constraint_test_child VALUES(2,901)');await db.query('INSERT INTO constraint_test_parent VALUES(901)');
+   await db.validateConstraints();await db.query('ALTER TABLE constraint_test_child ADD COLUMN checked_evidence text');
+   await assert.rejects(()=>db.query('SET CONSTRAINTS ALL DEFERRED'),/transaction boundary/);
+  });assert.equal((await db.query('SELECT parent_id FROM constraint_test_child WHERE id=2')).rows[0].parent_id,'901');
+ });
  it('rejects trailing transaction commands before execution and preserves uncommitted ownership and rollback',async()=>{
   assert.equal((await db.query('SHOW standard_conforming_strings')).rows[0].standard_conforming_strings,'on');
   await assert.rejects(()=>db.transaction(async()=>{

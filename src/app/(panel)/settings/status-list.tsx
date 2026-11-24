@@ -10,7 +10,7 @@ type S = { id: number; name: string; color: string; category: string; allowed_ne
 const CATEGORY_FA: Record<string, string> = { open: "باز", waiting: "در انتظار", active: "در جریان", done: "پایان‌یافته", closed: "بسته" };
 
 /** نقشهٔ گردش کار: هر وضعیت با رنگ، شمار پذیرش‌های فعلی و انتقال‌های مجاز */
-export function StatusList({ statuses, counts = {} }: { statuses: S[]; counts?: Record<string, number> }) {
+export function StatusList({ statuses, counts = {} }: { statuses: S[]; counts?: Record<string, number> | null }) {
   const byName = new Map(statuses.map((s) => [s.name, s]));
   return (
     <div className="space-y-2">
@@ -29,7 +29,7 @@ export function StatusList({ statuses, counts = {} }: { statuses: S[]; counts?: 
             )}
             {s.sla != null && <span className="chip">مهلت {toFaDigits(s.sla)} ساعت</span>}
             <span className="ms-auto text-xs text-zinc-500 dark:text-zinc-400">
-              اکنون: {toFaDigits(Number(counts[s.name] ?? 0))} پذیرش
+              {counts===null?'آمار پذیرش در دسترس شما نیست':<>اکنون: {toFaDigits(Number(counts[s.name] ?? 0))} پذیرش</>}
             </span>
           </div>
           {s.allowed_next.length > 0 ? (

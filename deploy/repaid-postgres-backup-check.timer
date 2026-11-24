@@ -1,0 +1,10 @@
+[Unit]
+Description=Check PostgreSQL recovery freshness every fifteen minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Unit=repaid-postgres-backup-check.service
+
+[Install]
+WantedBy=timers.target

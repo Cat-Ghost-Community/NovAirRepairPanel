@@ -1,7 +1,5 @@
 "use client";
 
-
-
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useToast } from "@/components/ui";

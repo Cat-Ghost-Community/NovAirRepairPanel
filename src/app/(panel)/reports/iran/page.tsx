@@ -1,18 +1,20 @@
 import { requirePageAccess } from "@/lib/page-access";
-import { getDb } from "@/lib/db/schema";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {requirePostgresIdentity} from '@/lib/db/pg-app-auth';
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import {BRANCH_COOKIE} from '@/lib/branch';
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+
 import IranReportsClient from "./iran-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function IranReportsPage() {
-  await requirePageAccess("/reports/iran");
+  const session=await requirePageAccess("/reports/iran");
   const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "finance.view")) redirect("/");
-  const store = await cookies();
+  {
+    const app=await readyApplicationPostgres();await requirePostgresIdentity(app.database,app.schema,cookieStore.get('repaid_session')?.value,'finance.view',await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value));
+  }
   return <IranReportsClient />;
 }

@@ -2,13 +2,18 @@ import {TableScroll} from '@/components/table-scroll';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, fmtDate } from "@/lib/format";
 import { PoActions } from "./po-actions";
 import { cookies } from "next/headers";
-import { canUser } from "@/lib/auth";
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
+
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { addQuantity } from "@/lib/money";
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {detailPostgresPurchaseOrder} from '@/lib/db/pg-purchasing-read';
+import {hasPerm} from '@/lib/perms-shared';
 
 export const dynamic = "force-dynamic";
 
@@ -19,26 +24,17 @@ const PO_STATUS_FA: Record<string, string> = {
 export default async function PODetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requirePageAccess("/purchase-orders/[id]");
   const { id } = await params;
-  const scope = activeBranch(session, (await cookies()).get(BRANCH_COOKIE)?.value);
-  const db = getDb();
-  const poId = Number(id);
-  const po = db
-    .prepare(`SELECT po.*, s.name supplier_name,COALESCE(po.creator_name,u.name) creator_display_name,COALESCE(po.creator_username,u.email) creator_account FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id LEFT JOIN users u ON u.id=po.created_by WHERE po.id = ?`)
-    .get(poId) as any;
-  if (!po) notFound();
-  if (!scope.all && po.branch_id !== scope.branchId) notFound();
-  const items = db
-    .prepare(
-      `SELECT i.*, p.name part_name, p.sku FROM purchase_order_items i LEFT JOIN parts p ON p.id = i.part_id WHERE i.po_id = ?`
-    )
-    .all(poId) as any[];
-  const receipts = db.prepare("SELECT * FROM goods_receipts WHERE po_id = ? ORDER BY created_at DESC").all(poId) as any[];
+  const {po,items,receipts,linkedInvoice,canInvoice}=await(async()=>{
+  {
+    const store=await cookies(),token=store.get('repaid_session')?.value,state=await postgresShellState(token,store.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
+    const data=await detailPostgresPurchaseOrder(database,schema,token,state.scope?.branchId??null,Number(id));if(!data)notFound();
+    return {...data,canInvoice:hasPerm(state.permissions,'purchasing.manage')};
+  }
+
+// اتصال مالی: فاکتور خرید مرتبط (اگر صادر شده) یا امکان صدور
+
+})();
   const open = items.filter((i) => addQuantity(i.qty, -i.received_qty) > 0);
-  // اتصال مالی: فاکتور خرید مرتبط (اگر صادر شده) یا امکان صدور
-  const linkedInvoice = db
-    .prepare("SELECT id, number, status FROM invoices WHERE purchase_order_id = ? AND status != 'cancelled'")
-    .get(poId) as any;
-  const canInvoice = !!session && canUser(session, "purchasing.manage");
   const needsReview = po.status === "partially_received" && (po.tax > 0 || po.discount > 0 || po.shipping > 0);
   const receivable = ["received", "partially_received"].includes(String(po.status)) && !needsReview;
 
@@ -64,13 +60,13 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
           </div>
           <div className="text-right">
             <div className="text-2xl font-bold">{fmtMoney(po.total)}</div>
-            <div className="text-xs text-zinc-400">{PO_STATUS_FA[po.status] ?? po.status}</div>
+            <div className="text-xs text-zinc-400">{PO_STATUS_FA[po.status??''] ?? po.status}</div>
           </div>
         </div>
         {canInvoice && <PoActions poId={po.id} status={po.status} openItems={JSON.parse(JSON.stringify(open.map((i) => ({ id: i.id, name: i.part_name ?? i.name, remaining: addQuantity(i.qty, -i.received_qty) }))))} />}
       </div>
 
-      <section className="card card-pad space-y-2 text-sm"><p>ثبت‌کننده: <strong>{po.creator_display_name??'حساب تاریخی'}</strong>{po.creator_account&&<bdi dir="ltr" className="ms-2 text-xs text-zinc-500">{po.creator_account}</bdi>}</p><p>درخواست‌کننده: {po.requester_name??po.creator_display_name??'—'}</p><p>فوریت: <strong>{({normal:'معمولی',high:'مهم',urgent:'فوری'} as Record<string,string>)[po.urgency]??'معمولی'}</strong></p>{po.requirements&&<p className="whitespace-pre-wrap break-words leading-7">شرح نیاز خرید: {po.requirements}</p>}{po.notes&&<p className="whitespace-pre-wrap break-words leading-7">یادداشت: {po.notes}</p>}</section>
+      <section className="card card-pad space-y-2 text-sm"><p>ثبت‌کننده: <strong>{po.creator_display_name??'حساب تاریخی'}</strong>{po.creator_account&&<bdi dir="ltr" className="ms-2 text-xs text-zinc-500">{po.creator_account}</bdi>}</p><p>درخواست‌کننده: {po.requester_name??po.creator_display_name??'—'}</p><p>فوریت: <strong>{({normal:'معمولی',high:'مهم',urgent:'فوری'} as Record<string,string>)[po.urgency??'']??'معمولی'}</strong></p>{po.requirements&&<p className="whitespace-pre-wrap break-words leading-7">شرح نیاز خرید: {po.requirements}</p>}{po.notes&&<p className="whitespace-pre-wrap break-words leading-7">یادداشت: {po.notes}</p>}</section>
       <section className="card">
         <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-800"><h2 className="section-title">اقلام</h2></div>
         <TableScroll label="اقلام سفارش خرید"><table className="w-full">

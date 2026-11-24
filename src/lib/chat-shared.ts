@@ -12,16 +12,6 @@ export const CHAT_TYPE_FA: Record<string, string> = {
   channel: "کانال",
 };
 
-export const ENTITY_TYPE_FA: Record<string, string> = {
-  repair: "پذیرش",
-  customer: "مشتری",
-  purchase_order: "سفارش خرید",
-  part: "قطعه",
-  invoice: "فاکتور",
-  warranty: "گارانتی",
-  branch: "شعبه",
-};
-
 /** واکنش‌های مجاز — مجموعهٔ کوچک و پرکاربرد */
 export const REACTION_SET = ["👍", "❤️", "😂", "🎉", "✅", "👀", "🙏"] as const;
 
@@ -207,14 +197,6 @@ export type ChatConversationDetails = {
   files: Array<{ id: number; filename: string; mime: string; size: number; created_at: string; sender_name: string | null }>;
   can_post: boolean;
   can_manage: boolean;
-};
-
-export type ChatEventsResponse = {
-  cursor: number;
-  events: Array<{ id: number; conversation_id: number; type: string; payload: any; actor_id: number | null }>;
-  typing: Array<{ conversation_id: number; user_id: number; name: string }>;
-  presence: Array<{ user_id: number; online: boolean; last_seen_at: string | null }>;
-  unread_total: number;
 };
 
 export const CHAT_FILTERS = [

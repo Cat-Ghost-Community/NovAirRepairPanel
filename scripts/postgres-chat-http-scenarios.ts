@@ -11,11 +11,11 @@ export async function postgresChatHttpAcceptance(context:{db:PostgresDatabase;sc
  const replies=await Promise.all([request('/api/chat/conversations','POST',body,owner,key),request('/api/chat/conversations','POST',body,owner,key)]);for(const response of replies)assert.equal(response.status,200,await response.clone().text());
  const saved=await replies[0].json();assert.deepEqual(await replies[1].json(),saved);assert.equal(typeof saved.id,'number');
  assert.equal((await request('/api/chat/conversations','POST',{type:'direct',user_id:twoId},owner,key)).status,409);
- assert.equal((await request('/api/chat/conversations','POST',{type:'direct',user_id:twoId},one,'chat-http-crossbranch-direct')).status,403);
+ const crossBranch=await request('/api/chat/conversations','POST',{type:'direct',user_id:twoId},one,'chat-http-crossbranch-direct');assert.equal(crossBranch.status,200);assert.equal(typeof (await crossBranch.json()).id,'number');
  assert.equal((await request('/api/chat/conversations','POST',{type:'direct',user_id:oneId,customer_id:1},owner,'chat-http-customer-denied')).status,410);
- const persisted=(await db.query(`SELECT branch_id,entity_type,entity_id FROM ${t('chat_conversations')} WHERE id=$1`,[saved.id])).rows[0];assert.equal(persisted.branch_id,'1');assert.equal(persisted.entity_type,null);assert.equal(persisted.entity_id,null);
+ const persisted=(await db.query(`SELECT branch_id,entity_type,entity_id FROM ${t('chat_conversations')} WHERE id=$1`,[saved.id])).rows[0];assert.equal(persisted.branch_id,null);assert.equal(persisted.entity_type,null);assert.equal(persisted.entity_id,null);
  const members=(await db.query(`SELECT COUNT(*) n FROM ${t('chat_members')} WHERE conversation_id=$1 AND left_at IS NULL`,[saved.id])).rows[0].n;assert.equal(members,'2');
- check('native chat HTTP creates one persistent staff-only direct conversation across concurrent retry and rejects customer linkage/crossbranch peers');
+ check('native chat HTTP retains one direct conversation across retry, supports company-wide peers, and rejects customer linkage');
  const path='/api/chat/conversations/'+saved.id+'/messages',message={body:'پیام داخلی تأییدشده از مسیر HTTP',client_key:'chat-http-message-client'};
  const sent=await post(path,message,one,'chat-http-message-operation'),again=await post(path,message,one,'chat-http-message-operation');assert.equal(sent.message.id,again.message.id);
  assert.equal((await request(path,'POST',{...message,body:'Changed payload'},one,'chat-http-message-operation')).status,409);
@@ -39,7 +39,7 @@ export async function postgresChatBrowserAcceptance(context:{page:Page;db:Postgr
  await page.getByRole('button',{name:'ارسال پیام',exact:true}).click();const response=await pending;assert.equal(response.status(),200);const sent=await response.json();assert.equal(sent.message.body,body);
  await page.getByText(body,{exact:true}).first().waitFor();await page.waitForFunction(()=>{const textarea=document.querySelector('textarea[aria-label="متن پیام"]');return textarea instanceof HTMLTextAreaElement&&textarea.value==='';});
  assert.equal((await db.query(`SELECT body FROM ${t('chat_messages')} WHERE id=$1 AND conversation_id=$2`,[sent.message.id,conversationId])).rows[0].body,body);
- check('real native Persian RTL chat page loads without SQLite SSR; 320/1440 light/dark viewport and server-confirmed message persisted');
+ check('real native Persian RTL chat page loads without historical local storage SSR; 320/1440 light/dark viewport and server-confirmed message persisted');
  const file=page.locator('input[type="file"][accept*=".txt"]');
  await file.setInputFiles({name:'internal-chat-evidence.txt',mimeType:'text/plain',buffer:Buffer.from('Internal PostgreSQL chat attachment evidence')});
  await page.getByText('internal-chat-evidence.txt',{exact:true}).first().waitFor();

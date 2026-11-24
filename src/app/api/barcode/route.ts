@@ -1,6 +1,8 @@
+
+import {postgresFinancialRequest} from '@/lib/db/pg-financial-http';
+import {postgresFailure} from '@/lib/db/pg-http';
 import { NextRequest } from "next/server";
 import { toBuffer } from "bwip-js/node";
-import { requireSession, fail } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +12,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(req: NextRequest) {
   try {
-    requireSession(req);
+    await postgresFinancialRequest(req,undefined);
     const text = (req.nextUrl.searchParams.get("text") ?? "").slice(0, 300);
     const height = Math.min(Math.max(Number(req.nextUrl.searchParams.get("height") ?? 40), 20), 120);
     if (!text) return new Response("متن ورودی لازم است", { status: 400 });
@@ -30,6 +32,6 @@ export async function GET(req: NextRequest) {
       return new Response("خطا در تولید بارکد", { status: 500 });
     }
   } catch (e) {
-    return fail(e);
+    return (postgresFailure(e));
   }
 }

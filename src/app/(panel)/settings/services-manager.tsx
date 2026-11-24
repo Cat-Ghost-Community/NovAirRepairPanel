@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useToast, EmptyState } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { Select } from "@/components/select";
+import {postFinancial} from '@/lib/financial-client';
 import { fmtMoney, moneyDisplayValue, toFaDigits, parseMoneyInput } from "@/lib/format";
 
 type Service = {
@@ -70,13 +71,7 @@ export function ServicesManager({ canEdit }: { canEdit: boolean }) {
         warranty_days: form.warranty_days,
         description: form.description,
       };
-      const res = await fetch("/api/services", {
-        method: form.id ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.error) throw new Error(data.error ?? "ذخیره نشد.");
+      await postFinancial('/api/services',payload,form.id?'PATCH':'POST');
       toast(form.id ? "خدمت ویرایش شد" : "خدمت اضافه شد");
       setForm({ ...EMPTY });
       setOpen(false);
@@ -90,17 +85,11 @@ export function ServicesManager({ canEdit }: { canEdit: boolean }) {
 
   const remove = async (s: Service) => {
     if (!confirm(`خدمت «${s.name}» حذف شود؟`)) return;
-    const res = await fetch("/api/services", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: s.id }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
+    try{await postFinancial('/api/services',{id:s.id},'DELETE');
       toast("خدمت حذف شد");
       load();
-    } else {
-      toast(data.error ?? "حذف نشد.", "error");
+    } catch(error) {
+      toast(error instanceof Error?error.message:'حذف نشد.', 'error');
     }
   };
 

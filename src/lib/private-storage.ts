@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 
 let windowsSid:string|undefined;
@@ -19,11 +20,12 @@ export function protectPrivateStorage(filename:string,kind:'file'|'directory'){
   try{
    if(!windowsSid){const output=execFileSync('whoami.exe',['/user','/fo','csv','/nh'],{encoding:'utf8',windowsHide:true,timeout:10000,stdio:['ignore','pipe','pipe']});const matches=output.match(/S-1-\d+(?:-\d+)+/g);if(matches?.length!==1)throw Error('Unknown service identity');windowsSid=matches[0];}
    const options={windowsHide:true,timeout:10000,stdio:'pipe' as const};
+   const target=path.toNamespacedPath(filename);
    // Reset removes any explicit grants. The artifact must still be empty on
    // creation; subsequent restriction removes inherited grants before writes.
-   execFileSync('icacls.exe',[filename,'/reset','/L','/Q'],options);
+   execFileSync('icacls.exe',[target,'/reset','/L','/Q'],options);
    const rights=kind==='directory'?'(OI)(CI)(F)':'(F)';
-   execFileSync('icacls.exe',[filename,'/inheritance:r','/grant:r',`*${windowsSid}:${rights}`,`*S-1-5-18:${rights}`,`*S-1-5-32-544:${rights}`,'/L','/Q'],options);
+   execFileSync('icacls.exe',[target,'/inheritance:r','/grant:r',`*${windowsSid}:${rights}`,`*S-1-5-18:${rights}`,`*S-1-5-32-544:${rights}`,'/L','/Q'],options);
   }catch{throw Error('Private storage permissions could not be enforced');}
  }else fs.chmodSync(filename,kind==='directory'?0o700:0o600);
  const after=fs.lstatSync(filename,{bigint:true});
@@ -41,11 +43,4 @@ export async function openPrivateFileHandle(filename:string){
  const handle=await fs.promises.open(filename,'wx',0o600);
  try{protectPrivateStorage(filename,'file');return handle;}
  catch(error){await handle.close();await fs.promises.rm(filename,{force:true});throw error;}
-}
-
-/** Let pipeline own descriptor closure, including authentication/read failures. */
-export function createPrivateWriteStream(filename:string){
- const file=openPrivateFile(filename);
- try{return fs.createWriteStream(filename,{fd:file,autoClose:true});}
- catch(error){fs.closeSync(file);throw error;}
 }

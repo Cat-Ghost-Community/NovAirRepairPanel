@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Immutable candidate builds replace exp's in-place PM2 mutation. SQLite permits
-# one live web process, so public maintenance precedes the stop/backup/cutover.
+# Immutable candidate builds and guarded PostgreSQL publication.
 ensure_packages() {
-  step 'Installing required system packages (no PostgreSQL/Redis/PM2)'
+  step 'Installing required native system packages'
   DEBIAN_FRONTEND=noninteractive apt-get update || return 1
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold \
-    ca-certificates curl git xz-utils openssl nginx certbot build-essential python3 iproute2 util-linux nano
+    ca-certificates curl git xz-utils openssl nginx certbot build-essential python3 iproute2 util-linux nano || return 1
+  postgres_packages || return 1
 }
 ensure_node() {
   local version=24.16.0 arch archive temporary expected destination
@@ -28,14 +28,17 @@ ensure_node() {
 }
 ensure_identities() {
   local account home
-  for account in "$SERVICE" "$BUILD_USER"; do
-    if [[ $account == "$SERVICE" ]]; then home=$DATA_DIR; else home=/var/lib/repaid-build; fi
+  local -a accounts=("$SERVICE" "$BUILD_USER")
+  accounts+=("$MIGRATION_USER")
+  for account in "${accounts[@]}"; do
+    if [[ $account == "$SERVICE" ]]; then home=$DATA_DIR; elif [[ $account == "$BUILD_USER" ]]; then home=/var/lib/repaid-build; else home=/var/lib/repaid-migrate; fi
     groupadd --system -f "$account" || return 1
     if id "$account" >/dev/null 2>&1; then
       [[ $(id -u "$account") != 0 && $(getent passwd "$account" | cut -d: -f6) == "$home" ]] || { fail "Existing account $account belongs to another installation."; return 1; }
     else useradd --system --gid "$account" --home-dir "$home" --no-create-home --shell /usr/sbin/nologin "$account" || return 1; fi
     install -d -o "$account" -g "$account" -m 0700 "$home" || return 1
   done
+  usermod -a -G "$SERVICE" "$MIGRATION_USER" || return 1
   install -d -o "$SERVICE" -g "$SERVICE" -m 0700 "$DATA_DIR/objects" "$DATA_DIR/backup-work" "$DATA_DIR/restores" "$BACKUP_DIR"
 }
 resource_preflight() {
@@ -112,7 +115,7 @@ build_candidate() {
     runuser -u "$BUILD_USER" -- env -i PATH="$(dirname "$NODE_BIN"):/usr/bin:/bin" HOME=/var/lib/repaid-build \
     "$NODE_BIN" "$npm_cli" run db:build-tools) >> "$DEPLOY_LOG" 2>&1 || { fail "Build failed; active release unchanged. See $DEPLOY_LOG"; return 1; }
   [[ -f $candidate/.next/BUILD_ID && -f $candidate/.database-tools/deployment.cjs ]] || return 1
-  [[ ! -e $candidate/data/repaid.db ]] || { fail 'Build unexpectedly opened a database; candidate rejected.'; return 1; }
+  [[ ! -d $candidate/data || -z $(find "$candidate/data" -mindepth 1 -maxdepth 1 -print -quit) ]] || { fail 'Build unexpectedly opened a database; candidate rejected.'; return 1; }
   verify_control_sources "$candidate" || return 1
   printf '%s\n' "$RELEASE_SHA" > "$candidate/RELEASE_SHA" || return 1
   chown -Rh "root:$SERVICE" "$candidate" || return 1
@@ -127,19 +130,21 @@ build_candidate() {
 }
 snapshot_before_update() {
   local release=$1 output
-  output="$BACKUP_DIR/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 6).rpset"
-  run_app "$release" recovery-set snapshot "$DATA_DIR/repaid.db" "$output" >> "$DEPLOY_LOG" 2>&1 || return 1
-  BACKUP_SET=$output; info "Verified pre-update recovery set: $output"
+    output=$(run_pg_recovery "$release" create 2>> "$DEPLOY_LOG") || return 1
+    BACKUP_SET=$(printf '%s' "$output" | "$NODE_BIN" -pe 'const v=JSON.parse(require("fs").readFileSync(0,"utf8"));if(v.archived!==true||!/^[a-f0-9]{64}$/.test(v.snapshot))throw Error("Verified snapshot identity required");v.snapshot') || return 1
+    info "Encrypted PostgreSQL recovery point created: $BACKUP_SET"
 }
 pause_backup_timers() {
-  systemctl stop repaid-backup.timer repaid-backup-check.timer || return 1
+  local -a timers=(repaid-backup.timer repaid-backup-check.timer) units=(repaid-backup.service repaid-backup-check.service)
+  timers+=(repaid-postgres-recovery-worker.timer); units+=(repaid-postgres-recovery-worker.service)
+  systemctl stop "${timers[@]}" || return 1
   local unit state
-  for unit in repaid-backup.service repaid-backup-check.service; do
+  for unit in "${units[@]}"; do
     state=$(systemctl show "$unit" --property=ActiveState --value) || return 1
-    case $state in inactive|failed) ;; *) systemctl start repaid-backup.timer repaid-backup-check.timer; fail 'A backup/check is running; retry update after it finishes. No active job was killed.'; return 1;; esac
+    case $state in inactive|failed) ;; *) systemctl start "${timers[@]}"; fail 'A backup/check is running; retry update after it finishes. No active job was killed.'; return 1;; esac
   done
 }
-resume_backup_timers() { systemctl start repaid-backup.timer repaid-backup-check.timer; }
+resume_backup_timers() { systemctl start repaid-backup.timer repaid-backup-check.timer repaid-postgres-recovery-worker.timer; }
 smart_update() {
   require_root && require_linux && load_config && site_lock && resource_preflight || return 1
   [[ -z ${REQUESTED_REPO:-} || $REQUESTED_REPO == "$GIT_REPO" ]] || { fail 'Repository changes require a separate reviewed installation.'; return 1; }
@@ -151,13 +156,14 @@ smart_update() {
   pause_backup_timers || return 1
   touch "$MAINTENANCE_FILE"; chmod 0644 "$MAINTENANCE_FILE"
   systemctl stop "$SERVICE" || return 1
-  if ! snapshot_before_update "$old" || ! run_app "$CANDIDATE" deployment rehearse "$BACKUP_SET" >> "$DEPLOY_LOG" 2>&1; then
+  if ! snapshot_before_update "$old" || ! deployment_rehearsal "$CANDIDATE" "$BACKUP_SET" >> "$DEPLOY_LOG" 2>&1; then
     systemctl start "$SERVICE" && backend_health && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE"
     fail 'Update blocked during backup/rehearsal. Previous release retained.'; return 1
   fi
   before=$(run_app "$old" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
   PREVIOUS_RELEASE=$old; PREVIOUS_SCHEMA=$before; save_config || return 1
-  run_app "$CANDIDATE" deployment migrate --apply >> "$DEPLOY_LOG" 2>&1 || { systemctl start "$SERVICE"; fail 'Atomic schema application failed; maintenance remains for review.'; return 1; }
+  installation_deployment "$CANDIDATE" migrate --apply >> "$DEPLOY_LOG" 2>&1 || { systemctl start "$SERVICE"; fail 'Atomic schema application failed; maintenance remains for review.'; return 1; }
+  postgres_apply_grants || { fail 'Native application grants did not verify; maintenance remains.'; return 1; }
   activate_link "$CANDIDATE" && write_services && systemctl start "$SERVICE" || return 1
   if ! backend_health; then
     systemctl stop "$SERVICE" || return 1

@@ -1,3 +1,4 @@
+import {lockPostgresFinancialShared} from './pg-financial-admission';
 import {createHash} from 'node:crypto';
 import {ROLE_PERMISSIONS} from '../auth-roles';
 import type {Session} from '../auth';
@@ -18,15 +19,16 @@ export async function postgresEffectivePermissions(db:PostgresDatabase,schema:st
  return [...permissions];
 }
 /** Resolve CURRENT employment and personal denies from the target DB, never caller-supplied role/branch claims. */
-export async function authorizePostgresScope(db:PostgresDatabase,schema:string,token:string,permission:string,branch:number|null|undefined,lockActor=false):Promise<Scope>{
+export async function authorizePostgresScope(db:PostgresDatabase,schema:string,token:string,permission:string|undefined,branch:number|null|undefined,lockActor=false):Promise<Scope>{
  if(!/^[a-f0-9]{48}$/.test(token))throw new HttpError(401,'نشست معتبر نیست.');
  if(branch!=null&&(!Number.isSafeInteger(branch)||branch<=0))throw new HttpError(400,'شعبه معتبر نیست.');
+ if(lockActor&&db.isTransaction())await lockPostgresFinancialShared(db,schema);
  const table=(name:string)=>postgresRelation(schema,name),digest='sha256:'+createHash('sha256').update(token).digest('hex');
  const rows=await db.query(`SELECT u.id,u.name,u.email,u.role,u.branch_id,u.avatar_color,s.expires_at,b.is_active branch_active FROM ${table('sessions')} s JOIN ${table('users')} u ON u.id=s.user_id LEFT JOIN ${table('branches')} b ON b.id=u.branch_id WHERE s.token=ANY($1::text[]) AND u.is_active=1 ORDER BY s.expires_at DESC LIMIT 1${lockActor?' FOR UPDATE OF u,s':''}`,[[token,digest]]),raw=rows.rows[0];
  if(!raw||!Number.isFinite(Date.parse(raw.expires_at))||Date.parse(raw.expires_at)<=Date.now())throw new HttpError(401,'نشست منقضی شده است. دوباره وارد شوید.');
  const user:Session['user']={id:safePostgresInteger(raw.id),name:String(raw.name),email:String(raw.email),role:String(raw.role),branch_id:raw.branch_id==null?null:safePostgresInteger(raw.branch_id),avatar_color:String(raw.avatar_color??'#0ea5e9')};
  const permissions=await postgresEffectivePermissions(db,schema,user.id,user.role);
- if(!hasPerm(permissions,permission))throw new HttpError(403,'مجوز انجام این عملیات را ندارید.');
+ if(permission!==undefined&&!hasPerm(permissions,permission))throw new HttpError(403,'مجوز انجام این عملیات را ندارید.');
  if(['owner','admin'].includes(user.role)){if(branch!=null&&!((await db.query(`SELECT id FROM ${table('branches')} WHERE id=$1 AND is_active=1`,[branch])).rowCount))throw new HttpError(404,'شعبه یافت نشد.');return {session:{user},branchId:branch??null};}
  if(user.branch_id==null||Number(raw.branch_active)!==1)throw new HttpError(403,'شعبهٔ فعال به حساب شما اختصاص ندارد.');
  if(branch!=null&&branch!==user.branch_id)throw new HttpError(403,'گزارش شعبهٔ دیگر مجاز نیست.');return {session:{user},branchId:user.branch_id};

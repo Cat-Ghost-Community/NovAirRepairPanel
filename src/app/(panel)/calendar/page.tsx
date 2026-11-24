@@ -1,11 +1,15 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresOfficePages} from '@/lib/db/pg-office-pages';
 import { requirePageAccess } from "@/lib/page-access";
-import { getDb } from "@/lib/db/schema";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
+import type {Session} from "@/lib/auth";
 import { cookies } from "next/headers";
-import { activeBranch,BRANCH_COOKIE } from '@/lib/branch';
-import { redirect } from "next/navigation";
-import { toJalaali, toGregorian, jalaaliMonthLength, jWeekdayIndexOfMonthStart } from "@/lib/jdate";
-import { toFaDigits, fmtMoney } from "@/lib/format";
+
+import { notFound } from "next/navigation";
+import { toJalaali, jalaaliMonthLength, jWeekdayIndexOfMonthStart } from "@/lib/jdate";
+import { toFaDigits } from "@/lib/format";
 import { CalendarCells } from "./calendar-cells";
 
 export const dynamic = "force-dynamic";
@@ -22,17 +26,14 @@ function jdayOf(iso: string): number {
 }
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ jy?: string; jm?: string }> }) {
-  await requirePageAccess("/calendar");
+  const session=await requirePageAccess("/calendar");
   const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "finance.view")) redirect("/");
-
   const sp = await searchParams;
   const today = new Date();
   const tj = toJalaali(today.getFullYear(), today.getMonth() + 1, today.getDate());
   const jy = Number(sp.jy) || tj.jy;
   const jm = Number(sp.jm) || tj.jm;
+  if(!Number.isSafeInteger(jy)||jy<1||jy>3177||!Number.isSafeInteger(jm)||jm<1||jm>12)notFound();
 
   // بازه میلادی ماه جلالی — به‌جای binary search از نقطه میانی تقریبی استفاده می‌کنیم
   const approxG = toJalaali(today.getFullYear(), today.getMonth() + 1, today.getDate());
@@ -59,16 +60,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const startISO = `${gStart.gy}-${String(gStart.gm).padStart(2, "0")}-${String(gStart.gd).padStart(2, "0")}`;
   const endISO = `${gEnd.gy}-${String(gEnd.gm).padStart(2, "0")}-${String(gEnd.gd).padStart(2, "0")}`;
 
-  const db = getDb();
-  const branch=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
+  const {checks,inst,warr}=await loadCalendarRows(cookieStore,session,startISO,endISO);
   const events: Ev[] = [];
 
   // چک‌های دریافتی/پرداختی
-  const checks = db
-    .prepare(`SELECT c.*, cu.first_name || ' ' || cu.last_name cust_name, s.name sup_name
-              FROM checks c LEFT JOIN customers cu ON cu.id = c.customer_id LEFT JOIN suppliers s ON s.id = c.supplier_id
-              WHERE c.due_date >= ? AND c.due_date <= ? AND c.status IN ('in_hand','in_bank') AND (? IS NULL OR c.branch_id=?) ORDER BY c.due_date,c.id LIMIT 500`)
-    .all(startISO,endISO,branch,branch) as any[];
   for (const c of checks) {
     events.push({
       kind: c.kind === "received" ? "check_in" : "check_out",
@@ -82,11 +77,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   }
 
   // اقساط
-  const inst = db
-    .prepare(`SELECT i.*, cu.first_name || ' ' || cu.last_name cust_name FROM effective_installments i
-              LEFT JOIN customers cu ON cu.id = i.customer_id
-              WHERE i.due_date >= ? AND i.due_date <= ? AND i.status != 'paid' AND i.legacy_review=0 AND (? IS NULL OR i.branch_id=?) LIMIT 500`)
-    .all(startISO,endISO,branch,branch) as any[];
   for (const i of inst) {
     events.push({
       kind: "installment",
@@ -100,12 +90,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   }
 
   // پایان گارانتی‌ها
-  const warr = db
-    .prepare(`SELECT w.*, p.name part_name, cu.first_name || ' ' || cu.last_name cust_name FROM warranties w
-              LEFT JOIN parts p ON p.id = w.part_id LEFT JOIN customers cu ON cu.id = w.customer_id
-              LEFT JOIN invoices wi ON wi.id=w.invoice_id LEFT JOIN repair_tickets wt ON wt.id=w.ticket_id LEFT JOIN sales ws ON ws.id=w.sale_id
-              WHERE w.deleted_at IS NULL AND w.end_date >= ? AND w.end_date <= ? AND w.status = 'active' AND (? IS NULL OR COALESCE(wi.branch_id,wt.branch_id,ws.branch_id)=?) ORDER BY w.end_date,w.id LIMIT 500`)
-    .all(startISO,endISO,branch,branch) as any[];
   for (const w of warr) {
     events.push({
       kind: "warranty",
@@ -154,4 +138,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       />
     </div>
   );
+}
+
+async function loadCalendarRows(cookieStore:Awaited<ReturnType<typeof cookies>>,session:Session,startISO:string,endISO:string){
+ {const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get('repaid_branch')?.value),{database,schema}=await readyApplicationPostgres();return new PostgresOfficePages(database,schema).calendar(token,state.scope?.branchId??null,startISO,endISO);}
+
 }

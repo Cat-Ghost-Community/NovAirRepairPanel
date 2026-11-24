@@ -1,7 +1,10 @@
 import { requirePageAccess } from "@/lib/page-access";
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {hasPerm} from '@/lib/perms-shared';
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { TariffsClient } from "./tariffs-client";
 
 export const dynamic = "force-dynamic";
@@ -9,10 +12,11 @@ export const dynamic = "force-dynamic";
 export default async function TariffsPage() {
   await requirePageAccess("/tariffs");
   const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
+  const native=(await postgresShellState(cookieStore.get('repaid_session')?.value,cookieStore.get('repaid_branch')?.value));
+  const session = native.session;
   if (!session) redirect("/login");
-  if (!canUser(session, "repairs.view")) redirect("/");
-  const canManage = canUser(session, "settings.edit");
+  if (!(hasPerm(native.permissions,'repairs.view'))) redirect("/");
+  const canManage = hasPerm(native.permissions,'settings.edit');
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">

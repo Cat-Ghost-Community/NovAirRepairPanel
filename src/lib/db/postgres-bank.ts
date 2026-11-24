@@ -1,4 +1,5 @@
 import {randomBytes} from 'node:crypto';
+import {postgresReviewedSourcesRelation} from './postgres-ledger-reports';
 import {HttpError} from '../http-error';
 import {bankBalanceAfter,normalizeBankInput,type BankInput} from '../bank-input';
 import {bankEventPayload,type BankEventDocument} from '../bank-event';
@@ -58,7 +59,7 @@ export async function postgresBankPosition(db:PostgresDatabase,schema:string,tok
       COALESCE((SELECT SUM(CASE WHEN t.type IN ('withdraw','transfer_out') THEN -t.amount::numeric ELSE t.amount::numeric END) FROM ${table('bank_transactions')} t WHERE t.account_id=a.id AND t.id>a.register_base_after_id),0) movement_delta,
       COALESCE((SELECT SUM(l.debit::numeric-l.credit::numeric) FROM ${table('accounting_lines')} l JOIN ${table('accounting_journals')} j ON j.id=l.journal_id WHERE l.bank_account_id=a.id AND l.account_code='1020' AND j.state IN ('posted','reversed')),0) ledger_balance,
       (SELECT COUNT(*) FROM ${table('bank_transactions')} t JOIN ${table('accounting_events')} e ON e.event_key=CASE WHEN t.check_id IS NOT NULL THEN 'cheque:'||t.check_id::text||':pass' ELSE 'bank:'||t.id::text||':'||CASE WHEN t.type IN ('transfer_in','transfer_out') THEN t.type ELSE 'movement' END END
-        LEFT JOIN ${table('accounting_event_reviews')} r ON r.event_id=e.id LEFT JOIN ${table('accounting_journals')} j ON j.id=r.journal_id WHERE t.account_id=a.id AND (j.id IS NULL OR j.state NOT IN ('posted','reversed'))) pending_posting_count,
+        LEFT JOIN ${postgresReviewedSourcesRelation(schema)} r ON r.event_id=e.id LEFT JOIN ${table('accounting_journals')} j ON j.id=r.journal_id WHERE t.account_id=a.id AND (j.id IS NULL OR j.state NOT IN ('posted','reversed'))) pending_posting_count,
       (SELECT COUNT(*) FROM ${table('bank_transactions')} t LEFT JOIN ${table('accounting_events')} e ON e.event_key='bank:'||t.id::text||':'||CASE WHEN t.type IN ('transfer_in','transfer_out') THEN t.type ELSE 'movement' END WHERE t.account_id=a.id AND e.id IS NULL) missing_source_count
       FROM ${table('bank_accounts')} a WHERE ($1::bigint IS NULL OR a.id=$1) ORDER BY a.id LIMIT $2 OFFSET $3`,[account,size+1,(page-1)*size]);
     const rows=source.rows.slice(0,size).map(row=>{

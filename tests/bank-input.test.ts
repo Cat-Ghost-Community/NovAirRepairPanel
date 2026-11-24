@@ -6,6 +6,9 @@ describe('shared exact bank register input and historical evidence',()=>{
  it('formats independent integer report totals beyond the per-document range without losing a rial',()=>{
   assert.equal(fmtMoney(BigInt('18014398509481981'),'toman'),'۱,۸۰۱,۴۳۹,۸۵۰,۹۴۸,۱۹۸.۱ تومان');
   assert.equal(fmtMoney(-BigInt('18014398509481981'),'rial'),'-۱۸,۰۱۴,۳۹۸,۵۰۹,۴۸۱,۹۸۱ ریال');
+  assert.equal(fmtMoney('18014398509481981','toman'),'۱,۸۰۱,۴۳۹,۸۵۰,۹۴۸,۱۹۸.۱ تومان');
+  assert.equal(fmtMoney('-18014398509481981','rial'),'-۱۸,۰۱۴,۳۹۸,۵۰۹,۴۸۱,۹۸۱ ریال');
+  assert.throws(()=>fmtMoney('1.5','rial'));
   assert.equal(bankRegisterTotal([{current_balance:Number.MAX_SAFE_INTEGER},{current_balance:Number.MAX_SAFE_INTEGER-1}]),BigInt('18014398509481981'));assert.equal(bankRegisterTotal([{current_balance:null}]),null);assert.equal(bankRegisterTotal([]),BigInt(0));
  });
  it('keeps the final rial of large toman input and accepts localized separators without floating-point conversion',()=>{

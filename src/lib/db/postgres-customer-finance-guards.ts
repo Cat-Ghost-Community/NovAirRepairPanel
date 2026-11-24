@@ -3,6 +3,8 @@ import type {PostgresDatabase} from './postgres';
 import {postgresRelation} from './postgres-auth';
 
 export const CUSTOMER_FINANCE_TABLES=['invoices','invoice_items','payments','refunds','installments','installment_schedules','installment_schedule_terms','installment_allocations','installment_allocation_reversals'] as const;
+/** Frozen M4 body, exposed only so forward migrations can preserve its rules. */
+export function postgresCustomerFinanceOriginalGuardBody(schema:string){return guardBody(schema);}
 function guardBody(schema:string){const t=(n:string)=>postgresRelation(schema,n);return `
 DECLARE parent record; original record; n numeric; used numeric; held numeric; before_total numeric; expected numeric;
 BEGIN
@@ -80,13 +82,14 @@ BEGIN
  RETURN NEW;
 END`;
 }
+export function postgresCustomerFinanceSourceGuardBody(schema:string){return sourceBody(schema);}
 function sourceBody(schema:string){const t=(n:string)=>postgresRelation(schema,n);return `DECLARE kind text; action text; BEGIN
  IF TG_TABLE_NAME='invoices' THEN IF NEW.status='draft' THEN RETURN NULL; END IF; kind:='invoice';action:=CASE WHEN NEW.status='cancelled' THEN 'cancel' ELSE 'confirm' END;
  ELSIF TG_TABLE_NAME='payments' THEN kind:='payment';action:='receipt'; ELSE kind:='refund';action:='refund';END IF;
  IF NOT EXISTS(SELECT 1 FROM ${t('accounting_events')} WHERE source_type=kind AND source_id=NEW.id::text AND event_type=action AND branch_id=NEW.branch_id) THEN RAISE EXCEPTION 'Authoritative financial source event is required in the same transaction' USING ERRCODE='23514'; END IF;RETURN NULL;END`;}
 export function postgresCustomerFinanceGuardChecksum(){return createHash('sha256').update(guardBody('repaid')+sourceBody('repaid')).digest('hex');}
 export async function installPostgresCustomerFinanceGuards(db:PostgresDatabase,schema:string){const f=postgresRelation(schema,'repaid_customer_finance_guard'),source=postgresRelation(schema,'repaid_finance_source_required'),body=guardBody(schema),proof=createHash('sha256').update(body+sourceBody(schema)).digest('hex');return db.transaction(async()=>{
- await db.query('SELECT pg_advisory_xact_lock(hashtext($1),19204305)',[schema]);const existing=(await db.query(`SELECT prosrc,obj_description(p.oid,'pg_proc') evidence FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='repaid_customer_finance_guard'`,[schema])).rows[0];if(existing){if(existing.prosrc!==body||existing.evidence!==proof)throw Error('Customer finance native guard source differs');return {installed:true,replayed:true};}
+ await db.query('SELECT pg_advisory_xact_lock(hashtext($1),19204305)',[schema]);const existing=(await db.query(`SELECT prosrc,obj_description(p.oid,'pg_proc') evidence FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='repaid_customer_finance_guard'`,[schema])).rows[0];if(existing){if(existing.prosrc!==body||existing.evidence!==proof){const {verifyPostgresInvoiceMetadataGuard}=await import('./pg-invoice-metadata-migration');await verifyPostgresInvoiceMetadataGuard(db,schema);}return {installed:true,replayed:true};}
  await db.query(`CREATE FUNCTION ${f}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$${body}$guard$`);await db.query(`COMMENT ON FUNCTION ${f}() IS '${proof}'`);
  const immutable=postgresRelation(schema,'repaid_finance_no_truncate');await db.query(`CREATE FUNCTION ${immutable}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$BEGIN RAISE EXCEPTION 'Financial history cannot be truncated' USING ERRCODE='23514';END$guard$`);
  for(const name of CUSTOMER_FINANCE_TABLES){const table=postgresRelation(schema,name);await db.query(`DROP TRIGGER IF EXISTS repaid_unported_write ON ${table}`);if(!['sales','sale_items'].includes(name))await db.query(`CREATE TRIGGER repaid_customer_finance_guard BEFORE INSERT OR UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${f}()`);await db.query(`CREATE TRIGGER repaid_finance_no_truncate BEFORE TRUNCATE ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION ${immutable}()`);}

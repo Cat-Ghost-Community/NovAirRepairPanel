@@ -1,3 +1,4 @@
+import {lockPostgresFinancialExclusive} from './pg-financial-admission';
 import {createHash} from 'node:crypto';
 import {HttpError} from '../http-error';
 import {operationHash,operationKey} from '../operation-identity';
@@ -61,10 +62,11 @@ export async function verifyPostgresOperationGuards(db:PostgresDatabase,schema:s
 /** Current authorization is checked even on a replay. The callback must perform
  * only local transactional work; external/provider calls require durable states.
  * An exception or connection loss rolls both work and receipt back together. */
-export async function postgresDurableOperation<T>(db:PostgresDatabase,schema:string,token:string,options:{permission:string;branchId:number;operation:string;key:unknown;payload:unknown;scope?:'branch'|'business';legacyJsonResponse?:boolean;authorizeReplay?:(scope:Scope,result:T)=>Promise<void>},work:(scope:Scope)=>Promise<T>):Promise<T>{
+export async function postgresDurableOperation<T>(db:PostgresDatabase,schema:string,token:string,options:{permission:string|undefined;branchId:number;operation:string;key:unknown;payload:unknown;scope?:'branch'|'business';financialCutover?:true;legacyJsonResponse?:boolean;authorizeReplay?:(scope:Scope,result:T)=>Promise<void>},work:(scope:Scope)=>Promise<T>):Promise<T>{
   const key=operationKey(options.key),hash=operationHash(options.payload),scope=options.scope??'branch',table=postgresRelation(schema,'operation_receipts');
   if(!/^[a-z][a-z0-9_.:-]{0,99}$/.test(options.operation)||!['branch','business'].includes(scope))throw new HttpError(400,'نوع عملیات معتبر نیست.');
   return db.transaction(async()=>{
+    if(options.financialCutover)await lockPostgresFinancialExclusive(db,schema);
     const actor=await authorizePostgresScope(db,schema,token,options.permission,options.branchId,true);
     const identity=JSON.stringify([actor.session.user.id,options.operation,key,scope,scope==='branch'?options.branchId:null]);
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[schema,identity]);

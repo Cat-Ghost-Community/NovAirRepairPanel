@@ -13,13 +13,17 @@ function quantity(value:unknown,precision:number){try{if(typeof value!=='string'
 /** Source evidence, not a posting policy. Caller must authorize the original
  * ticket/branch and share this transaction with invoice finalization. A consumed
  * flag is billing state here: physical evidence always comes from movements. */
-export async function actualRepairIssueCost(db:PostgresDatabase,schema:string,ticketId:number,branchId:number){
+export async function actualRepairIssueCost(db:PostgresDatabase,schema:string,ticketId:number,branchId:number,options:{lock?:boolean;originalIssuesOnly?:boolean}={}){
  if(!db.isTransaction())throw Error('Repair issue cost requires its authoritative transaction');
  if(!Number.isSafeInteger(ticketId)||ticketId<=0||!Number.isSafeInteger(branchId)||branchId<=0)throw new HttpError(400,'شناسهٔ پذیرش یا شعبه معتبر نیست.');
- const t=(name:string)=>postgresRelation(schema,name),ticket=(await db.query(`SELECT id,number,branch_id,customer_id,device_id FROM ${t('repair_tickets')} WHERE id=$1 AND branch_id=$2 FOR UPDATE`,[ticketId,branchId])).rows[0];
+ // Financial finalization locks the source. Read-only repair snapshots already
+ // provide a consistent view and must not request a PostgreSQL row write lock.
+ const t=(name:string)=>postgresRelation(schema,name),ticket=(await db.query(`SELECT id,number,branch_id,customer_id,device_id FROM ${t('repair_tickets')} WHERE id=$1 AND branch_id=$2${options.lock===false?'':' FOR UPDATE'}`,[ticketId,branchId])).rows[0];
  if(!ticket)throw new HttpError(404,'پذیرش در شعبهٔ مجاز یافت نشد.');
  const returned=(await db.query(`SELECT m.id FROM ${t('inventory_movements')} m JOIN ${t('business_return_lines')} l ON l.movement_id=m.id OR (m.ref_type='business_return' AND m.ref_id=l.id) JOIN ${t('business_returns')} r ON r.id=l.return_id JOIN ${t('invoices')} i ON i.id=r.invoice_id WHERE i.ticket_id=$1 LIMIT 1`,[ticketId])).rows;
- if(returned.length)conflict('برگشت فیزیکی مرتبط وجود دارد؛ تطبیق بهای برگشت و WIP از گردش مرجوعی تأییدشده لازم است.');
+ // Returns allocate the immutable original issues themselves. Invoice/WIP
+ // callers still reject already-returned sources instead of netting silently.
+ if(returned.length&&!options.originalIssuesOnly)conflict('برگشت فیزیکی مرتبط وجود دارد؛ تطبیق بهای برگشت و WIP از گردش مرجوعی تأییدشده لازم است.');
  const items=(await db.query(`SELECT i.id,i.ref_id,i.qty,p.quantity_precision FROM ${t('ticket_items')} i LEFT JOIN ${t('parts')} p ON p.id=i.ref_id WHERE i.ticket_id=$1 AND i.kind='part' ORDER BY i.id LIMIT 1001`,[ticketId])).rows;
  const rows=(await db.query(`SELECT m.*,p.quantity_precision,l.branch_id location_branch,i.ticket_id linked_ticket,i.kind linked_kind,i.ref_id linked_part FROM ${t('inventory_movements')} m LEFT JOIN ${t('parts')} p ON p.id=m.part_id LEFT JOIN ${t('inventory_locations')} l ON l.id=m.location_id LEFT JOIN ${t('ticket_items')} i ON m.ref_type='ticket_item' AND i.id=m.ref_id WHERE (m.ref_type IN ('repair','ticket') AND m.ref_id=$1) OR (m.ref_type='ticket_item' AND i.ticket_id=$1) ORDER BY m.id LIMIT 1001`,[ticketId])).rows;
  if(items.length>1000||rows.length>1000)conflict('سابقهٔ بزرگ قطعات نیازمند بررسی دسته‌ای است؛ جمع ناقص محاسبه نشد.');

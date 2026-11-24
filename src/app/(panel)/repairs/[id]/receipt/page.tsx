@@ -1,24 +1,25 @@
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import {readPostgresRepairReceipt} from '@/lib/db/pg-repair-receipt';
 import {customerDisplayName} from '@/lib/customer-identity';
 import { SignatureView } from "@/components/signature-pad";
 import { requirePageAccess } from "@/lib/page-access";
-import { requireRepairAccess } from "@/lib/repair-access";
-import { cookies,headers } from "next/headers";
-import { notFound } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
-import { getSetting, decryptSecret } from "@/lib/repair";
+
+import { cookies } from "next/headers";
+
+import { decryptSecret } from "@/lib/repair";
 import { PatternLockView } from "@/components/pattern-lock";
-import { fmtMoney, fmtDate, fmtDateTime, toFaDigits } from "@/lib/format";
+import { fmtMoney as formatMoney, fmtDate, fmtDateTime, toFaDigits } from "@/lib/format";
 import PrintControls from "./print-controls";
-import {repairReceiptPositions} from '@/lib/repair-receipt-position';
-import {HttpError} from '@/lib/api';
+
 import {DocumentBrand,DocumentFooter,DocumentPrintStyles} from '@/components/document-print';
-import {readPrintSettings} from '@/lib/print-settings-server';
+
 import {printPaper} from '@/lib/print-settings';
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
 import {deviceTypeLabel} from '@/lib/device-catalog';
 
 export const dynamic = "force-dynamic";
-
 
 export default async function ReceiptPage({
   params,
@@ -29,30 +30,13 @@ export default async function ReceiptPage({
 }) {
   const session = await requirePageAccess("/repairs/[id]/receipt");
   const { id } = await params;
-  try{requireRepairAccess(session, Number(id), (await cookies()).get("repaid_branch")?.value);}catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))notFound();throw error;}
-  const sp = await searchParams;
-  const db = getDb(),documentSettings=readPrintSettings(db),catalog=await currentDeviceCatalog();
-  const trackingBase=(getSetting('public_base_url')||process.env.APP_ORIGIN||'http://'+((await headers()).get('host')??'localhost')).replace(/\/$/,'');
-  const paper = printPaper(sp.paper,documentSettings.print_receipt_paper);
-  const showPrice = sp.price !== "0";
-  const t = db
-    .prepare(
-      `SELECT t.*, s.name status_name, c.first_name, c.last_name, c.salutation, c.mobile, c.phone, c.address,
-              d.brand, d.model, d.type, d.serial, d.imei, d.color, u.name tech_name, b.name branch_name, b.phone branch_phone, b.address branch_address
-       FROM repair_tickets t
-       JOIN customers c ON c.id = t.customer_id
-       JOIN devices d ON d.id = t.device_id
-       JOIN repair_statuses s ON s.id = t.status_id
-       LEFT JOIN users u ON u.id = t.technician_id
-       LEFT JOIN branches b ON b.id = t.branch_id
-       WHERE t.id = ?`
-    )
-    .get(Number(id)) as any;
-  if (!t) notFound();
+  const sp=await searchParams,store=await cookies();
+  const data=await(async()=>{
+   {const {database,schema}=await readyApplicationPostgres(),branch=await postgresCookieBranch(database,schema,session,store.get('repaid_branch')?.value);return readPostgresRepairReceipt(database,schema,store.get('repaid_session')?.value,branch,Number(id));}
 
-  const shop = getSetting("business_name", "تعمیرگاه");
-  const position=repairReceiptPositions(db,[t.id],t.branch_id).get(t.id)!;
-  const deposit = position.review?null:position.net;
+})();
+  const {t,position,documentSettings,shop,trackingBase}=data,catalog=await currentDeviceCatalog(),paper=printPaper(sp.paper,documentSettings.print_receipt_paper),showPrice=sp.price!=='0'&&!data.hidePrices,deposit=position.review?null:position.net;
+  const fmtMoney=(value:number|bigint|string|null|undefined)=>formatMoney(value,data.currencyUnit);
 
   const rows: Array<[string, string]> = [
     ["نوع دستگاه", deviceTypeLabel(catalog,t.type)],
@@ -90,11 +74,11 @@ export default async function ReceiptPage({
             <p dir="ltr" className="text-right"><b>تلفن:</b> {toFaDigits(t.mobile ?? t.phone ?? "—")}</p>
             {t.address && <p className="text-xs"><b>نشانی:</b> {t.address}</p>}
           </div>
-          <div className="text-center shrink-0">
+          {trackingBase&&<div className="text-center shrink-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={`/api/qr?text=${encodeURIComponent(trackingBase+'/track?ticket='+encodeURIComponent(t.number))}`} alt="QR پیگیری" className="h-20 w-20" />
             <p className="text-[11px] mt-0.5">اسکن برای پیگیری</p>
-          </div>
+          </div>}
         </div>
 
         <table className="w-full mt-3 border-collapse text-sm">

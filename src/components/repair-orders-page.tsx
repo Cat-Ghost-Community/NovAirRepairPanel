@@ -1,6 +1,7 @@
-import {listRepairOrders,type RepairOrder} from '@/lib/repair-orders';
+import { hasPerm } from '@/lib/perms-shared';
+import { type RepairOrder } from '@/lib/repair-orders';
 import {OrderFilters} from '@/components/repair-order-filters';
-import {canUser} from '@/lib/auth';
+
 import {customerDisplayName} from '@/lib/customer-identity';
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
 import {deviceTypeLabel} from '@/lib/device-catalog';
@@ -11,7 +12,7 @@ import {listPostgresRepairs} from '@/lib/db/pg-repair-read';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { getDb } from "@/lib/db/schema";
+
 import { BRANCH_COOKIE } from "@/lib/branch";
 import { StatusBadge, PriorityBadge, Avatar, EmptyState } from "@/components/ui";
 import { Icon } from "@/components/icon";
@@ -35,12 +36,12 @@ export async function RepairOrdersPage({ searchParams, completed=false }: { sear
   const deviceCatalog=await currentDeviceCatalog();
   const cookieStore = await cookies();
   const sp = await searchParams;
-  const {tickets:rawTickets,statuses,total,page,perPage,totalPages,invalidDates}=await(async()=>{
-   if(postgresIntegration()){
+  const {tickets:rawTickets,statuses,total,page,perPage,totalPages,invalidDates,permissions}=await(async()=>{
+   {
     const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
-    return listPostgresRepairs(database,schema,token,state.scope?.branchId??null,{page:Number(sp.page??1),perPage:Number(sp.perPage??50),q:sp.q,status:sp.status,mine:sp.mine==='1',delayed:sp.delayed==='1',completed,from:sp.from,to:sp.to});
+    return {...await listPostgresRepairs(database,schema,token,state.scope?.branchId??null,{page:Number(sp.page??1),perPage:Number(sp.perPage??50),q:sp.q,status:sp.status,mine:sp.mine==='1',delayed:sp.delayed==='1',completed,from:sp.from,to:sp.to}),permissions:state.permissions};
    }
-  return listRepairOrders(getDb(),session,cookieStore.get(BRANCH_COOKIE)?.value,sp,completed);
+
   })();
   const tickets=rawTickets as RepairOrder[];
   const savedViews = [
@@ -52,8 +53,7 @@ export async function RepairOrdersPage({ searchParams, completed=false }: { sear
     { label: "پذیرش‌های من", href: "/repairs?mine=1", active: sp.mine === "1" },
   ];
 
-
-  return (
+return (
     <div className="mx-auto max-w-7xl p-4 sm:p-6">
       <div className="page-head">
         <div className="flex items-center justify-between flex-wrap gap-3">
@@ -64,7 +64,7 @@ export async function RepairOrdersPage({ searchParams, completed=false }: { sear
               {!completed&&sp.status ? ` · ${statusFa(sp.status)}` : ""}
             </p>
           </div>
-          {!completed&&!postgresIntegration()&&canUser(session,"repairs.create")&&<Link href="/repairs/new" className="btn-primary">+ پذیرش جدید</Link>}
+          {!completed&&!postgresIntegration()&&hasPerm(permissions,"repairs.create")&&<Link href="/repairs/new" className="btn-primary">+ پذیرش جدید</Link>}
         </div>
 
         <nav className="mt-3 flex gap-1.5 overflow-x-auto pb-0.5" aria-label="فهرست سفارش‌ها">
@@ -75,7 +75,7 @@ export async function RepairOrdersPage({ searchParams, completed=false }: { sear
             </Link>
           ))}
           <span className="flex-1" />
-          {!completed&&(postgresIntegration()?<button className="filter-chip border border-zinc-300 dark:border-zinc-700" disabled title="نمای تابلو در انتظار یکپارچه‌سازی است.">▦ نمای تابلو</button>:<Link href="/repairs/board" className="filter-chip border border-zinc-300 dark:border-zinc-700">▦ نمای تابلو</Link>)}
+          {!completed&&((<button className="filter-chip border border-zinc-300 dark:border-zinc-700" disabled title="نمای تابلو در انتظار یکپارچه‌سازی است.">▦ نمای تابلو</button>))}
         </nav>
         {completed&&<p className="mt-3 text-sm text-zinc-500">سفارش‌ها پس از تحویل به مشتری به‌صورت خودکار اینجا نمایش داده می‌شوند. سوابق، رسیدها و پروندهٔ اصلی حفظ می‌شوند.</p>}
         <OrderFilters key={JSON.stringify(sp)} completed={completed} base={base} sp={sp} statuses={statuses.map(status=>({name:String(status.name)}))}/>
@@ -121,7 +121,7 @@ export async function RepairOrdersPage({ searchParams, completed=false }: { sear
                         {completed&&!postgresIntegration()&&<div><Link href={`/repairs/${t.id}/receipt`} className="text-xs text-brand-600 hover:underline">رسید پذیرش</Link></div>}
                         <div className="max-w-[200px] truncate text-xs text-zinc-400">{t.problem}</div>
                         {t.group_receipt_id && (
-                          postgresIntegration()?<span className="text-xs text-zinc-400" title="چاپ قبض گروهی در انتظار یکپارچه‌سازی است.">قبض گروهی</span>:<Link href={`/repairs/group-receipt/${t.group_receipt_id}`} className="text-xs text-brand-600 hover:underline" title="چاپ قبض گروهی همه دستگاه‌های این پذیرش">قبض گروهی</Link>
+                          (<span className="text-xs text-zinc-400" title="چاپ قبض گروهی در انتظار یکپارچه‌سازی است.">قبض گروهی</span>)
                         )}
                       </td>
                       <td className="td whitespace-nowrap">{customerDisplayName(t)}{completed&&<div dir="ltr" className="text-xs text-zinc-500">{t.mobile}</div>}</td>

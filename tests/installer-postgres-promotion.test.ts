@@ -1,0 +1,45 @@
+import {after,it} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {createHash,randomBytes} from 'node:crypto';
+import {parseEnv} from 'node:util';
+import {spawnSync} from 'node:child_process';
+import {build} from 'esbuild';
+const require=createRequire(path.resolve('package.json')),state=require('./deploy/wizard/postgres-state.cjs'),promotion=require('./deploy/wizard/postgres-promotion-state.cjs');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'repaid-promotion-journal-')),hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
+function fixture(){const directory=fs.mkdtempSync(path.join(root,'case-')),plan=state.create({port:15432,restore_port:15433,data:'/var/lib/repaid',backups:'/var/backups/repaid',origin:'https://promotion.fixture.invalid'});for(const [name,lines]of Object.entries(state.environments(plan)))fs.writeFileSync(path.join(directory,name),(lines as string[]).join('\n')+'\n',{mode:0o640});const app=path.join(directory,'repaid.env');fs.appendFileSync(app,'# Retain operator configuration\nCUSTOM_FLAG=retained\n');const generation=randomBytes(12).toString('hex'),key=randomBytes(32).toString('hex'),target={format:1,installation:state.marker(plan),generation,database:'repaid_opening_'+randomBytes(12).toString('hex'),schema:'repaid',cluster_kind:'restore',port:plan.restore_port,objects:plan.data+'/postgres-generations/generation-'+generation+'/objects',snapshot:'a'.repeat(64),dump_sha256:'b'.repeat(64),encryption_key_sha256:hash(key)},original=fs.readFileSync(app),groups={web:process.getgid?.()||1,migration:process.getgid?.()||1};return {directory,plan,target,key,original,groups};}
+after(()=>{const resolved=fs.realpathSync(root);assert.equal(path.dirname(resolved),fs.realpathSync(os.tmpdir()));assert(path.basename(resolved).startsWith('repaid-promotion-journal-'));fs.rmSync(resolved,{recursive:true,force:true});});
+it('records a fresh replacement honestly, retains its actual pre-reset recovery proof and restores original private pointers on backout',()=>{
+ const f=fixture(),target={...f.target,origin:'fresh',database:'repaid_live_'+f.target.generation,encryption_key_sha256:hash(f.plan.encryption_key)};
+ assert.throws(()=>promotion.target(f.plan,{...target,database:f.plan.database}),/owned restore/);assert.throws(()=>promotion.target(f.plan,{...target,origin:'restore'}),/owned restore/);
+ promotion.prepare(f.directory,f.plan,target,f.plan.encryption_key,f.groups);promotion.apply(f.directory,f.plan,target.generation);const current=promotion.source(f.plan,f.directory);assert.equal(current.database,target.database);assert.equal(current.active.origin,'fresh');assert.equal(current.active.snapshot,f.target.snapshot);assert.equal(parseEnv(fs.readFileSync(path.join(f.directory,'repaid.env'),'utf8')).REPAID_ENCRYPTION_KEY,f.plan.encryption_key);promotion.rollback(f.directory,f.plan,target.generation);assert.deepEqual(fs.readFileSync(path.join(f.directory,'repaid.env')),f.original);
+});
+it('permits source fencing only after applying the target and refuses reactivating a published source',()=>{
+ const f=fixture();promotion.prepare(f.directory,f.plan,f.target,f.key,f.groups);assert.throws(()=>promotion.sourceForConnectionChange(f.directory,f.plan,f.target.generation,true),/Applied unpublished/);assert.deepEqual(promotion.sourceForConnectionChange(f.directory,f.plan,f.target.generation,false),{database:f.plan.database,port:f.plan.port});
+ promotion.apply(f.directory,f.plan,f.target.generation);assert.deepEqual(promotion.sourceForConnectionChange(f.directory,f.plan,f.target.generation,true),{database:f.plan.database,port:f.plan.port});promotion.complete(f.directory,f.plan,f.target.generation);for(const fenced of [true,false])assert.throws(()=>promotion.sourceForConnectionChange(f.directory,f.plan,f.target.generation,fenced),/Applied unpublished/);
+});
+it('stages original private bytes without switching, then atomically points every role at the same verified target and the other recovery cluster',()=>{
+ const f=fixture(),staged=promotion.prepare(f.directory,f.plan,f.target,f.key,f.groups);assert.equal(staged.phase,'staged');assert.deepEqual(fs.readFileSync(path.join(f.directory,'repaid.env')),f.original);assert(!JSON.stringify(staged).includes(f.key));assert(!JSON.stringify(staged).includes(f.plan.roles.web.password));
+ assert.equal(promotion.apply(f.directory,f.plan,f.target.generation).phase,'applied');const app=parseEnv(fs.readFileSync(path.join(f.directory,'repaid.env'),'utf8'));assert.equal(app.CUSTOM_FLAG,'retained');assert.equal(app.REPAID_ENCRYPTION_KEY,f.key);assert.equal(app.REPAID_OBJECT_DIR,f.target.objects);assert.equal(new URL(app.REPAID_PG_URL!).pathname,'/'+f.target.database);
+ for(const name of ['postgres-migration.env','postgres-backup.env']){const env=parseEnv(fs.readFileSync(path.join(f.directory,name),'utf8'));assert.equal(new URL(env.REPAID_PG_URL!).pathname,'/'+f.target.database);assert.equal(new URL(env.REPAID_PG_URL!).port,String(f.target.port));}
+ const restored=parseEnv(fs.readFileSync(path.join(f.directory,'postgres-restore.env'),'utf8'));assert.equal(new URL(restored.REPAID_PG_RESTORE_ADMIN_URL!).port,String(f.plan.port));assert.equal(promotion.source(f.plan,f.directory).database,f.target.database);
+});
+it('resumes a crash between protected file replacements, and rolls back exact original bytes without overwriting either database',()=>{
+ const f=fixture();promotion.prepare(f.directory,f.plan,f.target,f.key,f.groups);const journal=promotion.readJournal(f.directory,f.plan,f.target.generation);fs.writeFileSync(path.join(f.directory,journal.files[0].name),Buffer.from(journal.files[0].next,'base64'));promotion.apply(f.directory,f.plan,f.target.generation);assert.equal(promotion.rollback(f.directory,f.plan,f.target.generation).phase,'rolled_back');assert.deepEqual(fs.readFileSync(path.join(f.directory,'repaid.env')),f.original);assert.equal(fs.existsSync(path.join(f.directory,'postgres-active.json')),false);assert.equal(promotion.source(f.plan,f.directory).database,f.plan.database);
+});
+it('refuses changed configuration, mismatched original keys, foreign target paths and overlapping promotions before replacing files',()=>{
+ const f=fixture();assert.throws(()=>promotion.prepare(f.directory,f.plan,{...f.target,objects:'/another-project/objects'},f.key,f.groups));assert.throws(()=>promotion.prepare(f.directory,f.plan,f.target,'c'.repeat(64),f.groups));promotion.prepare(f.directory,f.plan,f.target,f.key,f.groups);assert.throws(()=>promotion.prepare(f.directory,f.plan,{...f.target,generation:'d'.repeat(24),objects:f.plan.data+'/postgres-generations/generation-'+'d'.repeat(24)+'/objects'},f.key,f.groups),/interrupted promotion/);
+ fs.appendFileSync(path.join(f.directory,'repaid.env'),'OPERATOR_EDIT=preserve\n');const changed=fs.readFileSync(path.join(f.directory,'repaid.env'));assert.throws(()=>promotion.apply(f.directory,f.plan,f.target.generation),/changed outside/);assert.throws(()=>promotion.rollback(f.directory,f.plan,f.target.generation),/changed outside/);assert.deepEqual(fs.readFileSync(path.join(f.directory,'repaid.env')),changed);
+});
+it('closes automatic rollback after public promotion and retains its private journal for recovery review',()=>{
+ const f=fixture();promotion.prepare(f.directory,f.plan,f.target,f.key,f.groups);assert.throws(()=>promotion.complete(f.directory,f.plan,f.target.generation),/Applied promotion/);promotion.apply(f.directory,f.plan,f.target.generation);assert.equal(promotion.complete(f.directory,f.plan,f.target.generation).phase,'completed');assert.throws(()=>promotion.rollback(f.directory,f.plan,f.target.generation),/published promotion/);assert.equal(promotion.readJournal(f.directory,f.plan,f.target.generation).phase,'completed');
+});
+it('bundles the real promotion tool and keeps help and rejected commands free of database/bootstrap side effects',async()=>{
+ const directory=fs.mkdtempSync(path.join(root,'tool-')),file=path.join(directory,'promotion.cjs'),data=path.join(directory,'data');fs.mkdirSync(data,{mode:0o700});
+ await build({entryPoints:['scripts/postgres-promotion.ts'],outfile:file,platform:'node',target:'node24',format:'cjs',bundle:true,external:['pg-native'],tsconfig:'tsconfig.json',logLevel:'silent'});
+ const env={...process.env,REPAID_DATABASE_ENGINE:'postgres',REPAID_DATA_DIR:data},help=spawnSync(process.execPath,[file,'--help'],{env,encoding:'utf8',windowsHide:true,timeout:30000});assert.equal(help.status,0,help.stderr);assert.match(help.stdout,/prepare SNAPSHOT/);assert.match(help.stdout,/Original database and uploads are retained/);assert.deepEqual(fs.readdirSync(data),[]);
+ const rejected=spawnSync(process.execPath,[file,'invalid-acceptance-command'],{env,encoding:'utf8',windowsHide:true,timeout:30000});assert.equal(rejected.status,1);assert.equal(JSON.parse(rejected.stderr).production_state,'requires_review');assert.deepEqual(fs.readdirSync(data),[]);
+});

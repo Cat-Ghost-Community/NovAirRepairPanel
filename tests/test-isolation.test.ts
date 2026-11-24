@@ -8,10 +8,10 @@ after(()=>{const resolved=fs.realpathSync(directory);assert.equal(path.dirname(r
 function probe(environment:NodeJS.ProcessEnv,script='process.stdout.write("preload-accepted")'){
  return spawnSync(process.execPath,['--import','tsx','--import','./scripts/test-environment.cjs','--input-type=module','--eval',script],{encoding:'utf8',windowsHide:true,timeout:20000,env:environment});
 }
-it('gives an early schema import a fresh private database instead of the business database',()=>{
- const environment:NodeJS.ProcessEnv={...process.env,REPAID_DEMO_MODE:'0'};delete environment.REPAID_DATA_DIR;delete environment.REPAID_TEST_DEFAULT_DATA_DIR;
- const child=probe(environment,"const {getDb,DB_PATH}=await import('./src/lib/db/schema.ts');const db=getDb();try{process.stdout.write(JSON.stringify({filename:DB_PATH,customers:Number(db.prepare('SELECT COUNT(*) n FROM customers').get().n)}));}finally{db.close();}");assert.equal(child.status,0,child.stderr);
- const result=JSON.parse(child.stdout),folder=fs.realpathSync(path.dirname(result.filename));assert.ok(folder.startsWith(privateRoot+path.sep));assert.ok(path.basename(folder).startsWith('repaid-test-default-'));assert.equal(result.customers,0);fs.rmSync(folder,{recursive:true,force:true});
+it('allocates private fixture storage before native imports without creating database files',()=>{
+ const environment:NodeJS.ProcessEnv={...process.env};delete environment.REPAID_DATA_DIR;delete environment.REPAID_TEST_DEFAULT_DATA_DIR;
+ const child=probe(environment,"process.stdout.write(JSON.stringify({directory:process.env.REPAID_DATA_DIR,files:(await import('node:fs')).readdirSync(process.env.REPAID_DATA_DIR)}))");assert.equal(child.status,0,child.stderr);
+ const result=JSON.parse(child.stdout),folder=fs.realpathSync(result.directory);assert.ok(folder.startsWith(privateRoot+path.sep));assert.ok(path.basename(folder).startsWith('repaid-test-default-'));assert.deepEqual(result.files,[]);
 });
 it('rejects an explicitly configured business directory before evaluating the test module',()=>{
  const child=probe({...process.env,REPAID_DATA_DIR:path.resolve('data')});assert.notEqual(child.status,0);assert.match(child.stderr,/Test data must stay inside/);assert.equal(child.stdout,'');
@@ -25,12 +25,9 @@ it('rejects a test-workspace junction into the business directory',()=>{
 it('rejects a private-workspace junction that resolves outside disposable storage',()=>{
  const link=path.join(directory,'business-link');fs.symlinkSync(path.resolve('data'),link,process.platform==='win32'?'junction':'dir');try{const child=probe({...process.env,REPAID_DATA_DIR:link});assert.notEqual(child.status,0);assert.match(child.stderr,/Test data must stay inside/);assert.equal(child.stdout,'');}finally{fs.unlinkSync(link);}
 });
-it('blocks a late business-directory override before getDb opens or migrates it',()=>{
- const environment:NodeJS.ProcessEnv={...process.env};delete environment.REPAID_DATA_DIR;delete environment.REPAID_TEST_DEFAULT_DATA_DIR;
- const child=probe(environment,"process.env.REPAID_DATA_DIR='data';const {getDb}=await import('./src/lib/db/schema.ts');let blocked=false;try{getDb();}catch(error){blocked=/Test database directory/.test(error.message);}process.stdout.write(JSON.stringify({blocked}));");assert.equal(child.status,0,child.stderr);assert.deepEqual(JSON.parse(child.stdout),{blocked:true});
+it('rejects a nonexistent external data override before evaluating native code',()=>{
+ const child=probe({...process.env,REPAID_DATA_DIR:path.join(directory,'nonexistent')});assert.notEqual(child.status,0);assert.match(child.stderr,/Test data must stay inside/);assert.equal(child.stdout,'');
 });
-it('allows an explicitly isolated new nested directory without weakening the boundary',()=>{
- const target=path.join(directory,'new','nested'),environment:NodeJS.ProcessEnv={...process.env};delete environment.REPAID_DATA_DIR;delete environment.REPAID_TEST_DEFAULT_DATA_DIR;
- const script=`process.env.REPAID_DATA_DIR=${JSON.stringify(target)};const {getDb}=await import('./src/lib/db/schema.ts');const db=getDb();try{process.stdout.write(JSON.stringify({customers:Number(db.prepare('SELECT COUNT(*) n FROM customers').get().n)}));}finally{db.close();}`;
- const child=probe(environment,script);assert.equal(child.status,0,child.stderr);assert.deepEqual(JSON.parse(child.stdout),{customers:0});assert.equal(fs.existsSync(path.join(target,'repaid.db')),true);
+it('accepts an existing private nested fixture directory without creating database files',()=>{
+ const target=path.join(directory,'new','nested');fs.mkdirSync(target,{recursive:true});const child=probe({...process.env,REPAID_DATA_DIR:target});assert.equal(child.status,0,child.stderr);assert.equal(child.stdout,'preload-accepted');assert.deepEqual(fs.readdirSync(target),[]);
 });

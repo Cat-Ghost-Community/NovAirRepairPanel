@@ -1,0 +1,11 @@
+[Unit]
+Description=Repaid hourly PostgreSQL recovery point; enable after Linux restore acceptance
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=120
+Persistent=true
+Unit=repaid-postgres-backup.service
+
+[Install]
+WantedBy=timers.target

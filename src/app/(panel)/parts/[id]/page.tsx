@@ -1,13 +1,16 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {detailPostgresPart} from '@/lib/db/pg-inventory-read';
+import {hasPerm} from '@/lib/perms-shared';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, fmtDateTime, toFaDigits,faQty } from "@/lib/format";
 import { PartStockActions } from "./stock-actions";
-import { activeBranch, branchWhere, BRANCH_COOKIE } from "@/lib/branch";
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { cookies } from "next/headers";
-import { canUser } from "@/lib/auth";
-import { addQuantity } from "@/lib/money";
 
 export const dynamic = "force-dynamic";
 
@@ -20,39 +23,14 @@ const MOVEMENT_LABELS: Record<string, string> = {
 export default async function PartDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requirePageAccess("/parts/[id]");
   const { id } = await params;
-  const db = getDb();
-  const scope = activeBranch(session, (await cookies()).get(BRANCH_COOKIE)?.value);
-  const locationScope = branchWhere(scope, "l");
-  const movementScope = branchWhere(scope, "m");
-  const partId = Number(id);
-  const p = db
-    .prepare(
-      `SELECT p.*, s.name supplier_name FROM parts p LEFT JOIN suppliers s ON s.id = p.preferred_supplier_id WHERE p.id = ?`
-    )
-    .get(partId) as any;
-  if (!p) notFound();
+  const {p,stock,movements,locations,totalStock,onOrder,margin,canAdjust,canFinance}=await(async()=>{
+   {
+    const store=await cookies(),token=store.get('repaid_session')?.value,state=await postgresShellState(token,store.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
+    const data=await detailPostgresPart(database,schema,token,state.scope?.branchId??null,Number(id));if(!data)notFound();
+    return {...data,canAdjust:hasPerm(state.permissions,'inventory.edit'),canFinance:hasPerm(state.permissions,'finance.view')};
+   }
 
-  const stock = db
-    .prepare(
-      `SELECT st.*, l.name location_name FROM inventory_stock st JOIN inventory_locations l ON l.id = st.location_id WHERE st.part_id = ? AND ${locationScope.sql}`
-    )
-    .all(partId, ...locationScope.params) as any[];
-  const movements = db
-    .prepare(
-      `SELECT m.*, l.name location_name, u.name user_name
-       FROM inventory_movements m
-       LEFT JOIN inventory_locations l ON l.id = m.location_id
-       LEFT JOIN users u ON u.id = m.user_id
-       WHERE m.part_id = ? AND ${movementScope.sql} ORDER BY m.created_at DESC, m.id DESC LIMIT 40`
-    )
-    .all(partId, ...movementScope.params) as any[];
-  const locations = db.prepare("SELECT id, name FROM inventory_locations l WHERE " + locationScope.sql).all(...locationScope.params) as any[];
-  const totalStock = stock.reduce((s: number, r: any) => addQuantity(s, r.qty), 0);
-  const onOrder = db
-    .prepare(`SELECT COALESCE(SUM(qty - received_qty),0) v FROM purchase_order_items WHERE part_id = ? AND po_id IN (SELECT id FROM purchase_orders WHERE status IN ('sent','partially_received') AND (@branch IS NULL OR branch_id=@branch))`)
-    .get({ branch: scope.branchId }, partId) as any;
-
-  const margin = p.price > 0 ? Math.round(((p.price - (p.avg_cost ?? p.purchase_price)) / p.price) * 100) : 0;
+})();
 
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-4">
@@ -74,7 +52,7 @@ export default async function PartDetailPage({ params }: { params: Promise<{ id:
           </div>
         </div>
         <div className="mt-4 flex flex-wrap gap-2 border-t border-zinc-200 dark:border-zinc-800 pt-3">
-          <PartStockActions partId={p.id} locations={JSON.parse(JSON.stringify(locations))} canAdjust={canUser(session, "inventory.edit")} purchaseCost={p.purchase_price ?? 0} />
+          <PartStockActions partId={p.id} locations={JSON.parse(JSON.stringify(locations))} canAdjust={canAdjust} purchaseCost={p.purchase_price ?? 0} />
           <Link href={`/purchase-orders/new?part_id=${p.id}`} className="btn-secondary btn-sm">سفارش مجدد از تأمین‌کننده</Link>
         </div>
       </div>
@@ -89,8 +67,8 @@ export default async function PartDetailPage({ params }: { params: Promise<{ id:
               {stock.map((s) => (
                 <div key={s.id} className="flex flex-wrap justify-between gap-2 text-sm min-w-0">
                   <span className="break-words min-w-0">{s.location_name}</span>
-                  <span className="font-medium">{faQty(Number(s.qty))}{s.reserved > 0 ? ` (${faQty(Number(s.reserved))} رزرو)` : ""}</span>
-                  {s.carrying_value!=null&&canUser(session,'finance.view')&&<span className="w-full text-xs text-zinc-500">ارزش دفتری دقیق: {fmtMoney(Number(s.carrying_value),'rial')}</span>}
+                  <span className="font-medium">{faQty(Number(s.qty))}{(s.reserved??0) > 0 ? ` (${faQty(Number(s.reserved))} رزرو)` : ""}</span>
+                  {s.carrying_value!=null&&canFinance&&<span className="w-full text-xs text-zinc-500">ارزش دفتری دقیق: {fmtMoney(Number(s.carrying_value),'rial')}</span>}
                 </div>
               ))}
             </div>

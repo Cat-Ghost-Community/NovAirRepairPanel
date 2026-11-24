@@ -1,14 +1,14 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresFinancePages} from '@/lib/db/pg-finance-pages';
 import { requirePageAccess } from "@/lib/page-access";
-import { getDb } from "@/lib/db/schema";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { BRANCH_COOKIE, activeBranch, branchWhere } from "@/lib/branch";
-import { redirect } from "next/navigation";
-import { fmtMoney, fmtDate, faNum } from "@/lib/format";
+
 import { ChecksClient } from "./checks-client";
 import { FilterForm, FilterField, NativeSelect } from "@/components/select";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
 
 export const dynamic = "force-dynamic";
 
@@ -23,36 +23,8 @@ const STATUS_FA: Record<string, string> = {
 
 export default async function ChecksPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePageAccess("/checks");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "finance.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-
-  // فیلترها: نوع سند، وضعیت، حساب بانکی، بازهٔ سررسید و جستجو
-  let sql = `SELECT c.*, cu.first_name || ' ' || cu.last_name customer_name, ba.name bank_account_name
-     FROM checks c LEFT JOIN customers cu ON cu.id = c.customer_id LEFT JOIN bank_accounts ba ON ba.id = c.bank_account_id
-     WHERE 1=1`;
-  const params: any[] = [];
-  const bScope = branchWhere(activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value), "c");
-  if (bScope.sql !== "1=1") { sql += ` AND ${bScope.sql}`; params.push(...bScope.params); }
-  if (sp.kind) { sql += " AND c.kind = ?"; params.push(sp.kind); }
-  if (sp.status) { sql += " AND c.status = ?"; params.push(sp.status); }
-  if (sp.account) { sql += " AND c.bank_account_id = ?"; params.push(Number(sp.account)); }
-  if (sp.from) { sql += " AND c.due_date >= ?"; params.push(sp.from); }
-  if (sp.to) { sql += " AND c.due_date <= ?"; params.push(sp.to); }
-  if (sp.q) {
-    sql += " AND (c.number LIKE ? OR c.sayad_id LIKE ? OR (cu.first_name || ' ' || cu.last_name) LIKE ?)";
-    const like = `%${sp.q}%`;
-    params.push(like, like, like);
-  }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  const checks = db.prepare(`${sql} ORDER BY c.due_date ASC LIMIT ${perPage} OFFSET ${offset}`).all(...params);
-  const accounts = db.prepare("SELECT id, name, bank_name FROM bank_accounts WHERE is_active = 1").all();
-  const summary = db.prepare(`SELECT c.kind, c.status, COUNT(*) count, SUM(c.amount) total FROM checks c WHERE ${bScope.sql} GROUP BY c.kind, c.status`).all(...bScope.params);
-  const filterParams = { kind: sp.kind ?? "", status: sp.status ?? "", account: sp.account ?? "", from: sp.from ?? "", to: sp.to ?? "", q: sp.q ?? "" };
+  const sp=await searchParams;
+  const {checks,accounts,summary,total,page,perPage,totalPages,filterParams}=await loadFinancePage(await cookies(),sp);
 
   return (
     <div className="mx-auto max-w-7xl p-4 sm:p-6">
@@ -117,4 +89,11 @@ export default async function ChecksPage({ searchParams }: { searchParams: Promi
       </div>
     </div>
   );
+}
+
+async function loadFinancePage(cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get('repaid_branch')?.value),{database,schema}=await readyApplicationPostgres();return new PostgresFinancePages(database,schema).checks(token,state.scope?.branchId??null,sp);}
+
+// فیلترها: نوع سند، وضعیت، حساب بانکی، بازهٔ سررسید و جستجو
+
 }

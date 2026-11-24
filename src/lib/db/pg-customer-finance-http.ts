@@ -15,7 +15,7 @@ function publicRows(rows:Record<string,unknown>[]){return rows.map(row=>Object.f
 export async function postgresCustomerFinanceHttp(req:NextRequest,endpoint:Endpoint,id?:number){
  try{
   const mutation=req.method==='POST',permission=endpoint==='installments'?(mutation?'finance.manage':'finance.view'):endpoint==='refund'?'payments.refund':['payments','invoice-payments'].includes(endpoint)?mutation?'payments.create':'payments.view':['confirm','cancel'].includes(endpoint)?'invoices.edit':mutation?'invoices.create':'invoices.view';
-  const context=await postgresFinancialRequest(req,mutation&&endpoint==='invoices'?undefined:permission),{database:db,schema,token,branchId}=context,t=(name:string)=>postgresRelation(schema,name),key=req.headers.get('idempotency-key'),query=req.nextUrl.searchParams;
+  const context=await postgresFinancialRequest(req,mutation&&['invoices','confirm'].includes(endpoint)?undefined:permission),{database:db,schema,token,branchId}=context,t=(name:string)=>postgresRelation(schema,name),key=req.headers.get('idempotency-key'),query=req.nextUrl.searchParams;
   if(mutation){const body=pgRecord(await readRequestJson(req));
    for(const field of ['customer_id','supplier_id','invoice_id','ticket_id','sale_id','payment_id','employee_id','purchase_order_id','branch_id'])if(body[field]!=null)body[field]=pgId(body[field]);
    if(endpoint==='invoice-payments'){

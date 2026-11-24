@@ -1,5 +1,5 @@
 /**
- * بررسی مجوز در سمت کلاینت — هیچ وابستگی‌ای به node:sqlite ندارد.
+ * بررسی مجوز در سمت کلاینت — هیچ وابستگی‌ای به ماژول‌های مخصوص پایگاه داده ندارد.
  *
  * فهرست مؤثر مجوزهای کاربر سمت سرور محاسبه می‌شود (effectivePermissions) و
  * به‌صورت آرایه به پوسته (Shell) می‌رسد. این ماژول فقط همان آرایه را می‌خواند،
@@ -17,6 +17,7 @@ export function hasPerm(perms: string[] | null | undefined, perm: string): boole
 }
 
 /** آیا کاربر با این فهرست مجوز، حداقل یکی از موارد را دارد؟ */
+
 export function hasAnyPerm(perms: string[] | null | undefined, list: string[]): boolean {
   return list.some((p) => hasPerm(perms, p));
 }

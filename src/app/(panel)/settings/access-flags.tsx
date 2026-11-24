@@ -1,4 +1,5 @@
 "use client";
+import {postFinancial} from '@/lib/financial-client';
 
 import { useEffect, useState } from "react";
 import { useToast } from "@/components/ui";
@@ -45,17 +46,12 @@ export function AccessFlagsSection() {
   }, []);
 
   const toggle = async (key: string) => {
+    if(saving)return;
     const next = !state[key];
     setState((s) => ({ ...s, [key]: next }));
     setSaving(key);
     try {
-      const res = await fetch("/api/settings/flags", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ flag: key, value: next }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok || d.error) throw new Error(d.error ?? "خطا در ذخیره.");
+      await postFinancial('/api/settings/flags',{flag:key,value:next});
       toast(next ? "محدودیت فعال شد" : "محدودیت خاموش شد");
     } catch (e) {
       setState((s) => ({ ...s, [key]: !next }));

@@ -5,6 +5,7 @@ import {spawn} from 'node:child_process';
 import {protectPrivateStorage,openPrivateFile,syncPrivateDirectory} from '../private-storage';
 import {createPostgresDatabase,type PostgresDatabase} from './postgres';
 import {productionNamespace} from './pg-production-schema';
+import {postgresRelation} from './postgres-auth';
 import {verifyPostgresLedgerEvidence} from './postgres-ledger-proof';
 import {postgresSchemaEvidence} from './pg-migrations';
 import {normalizeRestoredPostgresLedgerConstraints,verifyPostgresLedgerGuards} from './postgres-ledger';
@@ -38,7 +39,7 @@ async function run(tool:'pg_dump'|'pg_restore',args:string[],url:URL){
  * labelled as recovery. Current acceptance is deliberately restricted to
  * disposable loopback databases; real-target recovery requires its own release.
  * External processes must run outside any source database transaction. */
-export async function rehearsePostgresOpeningBackup(db:PostgresDatabase,schema:string,options:{openingId:number;sourceHash:string;verifySource:(restoredDb:PostgresDatabase)=>Promise<void>;applyOnRestored:(restoredDb:PostgresDatabase)=>Promise<unknown>}){
+export async function rehearsePostgresOpeningBackup(db:PostgresDatabase,schema:string,options:{openingId:number;sourceHash:string;verifySource:(restoredDb:PostgresDatabase)=>Promise<void>;applyOnRestored:(restoredDb:PostgresDatabase,evidence:{backupHash:string})=>Promise<unknown>}){
  productionNamespace(schema);
  if(db.isTransaction())throw Error('Opening dump/restore cannot run inside a financial transaction');
  if(!Number.isSafeInteger(options.openingId)||options.openingId<=0||!/^[a-f0-9]{64}$/.test(options.sourceHash))throw Error('Opening recovery identity is invalid');
@@ -48,7 +49,9 @@ export async function rehearsePostgresOpeningBackup(db:PostgresDatabase,schema:s
  let source:URL|undefined;for(const candidate of candidates){try{const parsed=new URL(candidate);if(parsed.pathname==='/'+database)source=parsed;}catch{/* Invalid candidates are never used or echoed. */}}
  if(!source||!['postgres:','postgresql:'].includes(source.protocol)||source.search||!['127.0.0.1','localhost','[::1]'].includes(source.hostname)||!/^repaid_(?:test|phase01)_[a-f0-9]{24}$/.test(database))throw Error('Opening restore currently requires explicit disposable loopback PostgreSQL configuration');
  const adminUrl=new URL(source);adminUrl.pathname='/postgres';
- const admin=createPostgresDatabase({connectionString:adminUrl.toString(),allowLocalPlaintext:true,statementTimeoutMs:120000,lockTimeoutMs:10000}),name='repaid_opening_'+randomBytes(12).toString('hex'),restoreUrl=new URL(source);restoreUrl.pathname='/'+name;
+ // Retiring the restored database can wait for a cluster checkpoint after the
+ // bulk restore. Its maintenance budget is separate from request SQL timeouts.
+ const admin=createPostgresDatabase({connectionString:adminUrl.toString(),allowLocalPlaintext:true,statementTimeoutMs:300000,lockTimeoutMs:10000}),name='repaid_opening_'+randomBytes(12).toString('hex'),restoreUrl=new URL(source);restoreUrl.pathname='/'+name;
  const directory=backupRoot(),filename=path.join(directory,'opening-'+options.openingId+'-'+randomBytes(12).toString('hex')+'.dump');
  let created=false,restored:PostgresDatabase|undefined,failure:unknown;
  try{
@@ -58,11 +61,11 @@ export async function rehearsePostgresOpeningBackup(db:PostgresDatabase,schema:s
   await run('pg_dump',['--format=custom','--no-owner','--no-privileges','--schema='+schema,'--file='+filename],source);
   const archive=fs.openSync(filename,'r+');try{fs.fsyncSync(archive);}finally{fs.closeSync(archive);}
   const backup_hash=await fileHash(filename);await verifyPostgresOpeningBackup(filename,backup_hash);syncPrivateDirectory(directory);
-  await admin.query('CREATE DATABASE "'+name+'"');created=true;
+  await admin.query('CREATE DATABASE "'+name+'" TEMPLATE template0');created=true;
   // Data is restored before post-data triggers/FKs, without disabling guards on
   // the source or requiring session_replication_role/superuser bypass.
   for(const section of ['pre-data','data','post-data'])await run('pg_restore',['--exit-on-error','--no-owner','--no-privileges','--section='+section,'--dbname='+name,filename],restoreUrl);
-  restored=createPostgresDatabase({connectionString:restoreUrl.toString(),allowLocalPlaintext:true});
+  restored=createPostgresDatabase({connectionString:restoreUrl.toString(),allowLocalPlaintext:true,statementTimeoutMs:300000});
   const normalization=await normalizeRestoredPostgresLedgerConstraints(restored,schema);
   const originalSchema=await postgresSchemaEvidence(db,schema),restoredSchema=await postgresSchemaEvidence(restored,schema);
   if(originalSchema.digest!==restoredSchema.digest){
@@ -71,10 +74,15 @@ export async function rehearsePostgresOpeningBackup(db:PostgresDatabase,schema:s
    const diagnostics=filename+'.schema-drift.json',fd=openPrivateFile(diagnostics);try{fs.writeFileSync(fd,JSON.stringify({changed,source:originalSchema.components,restored:restoredSchema.components}));}finally{fs.closeSync(fd);}
    throw Error('Native restored schema differs: '+changed.join(', ')+'; private structural evidence retained');
   }
-  await options.verifySource(restored);const result=await options.applyOnRestored(restored);
+  // Native archives do not carry usable planner statistics into the new
+  // database. Initialize only its restored application schema before work.
+  const tables=(await restored.query('SELECT tablename FROM pg_tables WHERE schemaname=$1 ORDER BY tablename',[schema])).rows;
+  if(!tables.length)throw Error('Restored application schema is empty');
+  await restored.query('ANALYZE '+tables.map(row=>postgresRelation(schema,String(row.tablename))).join(','));
+  await options.verifySource(restored);const result=await options.applyOnRestored(restored,{backupHash:backup_hash});
   const ledger=await verifyPostgresLedgerEvidence(restored,schema);if(!ledger.valid)throw Error('Restored opening journal failed independent ledger verification');
   await verifyPostgresOpeningBackup(filename,backup_hash);
-  return {backup_path:filename,backup_hash,rehearsal:{restored:true as const,source_hash:options.sourceHash,result,ledger,constraint_normalization:normalization}};
+  return {backup_path:filename,backup_hash,rehearsal:{restored:true as const,source_hash:options.sourceHash,result,ledger,constraint_normalization:normalization,planner_statistics_initialized:true}};
  }catch(error){failure=error;throw error;}finally{
   try{try{await restored?.close();}finally{if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');}}
   catch(cleanup){throw failure?new AggregateError([failure,cleanup],'Opening rehearsal and owned database cleanup failed'):cleanup;}

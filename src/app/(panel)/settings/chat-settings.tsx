@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useToast } from "@/components/ui";
 import { DEFAULT_ALLOWED_EXT, BLOCKED_EXT } from "@/lib/chat-shared";
+import {postFinancial} from '@/lib/financial-client';
 
 /**
  * تنظیمات گفت‌وگوی داخلی — محدودیت فایل و مهلت ویرایش پیام.
@@ -22,21 +23,16 @@ export function ChatSettings({
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
+    if(busy)return;
     setBusy(true);
     try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      await postFinancial('/api/settings',{
           values: {
             "chat.max_file_mb": maxFile,
             "chat.allowed_ext": exts,
             "chat.edit_window_min": editWindow,
           },
-        }),
       });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error ?? "ذخیره ناموفق بود");
       toast("تنظیمات گفت‌وگو ذخیره شد");
     } catch (e: any) {
       toast(e?.message ?? "ذخیره ناموفق بود", "error");

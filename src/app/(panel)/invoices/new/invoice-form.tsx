@@ -3,7 +3,6 @@ import {chargeKindLabel} from '@/lib/charge-category';
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -177,7 +176,7 @@ export function InvoiceForm({
         else if (inv.customer_id) setCustomer({ id: inv.customer_id, name: inv.company ?? `${inv.first_name ?? ""} ${inv.last_name ?? ""}`.trim(), mobile: inv.mobile });
         if (inv.ticket_id) {
           const prev = await jfetch<any>(`/api/repairs/${inv.ticket_id}/invoice-preview`).catch(() => null);
-          if (prev?.ticket) { setTicket(prev.ticket); setAdvances(prev.advances ?? { settled: 0, pending: 0 }); }
+          if (prev?.ticket) { setTicket(prev.ticket); setAdvances(prev.advances ?? { settled: 0, pending: 0 }); setSourceTotals(prev.source_totals ?? null); }
         }
         setLines(
           (d.items ?? []).map((i: any) => ({
@@ -391,6 +390,8 @@ export function InvoiceForm({
       const prev = await jfetch<any>(`/api/repairs/${t.id}/invoice-preview`);
       setTicket(prev.ticket);
       setAdvances(prev.advances ?? { settled: 0, pending: 0 });
+      setSourceTotals(prev.source_totals ?? null);
+      setEndDiscount(Number(prev.source_totals?.discount ?? 0));
       setExistingInvoice(prev.existing_invoice);
       setCustomer({ id: prev.ticket.customer_id, name: prev.ticket.customer_name, mobile: prev.ticket.customer_mobile });
       setEmployeeId(prev.ticket.tech_id ?? null);
@@ -491,16 +492,13 @@ export function InvoiceForm({
     try {
       let invoiceId: number;
       if (editMode && editId != null) {
-        await jfetch(`/api/invoices/${editId}/edit`, {
-          method: "POST",
-          body: JSON.stringify({
+        await postFinancial(`/api/invoices/${editId}/edit`, {
             items: lines.map((l) => ({ kind: l.kind, ref_id: l.ref_id, name: l.name, sku: l.sku, qty: l.qty, unit_price: l.unit_price, discount: l.discount, cost: l.cost, employee_id: l.employee_id })),
             end_discount: endDiscount,
             notes: notes || null,
             external_number: externalNumber || null,
             employee_id: employeeId,
             due_date: dueDate || null,
-          }),
         });
         invoiceId = editId;
         if (mode !== "draft") {
@@ -508,7 +506,7 @@ export function InvoiceForm({
             payOpen && payAmount
               ? [{ amount: Math.round(Number(String(payAmount).replace(/[^\d]/g, "")) || 0), method: payMethod, reference: payRef || null, cheque: payMethod === "check" ? { due_date: cheque.due_date, bank_name: cheque.bank_name || null, sayad_id: cheque.sayad_id || null } : null }]
               : [];
-          await jfetch(`/api/invoices/${editId}/confirm`, { method: "POST", body: JSON.stringify({ payments }) });
+          await postFinancial(`/api/invoices/${editId}/confirm`,{payments});
         }
       } else {
         const data = await postFinancial<{ id: number; duplicate: boolean }>("/api/invoices", buildPayload(mode !== "draft"));
@@ -726,7 +724,7 @@ export function InvoiceForm({
       {/* اقلام */}
       <section className="card card-pad mt-4">
         {sourceRef && <p className="mb-3 text-sm text-zinc-500">مبلغ و اقلام سند مبدأ ثابت‌اند؛ اصلاح مالی باید از مسیر اصلاح همان سند انجام شود.</p>}
-        <fieldset disabled={sourceRef != null} className="m-0 min-w-0 border-0 p-0">
+        <fieldset disabled={sourceTotals != null} className="m-0 min-w-0 border-0 p-0">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[15px] font-bold">اقلام {typeLabel}</h2>
           <div className="relative min-w-52 flex-1">
@@ -888,7 +886,7 @@ export function InvoiceForm({
                 className="input ltr-num w-40"
                 dir="ltr"
                 value={endDiscount}
-                disabled={sourceRef != null || !config?.can_edit_price}
+                disabled={sourceTotals != null || !config?.can_edit_price}
                 onChange={(e) => { setEndDiscount(Math.round(Number(String(e.target.value).replace(/[^\d]/g, "")) || 0)); setDirty(true); }}
               />
               {!config?.can_edit_price && <span className="mt-1 block text-xs text-zinc-400">اعمال تخفیف نیازمند دسترسی «ویرایش فاکتور» است.</span>}

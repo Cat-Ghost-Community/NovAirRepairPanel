@@ -61,6 +61,7 @@ function definition(schema:string){
  for(const table of [...new Set([...mutable,...immutable])])triggers.push({table,name:'repaid_no_truncate',event:'TRUNCATE',fn:'repaid_ledger_immutable',statement:true});
  return {s,q,functions,checks,unique,triggers,tables:[...new Set([...mutable,...immutable])]};
 }
+export function postgresLedgerTableNames(schema:string){return definition(schema).tables;}
 export async function installPostgresLedgerGuards(db:PostgresDatabase,schema:string){
  const model=definition(schema),{s,q,functions,checks,unique,triggers,tables}=model;
  return db.transaction(async()=>{

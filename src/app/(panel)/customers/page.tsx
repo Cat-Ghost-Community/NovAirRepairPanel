@@ -1,16 +1,16 @@
 import {customerDisplayName} from '@/lib/customer-identity';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { EmptyState } from "@/components/ui";
 import { Pagination } from "@/components/pagination";
-import { resolvePaging } from "@/lib/pagination";
+
 import { fmtMoney, timeAgo, toFaDigits } from "@/lib/format";
 import { MergeCustomers } from "./merge-customers";
 import { CUSTOMER_TYPES, CUSTOMER_TYPE_FA, customerTypeFa, customerTypeBadge } from "@/lib/customer-type";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { BRANCH_COOKIE, activeBranch } from "@/lib/branch";
+import { BRANCH_COOKIE } from "@/lib/branch";
 import { redirect } from "next/navigation";
 import {postgresIntegration} from "@/lib/db/pg-integration-config";
 import {readyApplicationPostgres} from "@/lib/db/pg-application";
@@ -25,49 +25,20 @@ export const dynamic = "force-dynamic";
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePageAccess("/customers");
   const cookieStore = await cookies();
-  const pg=postgresIntegration(),application=pg?await readyApplicationPostgres():null;
-  const identity=application?await loadPostgresIdentity(application.database,application.schema,cookieStore.get("repaid_session")?.value):null;
-  const session=application?identity?.session??null:getSessionByToken(cookieStore.get("repaid_session")?.value);
+  const pg=postgresIntegration(),application=(await readyApplicationPostgres());
+  const identity=(await loadPostgresIdentity(application.database,application.schema,cookieStore.get("repaid_session")?.value));
+  const session=(identity?.session??null);
   if (!session) redirect("/login");
-  if (!pg&&!canUser(session, "customers.view")) redirect("/");
-  const allowed=(permission:string)=>identity?hasPerm(identity.permissions,permission):canUser(session,permission);
+
+  const allowed=(permission:string)=>hasPerm(identity?.permissions??[],permission);
   const sp = await searchParams;
   const typeFilter=CUSTOMER_TYPES.includes(sp.type as any)?sp.type:null;
   const q=sp.q?.trim();
   let total:number,page:number,perPage:number,totalPages:number,customers:any[];
-  if(application){
+  {
     const branch=await postgresCookieBranch(application.database,application.schema,session,cookieStore.get(BRANCH_COOKIE)?.value);
     const result=await new PostgresCustomersRepository(application.database,application.schema).list(cookieStore.get('repaid_session')?.value,branch,{q,page:Number(sp.page??1),perPage:Number(sp.perPage??50),vip:sp.vip,blacklist:sp.blacklist,type:sp.type});
     ({customers,total,page,perPage}=result);totalPages=Math.max(1,Math.ceil(total/perPage));
-  }else{
-  const db = getDb();
-
-  const financialBranch=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  let sql = `SELECT c.*,
-    (SELECT COUNT(*) FROM devices d WHERE d.customer_id = c.id AND d.is_archived = 0 AND (:financialBranch IS NULL OR d.id IN (SELECT device_id FROM device_branch_access WHERE branch_id=:financialBranch))) device_count,
-    (SELECT COUNT(*) FROM repair_tickets t WHERE t.customer_id = c.id AND (:financialBranch IS NULL OR t.branch_id=:financialBranch)) repair_count,
-    (SELECT COALESCE(SUM(amount),0) FROM party_balance_events p WHERE p.kind='customer' AND p.party_id=c.id AND (:financialBranch IS NULL OR p.branch_id=:financialBranch)) balance
-    FROM customers c WHERE c.is_archived = 0`;
-  const params: any[] = [];
-  if (q) {
-    sql += " AND ((COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) LIKE ? OR c.company LIKE ? OR c.mobile LIKE ? OR c.email LIKE ? OR c.code LIKE ?)";
-    const like = `%${q}%`;
-    params.push(like, like, like, like, like);
-  }
-  if (sp.vip === "1") sql += " AND c.is_vip = 1";
-  if (sp.blacklist === "1") sql += " AND c.is_blacklisted = 1";
-
-  if (typeFilter) sql += " AND (CASE WHEN c.customer_type IS NULL OR c.customer_type='new' THEN 'regular' ELSE c.customer_type END) = ?";
-  if (typeFilter) params.push(typeFilter);
-  // محدودهٔ شعبه: کاربران غیرمدیر همیشه به شعبهٔ خود قفل می‌شوند
-  const bScope = financialBranch==null?{sql:"1=1",params:[]}:{sql:"c.id IN (SELECT customer_id FROM customer_branch_access WHERE branch_id=?)",params:[financialBranch]};
-  if (bScope.sql !== "1=1") { sql += ` AND ${bScope.sql}`; params.push(...bScope.params); }
-  const countWhere = `c.is_archived = 0${q ? " AND ((COALESCE(c.first_name,'') || ' ' || COALESCE(c.last_name,'')) LIKE ? OR c.company LIKE ? OR c.mobile LIKE ? OR c.email LIKE ? OR c.code LIKE ?)" : ""}${sp.vip === "1" ? " AND c.is_vip = 1" : ""}${sp.blacklist === "1" ? " AND c.is_blacklisted = 1" : ""}${typeFilter ? " AND (CASE WHEN c.customer_type IS NULL OR c.customer_type='new' THEN 'regular' ELSE c.customer_type END) = ?" : ""}${bScope.sql !== "1=1" ? ` AND ${bScope.sql}` : ""}`;
-  total = Number(db.prepare(`SELECT COUNT(*) c FROM customers c WHERE ${countWhere}`).get(...params)?.c ?? 0);
-  const paging=resolvePaging(sp,total); ({page,perPage,totalPages}=paging);const offset=paging.offset;
-  sql += ` ORDER BY c.created_at DESC LIMIT ${perPage} OFFSET ${offset}`;
-  customers = JSON.parse(JSON.stringify(db.prepare(sql).all({financialBranch},...params) as any[])) as any[];
-
   }
 
   return (

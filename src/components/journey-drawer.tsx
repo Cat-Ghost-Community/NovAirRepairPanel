@@ -56,21 +56,25 @@ export function JourneyDrawer({ ticketId, ticketNumber, onClose }: { ticketId: n
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [events, setEvents] = useState<JourneyEvent[]>([]);
+  const [nextCursor,setNextCursor]=useState<string|null>(null);
+  const [loadingMore,setLoadingMore]=useState(false);
   const [summary, setSummary] = useState<JourneySummary | null>(null);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (cursor?:string) => {
+    if(cursor)setLoadingMore(true);else setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/repairs/${ticketId}/journey`);
+      const res = await fetch(`/api/repairs/${ticketId}/journey${cursor?'?cursor='+encodeURIComponent(cursor):''}`,{cache:'no-store'});
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error ?? "بارگذاری مسیر تعمیر ناموفق بود.");
-      setEvents(data.events ?? []);
+      setEvents(previous=>cursor?[...new Map([...previous,...(data.events??[])].map(event=>[event.key,event])).values()]:(data.events??[]));
+      setNextCursor(data.next_cursor??null);
       setSummary(data.summary ?? null);
     } catch (e: any) {
       setError(e?.message ?? "بارگذاری مسیر تعمیر ناموفق بود.");
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
@@ -172,7 +176,9 @@ export function JourneyDrawer({ ticketId, ticketNumber, onClose }: { ticketId: n
                     );
                   })}
                 </ol>
+
               )}
+              {nextCursor&&<button className="btn-secondary mt-4 w-full" disabled={loadingMore} onClick={()=>void load(nextCursor)}>{loadingMore?'در حال بارگذاری…':'نمایش ادامهٔ تاریخچه'}</button>}
             </>
           )}
         </div>

@@ -2,11 +2,11 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import { Check, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useToast } from "@/components/ui";
 import { toFaDigits } from "@/lib/format";
+import {postFinancial} from '@/lib/financial-client';
 
 type Catalog = { group: string; perms: Array<{ key: string; label: string }> };
 type Perm = { perm: string; effect: "allow" | "deny" };
@@ -74,13 +74,8 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
   };
 
   const save = async () => {
-    const res = await fetch("/api/team/permissions", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: userId, perms: [...perms.entries()].map(([perm, effect]) => ({ perm, effect })) }),
-    });
-    if (res.ok) { toast("دسترسی‌ها ذخیره شد"); setDirty(false); }
-    else toast("خطا در ذخیره دسترسی‌ها", "error");
+    try{await postFinancial('/api/team/permissions',{user_id:userId,perms:[...perms.entries()].map(([perm,effect])=>({perm,effect}))},'PUT');toast('دسترسی‌ها ذخیره شد');setDirty(false);}
+    catch(error){toast(error instanceof Error?error.message:'خطا در ذخیره دسترسی‌ها','error');}
   };
 
   const resetToRole = () => { setPerms(new Map()); setDirty(true); };

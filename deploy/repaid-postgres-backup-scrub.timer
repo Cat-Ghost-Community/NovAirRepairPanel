@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly Repaid encrypted recovery repository read verification
+
+[Timer]
+OnCalendar=Sun *-*-* 03:15:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit=repaid-postgres-backup-scrub.service
+
+[Install]
+WantedBy=timers.target

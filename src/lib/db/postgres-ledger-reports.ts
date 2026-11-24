@@ -3,11 +3,14 @@ import {HttpError} from '../http-error';
 import {accountingDate} from '../accounting-date';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
 type Account={code:string;name:string;classification:string;normal_side:string;active:string};
+/** Retained historical evidence schemas predate native bank links. Application
+ * schemas require M43's effective review view; a missing view is an error. */
+export function postgresReviewedSourcesRelation(schema:string){return postgresRelation(schema,/^repaid_snapshot_[a-f0-9]{24}$/.test(schema)?'accounting_event_reviews':'effective_accounting_event_reviews');}
 /** Individual postings retain safe integer rials. Long-lived aggregate balances
  * may exceed that range; serialize exact decimal text instead of losing rials. */
 function reportRial(value:bigint|string){const amount=BigInt(value),maximum=BigInt(Number.MAX_SAFE_INTEGER);return amount<=maximum&&amount>=-maximum?Number(amount):amount.toString();}
 /** Async SQL/report port using the SAME accounts, journal lines and recognition states as trialBalance.
- * No SQLite access, cash-as-profit calculation, unbounded line downloads or alternate balance cache. */
+ * Reports use native source-linked journals and bounded ledger reads. */
 export async function postgresTrialBalance(db:PostgresDatabase,schema:string,token:string,filters:{branch_id?:number|null;from?:string;to:string}){
  const table=(name:string)=>postgresRelation(schema,name),to=accountingDate(filters.to),from=filters.from?accountingDate(filters.from):null;if(from&&from>to)throw new HttpError(400,'بازهٔ گزارش معتبر نیست.');
  const work=async()=>{
@@ -17,7 +20,7 @@ export async function postgresTrialBalance(db:PostgresDatabase,schema:string,tok
    FROM ${table('accounting_lines')} l JOIN ${table('accounting_journals')} j ON j.id=l.journal_id WHERE j.state IN ('posted','reversed') AND j.posting_date<=$2 AND ($3::bigint IS NULL OR j.branch_id=$3) GROUP BY l.account_code`,[from,to,scope.branchId]);
   const byCode=new Map(balances.rows.map(row=>[String(row.account_code),row]));let debit=BigInt(0),credit=BigInt(0),opening=BigInt(0);
   const rows=accounts.rows.map(account=>{const raw=byCode.get(String(account.code)),value={opening:BigInt(raw?.opening??'0'),debit:BigInt(raw?.debit??'0'),credit:BigInt(raw?.credit??'0')};debit+=value.debit;credit+=value.credit;opening+=value.opening;return {...account,active:safePostgresInteger(account.active),opening:reportRial(value.opening),debit:reportRial(value.debit),credit:reportRial(value.credit),balance:reportRial(value.opening+value.debit-value.credit)};});
-  const pending=await db.query(`SELECT count(*) n FROM ${table('accounting_events')} e LEFT JOIN ${table('accounting_event_reviews')} r ON r.event_id=e.id LEFT JOIN ${table('accounting_journals')} j ON j.id=r.journal_id
+  const pending=await db.query(`SELECT count(*) n FROM ${table('accounting_events')} e LEFT JOIN ${postgresReviewedSourcesRelation(schema)} r ON r.event_id=e.id LEFT JOIN ${table('accounting_journals')} j ON j.id=r.journal_id
    WHERE CASE WHEN jsonb_typeof(e.payload_json::jsonb->'control_amount')='number' THEN (e.payload_json::jsonb->>'control_amount')::numeric>0 ELSE false END
    AND NOT EXISTS(SELECT 1 FROM ${table('accounting_opening_event_links')} ol WHERE ol.event_id=e.id) AND (j.id IS NULL OR j.state NOT IN ('posted','reversed')) AND ($1::bigint IS NULL OR e.branch_id=$1)`,[scope.branchId]);
   return {currency:'IRR',branch_id:scope.branchId,from,to,rows,debit:reportRial(debit),credit:reportRial(credit),opening:reportRial(opening),balanced:debit===credit&&opening===BigInt(0),pendingEvents:safePostgresInteger(pending.rows[0].n)};

@@ -95,7 +95,8 @@ setup_tls() {
   write_nginx tls
 }
 write_services() {
-  local unit
+  local unit dependencies=network-online.target required=''
+  dependencies+=" postgresql@17-$(pg_install_value cluster).service postgresql@17-$(pg_install_value restore_cluster).service"; required="Requires=postgresql@17-$(pg_install_value cluster).service postgresql@17-$(pg_install_value restore_cluster).service"
   for unit in /etc/systemd/system/repaid.service /etc/systemd/system/repaid-backup.service /etc/systemd/system/repaid-backup-check.service /etc/systemd/system/repaid-backup.timer /etc/systemd/system/repaid-backup-check.timer; do
     [[ ! -L $unit ]] || return 1
     if [[ -f $unit ]] && ! grep -q '^# Managed by Repaid wizard$' "$unit"; then fail "Unmanaged service unit: $unit"; return 1; fi
@@ -104,7 +105,8 @@ write_services() {
 # Managed by Repaid wizard
 [Unit]
 Description=Repaid business application
-After=network-online.target
+After=$dependencies
+$required
 Wants=network-online.target
 [Service]
 Type=exec
@@ -115,7 +117,7 @@ WorkingDirectory=$APP_DIR/current
 EnvironmentFile=$APP_ENV
 Environment=PORT=$APP_PORT
 Environment=NEXT_TELEMETRY_DISABLED=1
-ExecStartPre=$NODE_BIN -e "const fs=require('node:fs'),p=require('node:path'),{DatabaseSync}=require('node:sqlite');const f=p.join(process.env.REPAID_DATA_DIR,'repaid.db'),s=fs.lstatSync(f);if(!s.isFile()||s.isSymbolicLink())process.exit(1);const d=new DatabaseSync(f,{readOnly:true});try{if(!d.prepare('SELECT 1 FROM users LIMIT 1').get())process.exitCode=1}finally{d.close()}"
+ExecStartPre=$NODE_BIN $APP_DIR/current/.database-tools/deployment.cjs inspect --require-existing
 ExecStart=$NODE_BIN $APP_DIR/current/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port $APP_PORT
 Restart=on-failure
 RestartSec=5
@@ -128,9 +130,13 @@ ReadWritePaths=$DATA_DIR $APP_DIR/current/.next/cache $APP_DIR/current/.next/ser
 WantedBy=multi-user.target
 EOF
   [[ $? == 0 ]] || return 1
-  local name command paths
+  local name command paths extra_environment='' extra_status=''
   for name in backup backup-check; do
-    if [[ $name == backup ]]; then command="$APP_DIR/current/.database-tools/scheduled.cjs"; paths="$DATA_DIR $BACKUP_DIR"; else command="$APP_DIR/current/.database-tools/recovery-set.cjs check"; paths="$DATA_DIR"; fi
+      if [[ $name == backup ]]; then command="$APP_DIR/current/.database-tools/linux-recovery.cjs create"; else command="$APP_DIR/current/.database-tools/linux-recovery.cjs check"; fi
+      paths="$DATA_DIR/postgres-recovery $BACKUP_DIR"
+      extra_environment='EnvironmentFile=/etc/repaid/postgres-backup.env'
+      extra_status='SuccessExitStatus=75'
+      command="/usr/bin/flock --nonblock --conflict-exit-code 75 $DATA_DIR/postgres-recovery/admission.lock $NODE_BIN $command"
     cat > "/etc/systemd/system/repaid-$name.service" <<EOF
 # Managed by Repaid wizard
 [Unit]
@@ -144,7 +150,9 @@ UMask=0077
 WorkingDirectory=$APP_DIR/current
 EnvironmentFile=$APP_ENV
 EnvironmentFile=$BACKUP_ENV
-ExecStart=$NODE_BIN $command
+$extra_environment
+ExecStart=$command
+$extra_status
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -157,5 +165,6 @@ EOF
     { printf '%s\n' '# Managed by Repaid wizard'; cat "$WIZARD_ROOT/deploy/repaid-$name.timer"; } > "/etc/systemd/system/repaid-$name.timer" || return 1
     chmod 0644 "/etc/systemd/system/repaid-$name.timer" || return 1
   done
+  write_postgres_worker || return 1
   systemctl daemon-reload
 }

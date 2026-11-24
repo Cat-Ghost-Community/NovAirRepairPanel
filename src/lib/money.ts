@@ -62,11 +62,6 @@ export function carryingShareRial(value:number,throughMicro:number,totalMicro:nu
   return rounded(BigInt(rial(value))*BigInt(throughMicro),BigInt(totalMicro));
 }
 
-export function carryingUnitRial(value:number,qtyMicro:number):number {
-  if(!Number.isSafeInteger(qtyMicro)||qtyMicro<=0)throw new Error('تعداد مبنای ارزش‌گذاری معتبر نیست.');
-  return rounded(BigInt(rial(value))*BigInt(1000000),BigInt(qtyMicro));
-}
-
 export function percentRial(amount: number, percent: number | string): number {
   const [n, d] = decimal(percent);
   return rounded(BigInt(rial(amount)) * n, d * BigInt(100));
@@ -84,7 +79,7 @@ export function roundRial(amount: number, step: number): number {
 }
 
 /** Exact addition of quantities with six decimal places. Reject a result that
- * cannot round-trip through SQLite's numeric representation without loss. */
+ * cannot round-trip through the application's numeric quantity boundary without loss. */
 export function addQuantity(left: number, right: number): number {
   const scale = BigInt(1000000);
   const scaled = (value: number) => {

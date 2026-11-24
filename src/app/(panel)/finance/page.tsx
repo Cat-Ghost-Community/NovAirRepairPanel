@@ -1,60 +1,28 @@
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import type {Session} from '@/lib/auth';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {postgresOperationalFinance,postgresFinanceBreakdowns} from '@/lib/db/pg-operational-finance';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, toFaDigits } from "@/lib/format";
 import { FinanceCharts } from "./finance-charts";
-import { getSessionByToken, canUser } from "@/lib/auth";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
-import { operationalFinance } from "@/lib/financial-report";
+import { BRANCH_COOKIE } from "@/lib/branch";
 
 export const dynamic = "force-dynamic";
 
 export default async function FinancePage() {
-  await requirePageAccess("/finance");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "finance.view")) redirect("/");
-  const db = getDb();
-
-  const scope = activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value);
-  const now = new Date();
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString().slice(0, 10);
-  const until = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString().slice(0, 10);
-  const flowFrom = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29)).toISOString().slice(0, 10);
-  const report = operationalFinance(db, scope.branchId, monthStart, until, flowFrom);
-  const { cashIn: revenue, cashOut, expenses, netFlow: netProfit, receivables, payables, inventoryValue, flow, aging } = report;
-  const grossProfit = revenue - cashOut;
-  const period = { branch: scope.branchId, from: monthStart, until };
-
-  // profit by technician (repairs this month): revenue from invoices of their tickets minus part cost
-  const byTech = db.prepare(
-    `SELECT u.name, u.avatar_color,
-      COALESCE(SUM(ii.total),0) revenue,
-      COALESCE(SUM(ii.cost * ii.qty),0) cost
-     FROM invoices i
-     JOIN repair_tickets t ON t.id = i.ticket_id
-     JOIN users u ON u.id = t.technician_id
-     JOIN invoice_items ii ON ii.invoice_id = i.id
-     WHERE i.created_at >= @from AND i.created_at < @until AND i.status NOT IN ('draft','cancelled') AND i.type='repair' AND (@branch IS NULL OR i.branch_id=@branch)
-     GROUP BY u.id ORDER BY revenue DESC`
-  ).all(period) as any[];
-
-  // revenue by service category
-  const byService = db.prepare(
-    `SELECT s.category, COALESCE(SUM(ii.total),0) revenue, COALESCE(SUM(ii.cost*ii.qty),0) cost
-     FROM invoice_items ii JOIN services s ON s.id = ii.ref_id AND ii.kind = 'service'
-     JOIN invoices i ON i.id = ii.invoice_id
-     WHERE i.created_at >= @from AND i.created_at < @until AND i.status NOT IN ('draft','cancelled') AND i.type!='purchase' AND (@branch IS NULL OR i.branch_id=@branch)
-     GROUP BY s.category ORDER BY revenue DESC LIMIT 8`
-  ).all(period) as any[];
+  const session=await requirePageAccess('/finance'),cookieStore=await cookies();
+  const {report,byTech,byService}=await loadFinance(session,cookieStore);
+  const {cashIn:revenue,cashOut,expenses,netFlow:netProfit,receivables,payables,inventoryValue,flow,aging}=report;
+  const grossProfit=revenue-cashOut;
 
   const cards = [
     { label: "دریافت وصول‌شده (ماه)", value: fmtMoney(revenue), tone: "" },
     { label: "پرداخت و استرداد وجه", value: fmtMoney(cashOut), tone: "" },
-    { label: "خالص دریافت و پرداخت", value: fmtMoney(grossProfit), tone: revenue > 0 ? (grossProfit / revenue >= 0.5 ? "text-emerald-600" : "text-amber-600") : "" },
+    { label: "خالص دریافت و پرداخت", value: fmtMoney(grossProfit), tone: revenue > 0 ? (Number(grossProfit) / Number(revenue) >= 0.5 ? "text-emerald-600" : "text-amber-600") : "" },
     { label: "هزینه‌های عملیاتی", value: fmtMoney(expenses), tone: "" },
     { label: "خالص پس از هزینه‌های ثبت‌شده", value: fmtMoney(netProfit), tone: netProfit >= 0 ? "text-emerald-600" : "text-red-600" },
     { label: "مطالبات", value: fmtMoney(receivables), tone: "text-amber-600" },
@@ -101,7 +69,7 @@ export default async function FinancePage() {
             <div className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
               {byTech.map((t) => {
                 const profit = t.revenue - t.cost;
-                const margin = t.revenue > 0 ? Math.round((profit / t.revenue) * 100) : 0;
+                const margin = t.revenue > 0 ? Math.round((Number(profit) / Number(t.revenue)) * 100) : 0;
                 return (
                   <div key={t.name} className="flex items-center justify-between px-5 py-3 text-sm">
                     <span className="flex items-center gap-2">
@@ -154,4 +122,15 @@ export default async function FinancePage() {
       )}
     </div>
   );
+}
+
+async function loadFinance(session:Session,cookieStore:Awaited<ReturnType<typeof cookies>>){
+ const native=(await readyApplicationPostgres());
+ const branch=(await postgresCookieBranch(native.database,native.schema,session,cookieStore.get(BRANCH_COOKIE)?.value));
+ {const app=native,now=new Date(),from=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1)).toISOString().slice(0,10),until=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)).toISOString().slice(0,10),flowFrom=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()-29)).toISOString().slice(0,10),token=cookieStore.get('repaid_session')?.value;return app.database.transaction(async()=>({report:await postgresOperationalFinance(app.database,app.schema,token,branch,from,until,flowFrom),...await postgresFinanceBreakdowns(app.database,app.schema,token,branch,from,until)}),{isolation:'repeatable read',readOnly:true});}
+
+// profit by technician (repairs this month): revenue from invoices of their tickets minus part cost
+
+// revenue by service category
+
 }

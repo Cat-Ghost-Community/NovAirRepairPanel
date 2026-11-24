@@ -2,8 +2,7 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
-import { useState } from "react";
+import { useRef,useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui";
 import { postFinancial } from "@/lib/financial-client";
@@ -30,8 +29,10 @@ export default function ToolsClient({ locations, categories, parts }: { location
 
   // اکسل
   const [file, setFile] = useState<File | null>(null);
+  const uploadOperation=useRef<{file:File;key:string}|null>(null);
 
   const call = async (body: any, msg: string) => {
+    if(busy)return;
     setBusy(true);
     try {
       const d = await postFinancial<{ affected?: number }>("/api/inventory/tools", body);
@@ -42,14 +43,16 @@ export default function ToolsClient({ locations, categories, parts }: { location
   };
 
   const upload = async () => {
-    if (!file) return;
+    if (!file||busy) return;
     setBusy(true);
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await fetch("/api/inventory/excel", { method: "POST", body: fd });
+      if(uploadOperation.current?.file!==file)uploadOperation.current={file,key:crypto.randomUUID()};
+      const res = await fetch("/api/inventory/excel", { method: "POST",headers:{'Idempotency-Key':uploadOperation.current.key}, body: fd });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error ?? "خطا در بارگذاری");
+      uploadOperation.current=null;
       toast(`${d.updated} قلم به‌روزرسانی شد، ${d.skipped} رد ناخوانا`);
       router.refresh();
     } catch (e: any) { toast(e.message ?? "خطا", "error"); }

@@ -1,13 +1,15 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresOfficePages} from '@/lib/db/pg-office-pages';
 import { requirePageAccess } from "@/lib/page-access";
-import { getDb } from "@/lib/db/schema";
+
 import { statusFa } from "@/lib/status-fa";
 import { fmtDateTime, toFaDigits } from "@/lib/format";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { redirect,notFound } from "next/navigation";
-import { activeBranch,BRANCH_COOKIE,canSwitchBranch } from '@/lib/branch';
+import { notFound } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -40,23 +42,8 @@ const SENSITIVE = ["reveal_sensitive_credential", "refund", "stock_out", "merge"
 
 export default async function AuditPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePageAccess("/audit");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  // Historical audit rows include company-wide configuration and predate reliable source scope.
-  if (!canSwitchBranch(session.user.role) || !canUser(session,"audit.view")) notFound();
-  const sp = await searchParams;
-  const db = getDb();
-  const scope=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value);
-  let sql = `SELECT a.*, u.name user_name FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE (? IS NULL OR a.branch_id=?)`;
-  const params: any[] = [scope.branchId,scope.branchId];
-  if (sp.action) { sql += " AND a.action = ?"; params.push(sp.action); }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY a.created_at DESC, a.id DESC LIMIT ${perPage} OFFSET ${offset}`;
-  const logs = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
-
-  const actions = db.prepare("SELECT DISTINCT action FROM audit_logs WHERE (? IS NULL OR branch_id=?) ORDER BY action").all(scope.branchId,scope.branchId) as any[];
+  const sp=await searchParams;
+  const {logs,actions,total,page,perPage,totalPages}=await loadAudit(await cookies(),sp);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -110,4 +97,11 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       </div>
     </div>
   );
+}
+
+async function loadAudit(cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get('repaid_branch')?.value);if(!state.session||!['owner','admin'].includes(state.session.user.role))notFound();const {database,schema}=await readyApplicationPostgres();return new PostgresOfficePages(database,schema).audit(token,state.scope?.branchId??null,sp);}
+
+// Historical audit rows include company-wide configuration and predate reliable source scope.
+
 }

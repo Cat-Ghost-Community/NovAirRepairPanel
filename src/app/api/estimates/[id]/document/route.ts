@@ -1,45 +1,30 @@
+
+import {PostgresEstimates} from "@/lib/db/pg-estimates";
+import {postgresFinancialRequest} from "@/lib/db/pg-financial-http";
+import {postgresFailure} from "@/lib/db/pg-http";
+import {postgresRelation} from "@/lib/db/postgres-auth";
+import {currentPrintSettings} from "@/lib/print-settings-server";
 import { NextRequest } from "next/server";
-import { getDb } from "@/lib/db/schema";
-import { requireSession, requirePerm, fail } from "@/lib/api";
-import { getSetting as rawGetSetting } from "@/lib/repair";
+
 import { escapeHtml } from "@/lib/html";
-import { requireRepairAccess } from "@/lib/repair-access";
+
 import { fmtMoney, fmtDate, fmtDateTime, toFaDigits } from "@/lib/format";
 import {PRINT_FONT_ROOT} from '@/lib/network-policy';
 import {documentPrintCss} from '@/lib/print-settings';
-import {readPrintSettings} from '@/lib/print-settings-server';
+
 import {customerDisplayName} from '@/lib/customer-identity';
-import {assertBranchResource} from '@/lib/branch-access';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const session = requireSession(req);
-    requirePerm(session, "estimates.view");
-    const { id } = await params;
-    const db = getDb();
-    const documentSettings=readPrintSettings(db);
-    const e = db
-      .prepare(
-        `SELECT e.*, c.first_name, c.last_name, c.salutation, c.company, c.mobile, d.brand, d.model, t.number ticket_number
-         FROM estimates e JOIN customers c ON c.id = e.customer_id
-         LEFT JOIN devices d ON d.id = e.device_id LEFT JOIN repair_tickets t ON t.id = e.ticket_id
-         WHERE e.id = ?`
-      )
-      .get(Number(id)) as any;
-    if (!e) return new Response("یافت نشد", { status: 404 });
-    if (e.ticket_id) requireRepairAccess(session, Number(e.ticket_id), req.cookies.get("repaid_branch")?.value);
-    else assertBranchResource(db,session,req.cookies.get('repaid_branch')?.value,'customer',e.customer_id);
+    const {id}=await params,data=await loadDocument(req,id);if(data instanceof Response)return data;
+    const {e,items,documentSettings,shop,origin}=data,money=(value:Parameters<typeof fmtMoney>[0])=>fmtMoney(value,data.currencyUnit);
     const customerName=escapeHtml(customerDisplayName(e));
     for (const key of Object.keys(e)) if (typeof e[key] === "string") e[key] = escapeHtml(e[key]);
     if (e.signature_data && !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(e.signature_data)) e.signature_data = null;
-    const items = db.prepare("SELECT * FROM estimate_items WHERE estimate_id = ? ORDER BY id").all(Number(id)) as any[];
-    const shop = escapeHtml(rawGetSetting("business_name", "تعمیرگاه"));
-    const requestOrigin=new URL(req.nextUrl.origin),host=req.headers.get('host');if(host)requestOrigin.host=host;
-    const origin = escapeHtml(new URL(rawGetSetting('public_base_url')||process.env.APP_ORIGIN||requestOrigin.origin).origin);
 
     const rows = items
       .map(
-        (i) => `<tr><td>${escapeHtml(i.name)}</td><td class="num">${toFaDigits(String(i.qty))}</td><td class="num">${fmtMoney(i.unit_price)}</td><td class="num">${fmtMoney(i.total)}</td></tr>`
+        (i) => `<tr><td>${escapeHtml(i.name)}</td><td class="num">${toFaDigits(String(i.qty))}</td><td class="num">${money(i.unit_price)}</td><td class="num">${money(i.total)}</td></tr>`
       )
       .join("");
 
@@ -97,10 +82,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 <table><thead><tr><th>شرح</th><th style="width:60px">تعداد</th><th style="width:130px">قیمت واحد</th><th style="width:130px">جمع کل</th></tr></thead>
 <tbody>${rows}</tbody></table>
 <div class="totals">
-  <div><span>جمع کل اقلام</span><span class="num">${fmtMoney(e.subtotal)}</span></div>
-  ${e.discount > 0 ? `<div><span>تخفیف</span><span class="num">−${fmtMoney(e.discount)}</span></div>` : ""}
-  <div><span>مالیات و عوارض</span><span class="num">${fmtMoney(e.tax)}</span></div>
-  <div class="grand"><span>مبلغ قابل پرداخت</span><span class="num">${fmtMoney(e.total)}</span></div>
+  <div><span>جمع کل اقلام</span><span class="num">${money(e.subtotal)}</span></div>
+  ${e.discount > 0 ? `<div><span>تخفیف</span><span class="num">−${money(e.discount)}</span></div>` : ""}
+  <div><span>مالیات و عوارض</span><span class="num">${money(e.tax)}</span></div>
+  <div class="grand"><span>مبلغ قابل پرداخت</span><span class="num">${money(e.total)}</span></div>
 </div>
 ${(e.notes || e.terms) ? `<p class="muted" style="margin-top:18px;line-height:2">${e.notes ?? ""} ${e.terms ?? ""}</p>` : ""}
 ${e.signature_data ? `
@@ -130,6 +115,11 @@ ${documentSettings.print_footer?`<footer class="document-footer">${escapeHtml(do
 </body></html>`;
     return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control":"private, no-store" } });
   } catch (e) {
-    return fail(e);
+    return (postgresFailure(e));
   }
+}
+
+async function loadDocument(req:NextRequest,id:string){
+ {const ctx=await postgresFinancialRequest(req,"estimates.view"),bundle=await new PostgresEstimates(ctx.database,ctx.schema).detail(ctx.token,ctx.branchId,Number(id)),settings=Object.fromEntries((await ctx.database.query(`SELECT key,value FROM ${postgresRelation(ctx.schema,"settings")} WHERE key IN ('business_name','public_base_url','currency_unit')`)).rows.map(row=>[String(row.key),String(row.value??"")]));return {...bundle,documentSettings:await currentPrintSettings(),shop:escapeHtml(settings.business_name||"تعمیرگاه"),origin:escapeHtml(new URL(settings.public_base_url||process.env.APP_ORIGIN||req.nextUrl.origin).origin),currencyUnit:settings.currency_unit==="rial"?"rial" as const:"toman" as const};}
+
 }

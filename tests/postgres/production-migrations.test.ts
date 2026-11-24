@@ -22,7 +22,7 @@ async function seed(schema:string){
 
 it('creates the canonical PostgreSQL schema with native exact types, constraints, views and immutable migration history',async()=>{
  const schema=namespace(),result=await applyPostgresMigrations(db,schema);assert.deepEqual(result.applied,Array.from({length:POSTGRES_SCHEMA_VERSION},(_,i)=>i+1));assert.equal(result.coverage.baseline_tables,110);assert.equal(result.coverage.read_views,10);
- const tables=await db.query('SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_type=$2',[schema,'BASE TABLE']);assert.equal(tables.rowCount,121);
+ const tables=await db.query('SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_type=$2',[schema,'BASE TABLE']);assert.equal(tables.rowCount,141);assert.ok(tables.rows.some(row=>row.table_name==='pg_repair_delivery_commands'));assert.ok(tables.rows.some(row=>row.table_name==='pg_service_credit_commands'));assert.ok(tables.rows.some(row=>row.table_name==='pg_recovery_jobs'));assert.ok(tables.rows.some(row=>row.table_name==='pg_return_commands'));assert.ok(tables.rows.some(row=>row.table_name==='pg_refund_bank_links'));assert.ok(tables.rows.some(row=>row.table_name==='pg_accounting_event_claims'));
  const frozen=JSON.parse(readFileSync('tests/fixtures/postgres-m8-checksums.json','utf8')) as {checksums:string[]};assert.equal(frozen.checksums.length,8);
  assert.deepEqual((await db.query(`SELECT checksum FROM ${table(schema,'_repaid_migrations')} WHERE version<=8 ORDER BY version`)).rows.map(row=>String(row.checksum)),frozen.checksums,'Previously verified migration1–8 identities must remain unchanged');
  const columns=(await db.query(`SELECT data_type FROM information_schema.columns WHERE table_schema=$1 AND table_name='accounting_lines' AND column_name='debit'`,[schema])).rows;assert.equal(columns[0].data_type,'bigint');
@@ -79,7 +79,8 @@ it('preserves branch ownership, audit history, foreign keys and rejects unported
  await db.query(`INSERT INTO ${table(schema,'audit_logs')}(user_id,branch_id,action,entity,entity_id) VALUES(9001,9,'create','customer',1)`);
  await assert.rejects(db.query(`DELETE FROM ${table(schema,'audit_logs')}`),code('23514'));
  await assert.rejects(db.query(`INSERT INTO ${table(schema,'invoices')} DEFAULT VALUES`),code('23514'));
- await assert.rejects(db.query(`INSERT INTO ${table(schema,'payroll_runs')} DEFAULT VALUES`),code('55000'));
+ await assert.rejects(db.query(`INSERT INTO ${table(schema,'payroll_runs')} DEFAULT VALUES`),code('23514'));
+ await assert.rejects(db.query(`INSERT INTO ${table(schema,'backup_preparations')} DEFAULT VALUES`),code('55000'));
  assert.equal((await db.query(`SELECT COUNT(*)::int count FROM ${table(schema,'invoices')}`)).rows[0].count,0);
  assert.ok(productionSchemaCoverage().fenced_tables.includes('payments'));
 });

@@ -25,12 +25,15 @@ function initialize(options){
  if(url.protocol!=='https:'||url.pathname!=='/'||url.username||url.password||url.search||url.hash)throw Error('Canonical HTTPS origin required');
  for(const folder of [data,backups])if(!/^\/[a-zA-Z0-9_./-]+$/.test(folder)||folder.split('/').some(v=>v==='..'))throw Error('Unsafe persistent path');
  const appExists=ordinaryEntry(app),backupExists=ordinaryEntry(backup);
- if((!appExists||!backupExists)&&(!freshDataDirectory(data)||!emptyDirectory(backups)||(!appExists&&backupExists)))throw Error('Missing deployment secrets require recovery of original files; automatic key replacement refused');
- if(fs.existsSync(app)){const current=readEnvironment(app);if(!/^[a-f0-9]{64}$/i.test(current.REPAID_ENCRYPTION_KEY??'')||current.REPAID_DATA_DIR!==data||current.REPAID_DATABASE_ENGINE!=='sqlite'||current.WEB_CONCURRENCY!=='1'||current.APP_ORIGIN!==url.origin)throw Error('Existing key/storage/origin configuration must be reviewed; no overwrite performed');}
- else atomic(app,[`NODE_ENV=production`,`TZ=Asia/Tehran`,`APP_ORIGIN=${url.origin}`,`HOSTNAME=127.0.0.1`,`WEB_CONCURRENCY=1`,`REPAID_DATABASE_ENGINE=sqlite`,`REPAID_DEMO_MODE=0`,`REPAID_COOKIE_SECURE=1`,`REPAID_TRUST_PROXY=1`,`REPAID_ENCRYPTION_KEY=${crypto.randomBytes(32).toString('hex')}`,`REPAID_DATA_DIR=${data}`,`REPAID_ATTACHMENT_STORAGE=filesystem`,`REPAID_OBJECT_DIR=${data}/objects`,`REPAID_OBJECT_MIN_FREE_BYTES=5368709120`,`REPAID_BACKUP_WORK_DIR=${data}/backup-work`,`REPAID_BACKUP_MIN_FREE_BYTES=5368709120`,``].join('\n'),gid);
- if(fs.existsSync(backup)){const current=readEnvironment(backup);if(!/^[a-f0-9]{64}$/i.test(current.REPAID_BACKUP_KEY??'')||current.REPAID_BACKUP_DIR!==backups||current.REPAID_BACKUP_WORK_DIR!==data+'/backup-work')throw Error('Existing backup configuration invalid; refusing rotation');}
- else atomic(backup,[`REPAID_BACKUP_KEY=${crypto.randomBytes(32).toString('hex')}`,`REPAID_BACKUP_DIR=${backups}`,`REPAID_BACKUP_WORK_DIR=${data}/backup-work`,`REPAID_BACKUP_MAX_AGE_SECONDS=7200`,``].join('\n'),gid);
- return {configured:true,existing_keys_preserved:true};
+ const retained=appExists?readEnvironment(app):null;
+ if(retained?.REPAID_DATABASE_ENGINE==='postgres'){
+  if(!backupExists)throw Error('Missing PostgreSQL deployment secrets require original custody files');
+  const current=retained,recovery=readEnvironment(backup);let connection;try{connection=new URL(current.REPAID_PG_URL);}catch{throw Error('Original PostgreSQL connection required');}
+  let recorded=false;const active=path.join(path.dirname(app),'postgres-active.json');if(ordinaryEntry(active)){const state=require('./postgres-state.cjs'),plan=state.read(path.join(path.dirname(app),'postgres-installation.json'));if(plan.data!==data||plan.backups!==backups)throw Error('Promoted storage differs from original installation');require('./postgres-promotion-state.cjs').source(plan,path.dirname(app));recorded=true;}
+  if(!/^[a-f0-9]{64}$/i.test(current.REPAID_ENCRYPTION_KEY??'')||current.REPAID_DATA_DIR!==data||current.WEB_CONCURRENCY!=='1'||current.APP_ORIGIN!==url.origin||current.REPAID_PG_SCHEMA!=='repaid'||connection.protocol!=='postgresql:'||connection.hostname!=='127.0.0.1'||connection.search||connection.hash||!/^repaid_web_[a-f0-9]{24}$/.test(connection.username)||(!recorded&&!/^\/repaid_live_[a-f0-9]{24}$/.test(connection.pathname))||current.REPAID_PG_ALLOW_LOCAL_PLAINTEXT!=='1'||recovery.REPAID_BACKUP_DIR!==backups||recovery.REPAID_BACKUP_WORK_DIR!==data+'/backup-work'||recovery.REPAID_PG_RECOVERY_STATE!==data+'/postgres-recovery'||recovery.REPAID_PG_RECOVERY_RESTORE_DIR!==data+'/postgres-restores')throw Error('Original PostgreSQL key, connection and recovery ownership must be preserved');
+  return {configured:true,engine:'postgres',existing_keys_preserved:true};
+ }
+ throw Error('Original PostgreSQL installation and custody files required; automatic replacement refused');
 }
 function hostReserved(host,files){
  const wanted=host.toLowerCase();
@@ -44,6 +47,13 @@ function changeOrigin(filename,origin,gid){
  for(const key of new Set([...Object.keys(before),...Object.keys(parsed)]))if(key!=='APP_ORIGIN'&&before[key]!==parsed[key])throw Error('Unrelated configuration changed');
  atomic(filename,updated,gid);return {origin_updated:true,keys_preserved:true};
 }
+function validateEdit(app,backup,oldApp,oldBackup,data,backups,origin,gid){
+  const currentApp=readEnvironment(app),currentBackup=readEnvironment(backup);
+  const originalApp=readEnvironment(oldApp);
+  for(const key of ['REPAID_DATABASE_ENGINE','REPAID_PG_URL','REPAID_PG_SCHEMA','REPAID_PG_ALLOW_LOCAL_PLAINTEXT','REPAID_PG_CA_FILE'])if(currentApp[key]!==originalApp[key])throw Error('Database ownership or transport changes require a reviewed migration');
+  if(currentApp.REPAID_ENCRYPTION_KEY!==readEnvironment(oldApp).REPAID_ENCRYPTION_KEY||currentBackup.REPAID_BACKUP_KEY!==readEnvironment(oldBackup).REPAID_BACKUP_KEY)throw Error('Key rotation refused');
+  return initialize({app,backup,data,backups,origin,gid:Number(gid)});
+}
 function main(){
  if(process.getuid?.()!==0)throw Error('Host configuration requires root');
  const [action,...args]=process.argv.slice(2);
@@ -54,13 +64,8 @@ function main(){
   for(const directory of ['/etc/nginx/sites-enabled','/etc/nginx/conf.d'])if(fs.existsSync(directory))for(const entry of fs.readdirSync(directory)){const file=path.join(directory,entry),real=fs.realpathSync(file);if(real!==own&&fs.statSync(file).isFile())files.push(file);}
   if(hostReserved(args[0],files))throw Error('Hostname belongs to another enabled site');return {host_available:true};
  }
- if(action==='validate-edit'){
-  const[app,backup,oldApp,oldBackup,data,backups,origin,gid]=args;
-  const currentApp=readEnvironment(app),currentBackup=readEnvironment(backup);
-  if(currentApp.REPAID_ENCRYPTION_KEY!==readEnvironment(oldApp).REPAID_ENCRYPTION_KEY||currentBackup.REPAID_BACKUP_KEY!==readEnvironment(oldBackup).REPAID_BACKUP_KEY)throw Error('Key rotation refused');
-  return initialize({app,backup,data,backups,origin,gid:Number(gid)});
- }
+ if(action==='validate-edit'){const[app,backup,oldApp,oldBackup,data,backups,origin,gid]=args;return validateEdit(app,backup,oldApp,oldBackup,data,backups,origin,Number(gid));}
  throw Error('Unknown host action');
 }
-module.exports={initialize,readEnvironment,hostReserved,changeOrigin};
+module.exports={initialize,readEnvironment,hostReserved,changeOrigin,validateEdit,atomic};
 if(require.main===module)try{console.log(JSON.stringify(main()));}catch{console.error('Host configuration rejected; existing secrets were not replaced.');process.exitCode=1;}

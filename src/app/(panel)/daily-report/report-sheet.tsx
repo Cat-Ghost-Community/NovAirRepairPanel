@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import {postFinancial} from '@/lib/financial-client';
 import { useToast } from "@/components/ui";
 import { SignaturePad, SignatureView } from "@/components/signature-pad";
 import { TimePicker } from "@/components/time-picker";
@@ -11,26 +12,8 @@ import { MoodPicker } from "./calendar-view";
 import {ReportHistory} from './report-history';
 import type { DayActivity } from "@/lib/daily-report-shared";
 
-export type DailyReport = {
-  id: number;
-  user_id?:number;
-  report_date: string;
-  summary: string;
-  achievements: string;
-  blockers: string;
-  tomorrow: string;
-  mood: number;
-  worked_minutes: number;
-  ticket_count: number;
-  tickets_json: string;
-  shift_start: string;
-  shift_end: string;
-  signature_data: string | null;
-  status: string;
-  submitted_at: string | null;
-  updated_at?: string;
-  revision?: number;
-};
+import type {DailyReport} from '@/lib/daily-report-shared';
+export type {DailyReport} from '@/lib/daily-report-shared';
 
 const fmtHM = (m: number) => {
   const h = Math.floor(m / 60);
@@ -217,19 +200,13 @@ export function ReportSheet({
     if(busy||readOnly)return;
     setBusy(true);
     try {
-      const res = await fetch("/api/daily-reports", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      await postFinancial('/api/daily-reports',{
           ...form,
           report_date: report?.report_date ?? iso,
           signature_data: correcting?sig:report?.signature_data ? undefined : sig,
           revision:report?.revision??0,resign:correcting,correction_reason:correctionReason,
           status,
-        }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? "ذخیره ناموفق بود");
       toast(status === "submitted" ? "گزارش روز ثبت شد ✅" : "پیش‌نویس ذخیره شد");
       onSaved();
     } catch (e: any) {

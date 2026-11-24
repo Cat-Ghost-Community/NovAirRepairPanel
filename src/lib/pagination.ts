@@ -14,9 +14,6 @@ export function pageParams(sp: URLSearchParams, defaultPerPage = PER_PAGE) {
 }
 
 /** متادیتای صفحه‌بندی برای پاسخ */
-export function pageMeta(page: number, perPage: number, total: number) {
-  return { page, perPage, total, totalPages: Math.max(1, Math.ceil(total / perPage)) };
-}
 
 type SearchLike = URLSearchParams | Record<string, string | string[] | undefined>;
 
@@ -43,9 +40,6 @@ export function resolvePaging(sp: SearchLike, total: number, defaultPerPage = PE
   return { page, perPage, offset: (page - 1) * perPage, totalPages, total };
 }
 
-/** شمارش کل یک کوئری — شکل SQL باید بدون ORDER BY/LIMIT باشد */
-export function countOf(db: any, sql: string, params: any[] = []): number {
-  const countSql = `SELECT COUNT(*) c FROM (${sql})`;
-  return Number(db.prepare(countSql).get(...params)?.c ?? 0);
+export function pageMeta(page: number, perPage: number, total: number) {
+  return { page, perPage, total, totalPages: Math.max(1, Math.ceil(total / perPage)) };
 }
-

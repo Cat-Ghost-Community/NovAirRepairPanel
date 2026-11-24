@@ -22,13 +22,6 @@ export function jWeekdayIndexOfMonthStart(jy: number, jm: number): number {
   return (jsDay + 1) % 7;
 }
 
-/** ایندکس روز هفته یک روز مشخص جلالی */
-export function jWeekdayIndex(jy: number, jm: number, jd: number): number {
-  const g = toGregorian(jy, jm, jd);
-  const d = new Date(Date.UTC(g.gy, g.gm - 1, g.gd));
-  return (d.getUTCDay() + 1) % 7;
-}
-
 /** امروز به شمسی */
 export function todayJ(): { jy: number; jm: number; jd: number } {
   const now = new Date();

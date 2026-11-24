@@ -2,8 +2,9 @@
 
 import { useToast } from "@/components/ui";
 
-export function EstimateActions({ estimateId, status, token }: { estimateId: number; status: string; token: string }) {
+export function EstimateActions({ status, token }: { estimateId: number; status: string; token: string|null }) {
   const toast = useToast();
+  if(!token||!['sent','viewed','approved','rejected'].includes(status))return null;
   return (
     <button
       className="btn-secondary btn-sm"

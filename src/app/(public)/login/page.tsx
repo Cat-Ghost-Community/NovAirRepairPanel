@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { sessionCookie, getSessionByToken } from "@/lib/auth";
+import { sessionCookie } from "@/lib/auth";
 import { authenticate } from "@/lib/login";
 import { HttpError } from "@/lib/api";
 import { cookies } from "next/headers";
@@ -23,16 +23,16 @@ async function login(formData: FormData) {
     redirect(`/login?error=${error.status === 429 ? "rate" : "1"}&email=${encodeURIComponent(email)}`);
   }
   cookieStore.set(sessionCookie(token));
-  redirect(postgresIntegration()?'/customers':'/');
+  redirect(('/customers'));
 }
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; email?: string }> }) {
   const params = await searchParams;
   // توکن کهنه/نامعتبر این‌جا به فرم ورود می‌رسد (بدون حلقه)؛ نشست معتبر مستقیم به خانه می‌رود
   const token=(await cookies()).get('repaid_session')?.value;
-  const pg=postgresIntegration(),application=pg?await readyApplicationPostgres():null;
-  const current=application?await getPostgresSessionByToken(application.database,application.schema,token):getSessionByToken(token);
-  if (current) redirect(pg?'/customers':'/');
+  const pg=postgresIntegration(),application=(await readyApplicationPostgres());
+  const current=(await getPostgresSessionByToken(application.database,application.schema,token));
+  if (current) redirect(('/customers'));
   return (
     <div className="flex min-h-dvh items-center justify-center bg-zinc-100 dark:bg-zinc-950 p-4">
       <div className="w-full max-w-sm">

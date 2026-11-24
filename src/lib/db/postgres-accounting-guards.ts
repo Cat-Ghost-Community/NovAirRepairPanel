@@ -77,8 +77,10 @@ export async function installPostgresFinancialEventGuards(db:PostgresDatabase,sc
  });
 }
 export async function verifyPostgresFinancialEventGuards(db:PostgresDatabase,schema:string){
- const d=definition(schema),rows=(await db.query(`SELECT p.proname,p.prosrc,p.prosecdef,p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname=ANY($2::text[])`,[schema,Object.keys(d.functions)])).rows;
+ const forward=Number((await db.query(`SELECT COALESCE(max(version),0) version FROM ${postgresRelation(schema,'_repaid_migrations')}`)).rows[0].version)>=43?(await import('./pg-refund-bank-guards')).postgresRefundBankForwardBodies(schema):null;
+ const d=definition(schema);if(forward){d.functions.pg_financial_review_insert=forward.pg_financial_review_insert;d.functions.pg_period_close_guard=forward.pg_period_close_guard;}const rows=(await db.query(`SELECT p.proname,p.prosrc,p.prosecdef,p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname=ANY($2::text[])`,[schema,Object.keys(d.functions)])).rows;
  for(const [name,body] of Object.entries(d.functions)){const row=rows.find(r=>r.proname===name);if(!row||row.prosrc!==body||row.prosecdef||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('PostgreSQL financial source guard missing or changed');}
  return {verified:true,definition_sha256:d.hash};
 }
 export function postgresFinancialEventGuardChecksum(){return definition('repaid').hash;}
+export function postgresOriginalFinancialGuardBodies(schema:string){return definition(schema).functions;}

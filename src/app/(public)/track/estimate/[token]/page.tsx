@@ -1,31 +1,21 @@
+
+import {readyApplicationPostgres} from "@/lib/db/pg-application";
+import {PostgresEstimates} from "@/lib/db/pg-estimates";
+
 import { SignatureView } from "@/components/signature-pad";
 import { notFound } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, fmtDate, fmtDateTime } from "@/lib/format";
 import { TrackActions } from "../../[token]/track-actions";
-import {managedCase,assertManagedCustomerResponse} from '@/lib/managed-repair';
+
 import {customerDisplayName} from '@/lib/customer-identity';
-import {HttpError} from '@/lib/api';
 
 export const dynamic = "force-dynamic";
 
 export default async function TrackEstimatePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const db = getDb();
-  const e = db
-    .prepare(
-      `SELECT e.*, c.first_name, c.last_name, c.salutation, d.brand, d.model, t.number ticket_number
-       FROM estimates e
-       JOIN customers c ON c.id = e.customer_id
-       LEFT JOIN devices d ON d.id = e.device_id
-       LEFT JOIN repair_tickets t ON t.id = e.ticket_id
-       WHERE e.public_token = ?`
-    )
-    .get(token) as any;
-  if (!e) notFound();
-  if(managedCase(db,Number(e.ticket_id))){if(e.status==='draft')notFound();if(['sent','viewed'].includes(e.status))try{assertManagedCustomerResponse(db,e);}catch(error){if(error instanceof HttpError)notFound();throw error;}}
-  const items = db.prepare("SELECT * FROM estimate_items WHERE estimate_id = ? ORDER BY id").all(e.id) as any[];
-  const shop = (db.prepare("SELECT value FROM settings WHERE key = 'business_name'").get() as any)?.value ?? "تعمیرگاه الکترونیک ریپرد";
+  const data=(await (async()=>{const app=await readyApplicationPostgres();return new PostgresEstimates(app.database,app.schema).publicDetail(token);})());
+  if(!data)notFound();const {e,items,shop}=data,money=(value:Parameters<typeof fmtMoney>[0])=>fmtMoney(value,data.currencyUnit);
 
   if (e.status !== "sent" && e.status !== "viewed") {
     return (
@@ -59,15 +49,15 @@ export default async function TrackEstimatePage({ params }: { params: Promise<{ 
           {items.map((i) => (
             <div key={i.id} className="flex justify-between py-2 text-sm">
               <span>{i.name}</span>
-              <span>{fmtMoney(i.total)}</span>
+              <span>{money(i.total)}</span>
             </div>
           ))}
         </div>
         <div className="flex justify-between pt-2 mt-1 border-t border-zinc-200 dark:border-zinc-800 font-bold">
-          <span>جمع با احتساب مالیات</span><span>{fmtMoney(e.total)}</span>
+          <span>جمع با احتساب مالیات</span><span>{money(e.total)}</span>
         </div>
         <p className="mt-3 text-xs text-zinc-400">{e.notes} {e.terms} اعتبار تا {e.valid_until ? fmtDate(String(e.valid_until)) : "—"}.</p>
-        <TrackActions estimateToken={e.public_token} customerName={`${e.first_name} ${e.last_name ?? ""}`.trim()} total={e.total} validUntil={e.valid_until} />
+        <TrackActions estimateToken={e.public_token} customerName={customerDisplayName(e)} total={e.total} validUntil={e.valid_until} currencyUnit={data.currencyUnit}/>
       </div>
     </div>
   );

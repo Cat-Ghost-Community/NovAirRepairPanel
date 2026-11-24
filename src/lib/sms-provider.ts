@@ -1,14 +1,14 @@
-import type {DatabaseSync} from 'node:sqlite';
 import {assertOutboundUrl} from './outbound';
 import {decryptCredential} from './secrets';
 import {smsMobile,type SmsParameters} from './sms-shared';
 type Row=Record<string,unknown>;
 export type SmsResult={ok:boolean;uncertain?:boolean;error?:string;messageId?:string;packId?:string};
-export function smsSetting(db:DatabaseSync,key:string){return String(db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value??'');}
-function credential(db:DatabaseSync){const stored=smsSetting(db,'sms_api_key');return stored.startsWith('v2.')?decryptCredential(stored):stored;}
+
+export type SmsSettingsReader=(key:string)=>string;
+function credential(settings:SmsSettingsReader){const stored=settings('sms_api_key');return stored.startsWith('v2.')?decryptCredential(stored):stored;}
 export class SmsGatewayError extends Error{constructor(message:string,public uncertain=false){super(message);}}
-export async function smsIrRequest(db:DatabaseSync,path:string,body?:unknown):Promise<Row>{
- let key:string;try{key=credential(db);}catch{throw new SmsGatewayError('کلید درگاه قابل بازیابی نیست؛ تنظیم رمزگذاری را بررسی کنید.');}if(!key)throw new SmsGatewayError('کلید API پیامک ثبت نشده است.');
+export async function smsIrRequestWithSettings(settings:SmsSettingsReader,path:string,body?:unknown):Promise<Row>{
+ let key:string;try{key=credential(settings);}catch{throw new SmsGatewayError('کلید درگاه قابل بازیابی نیست؛ تنظیم رمزگذاری را بررسی کنید.');}if(!key)throw new SmsGatewayError('کلید API پیامک ثبت نشده است.');
  const target=assertOutboundUrl('https://api.sms.ir/v1/'+path);
  let response:Response,result:Row;
  try{response=await fetch(target,{method:body===undefined?'GET':'POST',redirect:'error',headers:{'X-API-KEY':key,Accept:'application/json','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(10000)});
@@ -19,28 +19,28 @@ export async function smsIrRequest(db:DatabaseSync,path:string,body?:unknown):Pr
  if(result.status!==1)throw new SmsGatewayError('درگاه درخواست را نپذیرفت؛ کد '+result.status+'.');
  return result;
 }
-export async function sendSms(db:DatabaseSync,msg:Row):Promise<SmsResult>{
- const provider=String(msg.provider||smsSetting(db,'sms_provider')),mobile=smsMobile(msg.recipient??db.prepare('SELECT mobile FROM customers WHERE id=?').get(Number(msg.customer_id))?.mobile);
+export async function sendSmsWithSettings(settings:SmsSettingsReader,msg:Row):Promise<SmsResult>{
+ const provider=String(msg.provider||settings('sms_provider')),mobile=smsMobile(msg.recipient);
  if(!mobile)return {ok:false,error:'شماره موبایل معتبر مشتری ثبت نشده است.'};
  if(!String(msg.body??'').trim())return {ok:false,error:'متن پیام خالی است.'};
  if(!provider||provider==='none')return {ok:false,error:'درگاه پیامک تنظیم نشده است.'};
  let networkStarted=false;
  try{
-  const sender=smsSetting(db,'sms_sender'),payload=msg.payload_json?JSON.parse(String(msg.payload_json)) as {mode:string;templateId:number;parameters:SmsParameters}:null;
+  const sender=settings('sms_sender'),payload=msg.payload_json?JSON.parse(String(msg.payload_json)) as {mode:string;templateId:number;parameters:SmsParameters}:null;
   if(provider==='smsir'){
    if(payload?.mode!=='verify'&&(!/^\d+$/.test(sender)||!Number.isSafeInteger(Number(sender))||Number(sender)<=0))return {ok:false,error:'شماره خط sms.ir معتبر نیست.'};
-   networkStarted=true;const result=await smsIrRequest(db,payload?.mode==='verify'?'send/verify':'send/bulk',payload?.mode==='verify'?{mobile,templateId:payload.templateId,parameters:payload.parameters}:{lineNumber:Number(sender),messageText:String(msg.body),mobiles:[mobile]}),data=result.data as Row|undefined;
+   networkStarted=true;const result=await smsIrRequestWithSettings(settings,payload?.mode==='verify'?'send/verify':'send/bulk',payload?.mode==='verify'?{mobile,templateId:payload.templateId,parameters:payload.parameters}:{lineNumber:Number(sender),messageText:String(msg.body),mobiles:[mobile]}),data=result.data as Row|undefined;
    const id=payload?.mode==='verify'?data?.messageId:Array.isArray(data?.messageIds)?data.messageIds[0]:null;
    if(!id||!/^\d+$/.test(String(id)))return {ok:false,uncertain:true,error:'پذیرش گزارش شد ولی شناسهٔ پیام معتبر نیست؛ گزارش درگاه را بررسی کنید.'};
    return {ok:true,messageId:String(id),packId:data?.packId==null?undefined:String(data.packId)};
   }
   if(payload?.mode==='verify')return {ok:false,error:'این قالب به درگاه sms.ir نیاز دارد.'};
-  const apiKey=credential(db);if(!apiKey)return {ok:false,error:'کلید API ثبت نشده است.'};
+  const apiKey=credential(settings);if(!apiKey)return {ok:false,error:'کلید API ثبت نشده است.'};
   let url='',body:Record<string,string|boolean>|undefined;
   if(provider==='kavenegar')url=`https://api.kavenegar.com/v1/${encodeURIComponent(apiKey)}/sms/send.json?receptor=${encodeURIComponent(mobile)}&sender=${encodeURIComponent(sender)}&message=${encodeURIComponent(String(msg.body))}`;
   else if(provider==='melipayamak'){url='https://rest.payamak-panel.com/api/SendSMS/SendSMS';body={username:apiKey.split('|')[0]??'',password:apiKey.split('|')[1]??'',to:mobile,from:sender,text:String(msg.body)};}
   else if(provider==='ghasedak'){url='https://gateway.ghasedak.me/rest/api/v1/WebService/SendSingleSMS';body={receptor:mobile,lineNumber:sender,message:String(msg.body),clientReferenceId:String(msg.id),udh:true};}
-  else if(provider==='custom'){url=smsSetting(db,'sms_webhook_url');body={to:mobile,from:sender,text:String(msg.body)};}
+  else if(provider==='custom'){url=settings('sms_webhook_url');body={to:mobile,from:sender,text:String(msg.body)};}
   else return {ok:false,error:'درگاه ناشناخته است.'};
   const target=assertOutboundUrl(url);networkStarted=true;const response=await fetch(target,{redirect:'error',method:body?'POST':'GET',headers:{'Content-Type':provider==='melipayamak'?'application/x-www-form-urlencoded':'application/json',...(provider==='ghasedak'?{ApiKey:apiKey}:provider==='custom'?{Authorization:`Bearer ${apiKey}`}:{})},body:body?provider==='melipayamak'?new URLSearchParams(body as Record<string,string>).toString():JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});
   if(!response.ok)return {ok:false,uncertain:response.status>=500,error:'درگاه پاسخ '+response.status+' داد.'};

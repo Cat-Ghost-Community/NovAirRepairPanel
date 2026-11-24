@@ -20,7 +20,9 @@ before(async()=>{
  await db.query(`INSERT INTO ${t('notifications')}(id,user_id,title,read,branch_id) VALUES(202,2,'Legacy null',NULL,2),(401,4,'Invalid historical flag',2,1)`);
  const original=(await db.query(`SELECT * FROM ${t('notifications')} ORDER BY id`)).rows;
  await applyPostgresMigrations(db,schema);assert.equal((await verifyPostgresMigrations(db,schema)).verified,true);
- assert.deepEqual((await db.query(`SELECT * FROM ${t('notifications')} ORDER BY id`)).rows,original);
+ const retained=(await db.query(`SELECT * FROM ${t('notifications')} ORDER BY id`)).rows;
+ assert.deepEqual(retained.map(row=>Object.fromEntries(Object.keys(original[0]).map(key=>[key,row[key]]))),original);
+ assert(retained.every(row=>row.chat_message_id===null),'Upgrade must not invent historical chat-message links');
  for(const [token,id]of [[owner,1],[peer,2],[staff,3],[invalid,4]] as const)await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(token),id,new Date(Date.now()+3600000).toISOString()]);
 });
 after(async()=>{try{await db.query('DROP SCHEMA "'+schema+'" CASCADE');}finally{await other.close();await db.close();}});

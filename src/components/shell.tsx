@@ -108,7 +108,6 @@ export function Shell({
   perms,
   activeBranchId,
   canSwitchBranch,
-  integrationMode = false,
   children,
 }: {
   user: SessionUser;
@@ -116,7 +115,6 @@ export function Shell({
   perms: string[];
   activeBranchId: number | null;
   canSwitchBranch: boolean;
-  integrationMode?: boolean;
   children: React.ReactNode;
 }) {
   const toast=useToast();
@@ -167,15 +165,15 @@ export function Shell({
     const roleOk = (i: NavItem) => !i.roles || i.roles.includes(user.role);
     return NAV.map((g) => ({
       ...g,
-      items: g.items.map(i=>integrationMode&&i.href==='/settings'?{...i,href:'/settings/repair-workflow',label:'تنظیمات ارجاع'}:i).filter((i) => (!integrationMode||['/customers','/devices','/chat','/repairs','/repairs/completed','/repairs/assignment','/repairs/queue','/settings/repair-workflow','/appointments','/complaints'].includes(i.href)) && roleOk(i) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
+      items: g.items.filter((i) => roleOk(i) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
     })).filter((g) => g.items.length > 0);
-  }, [perms, navQuery, user.role,integrationMode]);
+  }, [perms, navQuery, user.role]);
 
-  const mobileNav = MOBILE_NAV.filter((i) => (!integrationMode||['/customers','/devices','/chat','/repairs','/repairs/queue','/appointments','/complaints'].includes(i.href)) && (!i.roles || i.roles.includes(user.role)) && (!i.perm || hasPerm(perms, i.perm)));
+  const mobileNav = MOBILE_NAV.filter((i) => (!i.roles || i.roles.includes(user.role)) && (!i.perm || hasPerm(perms, i.perm)));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!integrationMode && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen((v) => !v);
       }
@@ -183,7 +181,7 @@ export function Shell({
         setNotifOpen(false);
         setUserMenu(false);
       }
-      if (!integrationMode&&e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey && !e.altKey && hasPerm(perms, "repairs.create")) {
+      if (e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey && !e.altKey && hasPerm(perms, "repairs.create")) {
         const el = document.activeElement;
         if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
         e.preventDefault();
@@ -192,7 +190,7 @@ export function Shell({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [router, perms,integrationMode]);
+  }, [router, perms]);
 
   // بستن منوهای شناور با کلیک بیرون (قبلاً منوی کاربر فقط با خروج ماوس بسته می‌شد)
   useEffect(() => {
@@ -273,7 +271,7 @@ export function Shell({
       alive = false;
       clearInterval(iv);window.removeEventListener('repaid:notifications',load);
     };
-  }, [perms,integrationMode]);
+  }, [perms]);
 
   const active = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
@@ -374,7 +372,7 @@ export function Shell({
           <button ref={menuButtonRef} className="btn-ghost btn-sm btn-icon lg:hidden" onClick={() => setSidebarOpen(true)} aria-label="باز کردن منو" aria-controls="mobile-navigation" aria-expanded={sidebarOpen}><Icon name="menu" size={18} /></button>
           <button
             ref={searchButtonRef}
-            disabled={integrationMode}
+
             onClick={() => setSearchOpen(true)}
             aria-label="جستجو"
             className="flex h-9 min-w-9 max-w-[9rem] flex-1 items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-400 hover:border-zinc-300 md:max-w-[13rem] xl:max-w-md dark:border-zinc-800 dark:bg-zinc-800/50 dark:hover:border-zinc-700"
@@ -387,7 +385,7 @@ export function Shell({
           {!online && <span className="badge-red">آفلاین — تغییرات ممکن است ذخیره نشوند</span>}
 
           <div className="mr-auto flex items-center gap-1.5">
-            {!integrationMode&&hasPerm(perms, "repairs.create") && (
+            {hasPerm(perms, "repairs.create") && (
               <Link href="/repairs/new" className="btn-primary btn-sm hidden sm:inline-flex">+ پذیرش جدید</Link>
             )}
 
@@ -434,7 +432,7 @@ export function Shell({
                         onClick={async () => {
                           if(!n.read&&!await markNotification({action:'mark_read',id:n.id}))return;
                           setNotifOpen(false);
-                          if(n.link){if(!integrationMode||/^\/(customers|devices|chat|repairs|appointments|complaints)(\/|\?|$)/.test(n.link)||n.link==='/')router.push(n.link);else toast('صفحهٔ مرتبط هنوز به PostgreSQL منتقل نشده است.','error');}
+                          if(n.link)router.push(n.link);
                         }}
                         className={`block w-full border-b border-zinc-100 px-3 py-2.5 text-right hover:bg-zinc-50 dark:border-zinc-800/60 dark:hover:bg-zinc-800/50 ${n.read ? "opacity-60" : ""}`}
                       >
@@ -468,9 +466,9 @@ export function Shell({
                     </div>
                   </div>
                   {hasPerm(perms, "settings.view") && (
-                    <Link href={integrationMode?'/settings/repair-workflow':'/settings'} className="menu-item"><Icon name="settings" size={15} /> {integrationMode?'تنظیمات ارجاع':'تنظیمات'}</Link>
+                    <Link href="/settings" className="menu-item"><Icon name="settings" size={15} /> تنظیمات</Link>
                   )}
-                  {!integrationMode&&hasPerm(perms, "team.view") && (
+                  {hasPerm(perms, "team.view") && (
                     <Link href="/team" className="menu-item"><Icon name="users" size={15} /> کارکنان و دسترسی‌ها</Link>
                   )}
                   <ChangePasswordModal onDone={() => setUserMenu(false)} />
@@ -522,25 +520,21 @@ export function Shell({
 function GlobalSearch({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    inputRef.current?.focus();
-  }, []);
-  useEffect(() => {
-    if (!q.trim()) { setResults(null); return; }
-    setLoading(true);
-    const t = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-        setResults(await res.json());
-      } catch {}
-      setLoading(false);
-    }, 200);
-    return () => clearTimeout(t);
-  }, [q]);
+  type Hit={id:number|string;title:string;subtitle?:string|null;href:string};
+  const [response,setResponse]=useState<{query:string;data:Record<string,Hit[]>;error:string}|null>(null),[retry,setRetry]=useState(0),term=q.trim();
+  const results=response?.query===term?response.data:null,error=response?.query===term?response.error:'',loading=!!term&&response?.query!==term,inputRef=useRef<HTMLInputElement>(null);
+  useEffect(()=>{inputRef.current?.focus();},[]);
+  useEffect(()=>{
+    if(!term)return;
+    const controller=new AbortController(),timer=setTimeout(()=>{void(async()=>{
+      try{const result=await fetch('/api/search?q='+encodeURIComponent(term),{signal:controller.signal,cache:'no-store'}),data:unknown=await result.json();
+        if(!result.ok)throw Error(data&&typeof data==='object'&&'error' in data&&typeof data.error==='string'?data.error:'جستجو انجام نشد؛ دوباره تلاش کنید.');
+        if(!data||typeof data!=='object'||Array.isArray(data)||Object.values(data).some(rows=>!Array.isArray(rows)||rows.some(item=>!item||typeof item!=='object'||!(typeof item.id==='string'||typeof item.id==='number'&&Number.isSafeInteger(item.id))||typeof item.title!=='string'||item.subtitle!=null&&typeof item.subtitle!=='string'||typeof item.href!=='string'||!item.href.startsWith('/')||item.href.startsWith('//')||item.href.includes('\\'))))throw Error('پاسخ جستجو معتبر نیست؛ دوباره تلاش کنید.');
+        if(!controller.signal.aborted)setResponse({query:term,data:data as Record<string,Hit[]>,error:''});
+      }catch(cause){if(!controller.signal.aborted)setResponse({query:term,data:{},error:cause instanceof Error?cause.message:'جستجو انجام نشد.'});}
+    })();},200);
+    return()=>{clearTimeout(timer);controller.abort();};
+  },[term,retry]);
 
   useEffect(() => {
     const fn = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -551,7 +545,7 @@ function GlobalSearch({ onClose }: { onClose: () => void }) {
   const go = (href: string) => { onClose(); router.push(href); };
 
   const groups = results
-    ? Object.entries(results as Record<string, any[]>).filter(([, items]) => items.length > 0)
+    ? Object.entries(results).filter(([, items]) => items.length > 0)
     : [];
 
   const ICONS: Record<string, string> = {
@@ -578,18 +572,19 @@ function GlobalSearch({ onClose }: { onClose: () => void }) {
           <kbd className="rounded border border-zinc-200 px-1.5 text-xs text-zinc-400 dark:border-zinc-700">Esc</kbd>
         </div>
         <div className="max-h-[60vh] overflow-y-auto p-2">
+          {error&&<div role="alert" className="p-3 text-sm text-red-600">{error}<button className="btn-secondary btn-sm mr-2" onClick={()=>{setResponse(null);setRetry(value=>value+1);}}>تلاش دوباره</button></div>}
           {!q.trim() && (
             <div className="px-3 py-8 text-center text-sm text-zinc-400">
               شماره تلفن، IMEI، سریال، شماره پذیرش، نام مشتری یا کد کالا را وارد کنید
             </div>
           )}
-          {q.trim() && groups.length === 0 && !loading && (
+          {q.trim() && groups.length === 0 && !loading && !error && (
             <div className="px-3 py-8 text-center text-sm text-zinc-400">نتیجه‌ای برای «{q}» یافت نشد</div>
           )}
           {groups.map(([group, items]) => (
             <div key={group} className="mb-2">
               <div className="menu-section">{LABELS[group] ?? group}</div>
-              {(items as any[]).slice(0, 6).map((item) => (
+              {items.slice(0, 6).map((item) => (
                 <button key={item.id} onClick={() => go(item.href)} className="menu-item">
                   <Icon name={ICONS[group] ?? "dot"} size={15} className="shrink-0 opacity-70" />
                   <span className="min-w-0">

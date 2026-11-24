@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, useToast } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { Select } from "@/components/select";
+import {postFinancial} from '@/lib/financial-client';
 import { parseMoneyInput, fmtMoney, fmtMoneyShort, moneyDisplayValue, toEnDigits, toFaDigits } from "@/lib/format";
 
 export type Tariff = {
@@ -98,13 +99,7 @@ export function TariffsClient({ canManage }: { canManage: boolean }) {
         warranty_days: num(form.warranty_days),
         notes: form.notes.trim(),
       };
-      const res = await fetch(form.id ? `/api/repair-tariffs/${form.id}` : "/api/repair-tariffs", {
-        method: form.id ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.error) throw new Error(data.error ?? "ذخیره نشد.");
+      await postFinancial(form.id?`/api/repair-tariffs/${form.id}`:'/api/repair-tariffs',payload,form.id?'PATCH':'POST');
       toast(form.id ? "تعرفه ویرایش شد" : "تعرفهٔ تازه ثبت شد");
       setForm({ ...EMPTY_FORM });
       setOpen(false);
@@ -117,14 +112,9 @@ export function TariffsClient({ canManage }: { canManage: boolean }) {
   };
 
   const toggleActive = async (t: Tariff) => {
-    const res = await fetch(`/api/repair-tariffs/${t.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_active: t.is_active ? 0 : 1 }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) {
-      toast(data.error ?? "تغییر وضعیت نشد.", "error");
+    try{await postFinancial(`/api/repair-tariffs/${t.id}`,{is_active:t.is_active?0:1},'PATCH');}
+    catch(error){
+      toast(error instanceof Error?error.message:'تغییر وضعیت نشد.', 'error');
       return;
     }
     toast(t.is_active ? "تعرفه غیرفعال شد" : "تعرفه فعال شد");
@@ -133,10 +123,9 @@ export function TariffsClient({ canManage }: { canManage: boolean }) {
 
   const remove = async (t: Tariff) => {
     if (!confirm(`تعرفهٔ «${t.title}» حذف شود؟ (سابقهٔ پذیرش‌های قبلی دست‌نخورده می‌ماند)`)) return;
-    const res = await fetch(`/api/repair-tariffs/${t.id}`, { method: "DELETE" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) {
-      toast(data.error ?? "حذف نشد.", "error");
+    try{await postFinancial(`/api/repair-tariffs/${t.id}`,{},'DELETE');}
+    catch(error){
+      toast(error instanceof Error?error.message:'حذف نشد.', 'error');
       return;
     }
     toast("تعرفه حذف شد");

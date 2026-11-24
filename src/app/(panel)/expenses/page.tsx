@@ -1,15 +1,16 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresFinancePages} from '@/lib/db/pg-finance-pages';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, fmtDate } from "@/lib/format";
 import { EmptyState } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { Pagination } from "@/components/pagination";
-import { countOf, resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { BRANCH_COOKIE, activeBranch, branchWhere } from "@/lib/branch";
-import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -19,35 +20,8 @@ const CATEGORY_ICONS: Record<string, string> = {
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePageAccess("/expenses");
-  const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "expenses.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-  let sql = `SELECT e.*, b.name branch_name, u.name user_name FROM expenses e
-       LEFT JOIN branches b ON b.id = e.branch_id LEFT JOIN users u ON u.id = e.user_id
-       WHERE 1=1`;
-  const params: any[] = [];
-  const bScope = branchWhere(activeBranch(session, cookieStore.get(BRANCH_COOKIE)?.value), "e");
-  if (bScope.sql !== "1=1") { sql += ` AND ${bScope.sql}`; params.push(...bScope.params); }
-  if (sp.category) { sql += " AND e.category = ?"; params.push(sp.category); }
-  if (sp.q) {
-    sql += " AND (e.vendor LIKE ? OR e.description LIKE ? OR e.category LIKE ?)";
-    const like = `%${sp.q}%`;
-    params.push(like, like, like);
-  }
-  const total = countOf(db, sql, params);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY e.date DESC, e.id DESC LIMIT ${perPage} OFFSET ${offset}`;
-  const expenses = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
-  const byCategory = db
-    .prepare(
-      `SELECT category, COALESCE(SUM(amount),0) total FROM expenses e
-       WHERE e.date >= date('now','start of month') AND ${bScope.sql} GROUP BY category ORDER BY total DESC`
-    )
-    .all(...bScope.params) as any[];
-  const monthTotal = byCategory.reduce((s: number, c: any) => s + c.total, 0);
+  const sp=await searchParams;
+  const {expenses,byCategory,monthTotal,total,page,perPage,totalPages}=await loadFinancePage(await cookies(),sp);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -103,4 +77,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
       )}
     </div>
   );
+}
+
+async function loadFinancePage(cookieStore:Awaited<ReturnType<typeof cookies>>,sp:Record<string,string|undefined>){
+ {const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get('repaid_branch')?.value),{database,schema}=await readyApplicationPostgres();return new PostgresFinancePages(database,schema).expenses(token,state.scope?.branchId??null,sp);}
+
 }

@@ -1,23 +1,22 @@
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresReportBuilder} from '@/lib/db/pg-report-builder';
+import type {Session} from '@/lib/auth';
 import { requirePageAccess } from "@/lib/page-access";
-import { getDb } from "@/lib/db/schema";
+
 import { ReportBuilderClient } from "./report-builder-client";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import {activeBranch,BRANCH_COOKIE} from "@/lib/branch";
-import {REPORT_SOURCE_PERMISSIONS} from "@/lib/report-access";
+
+import { BRANCH_COOKIE } from "@/lib/branch";
 
 export const dynamic = "force-dynamic";
 
 export default async function ReportBuilderPage() {
-  await requirePageAccess("/report-builder");
+  const pageSession=await requirePageAccess("/report-builder");
   const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "reports.view")) redirect("/");
-  const db = getDb();
-  const branch=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value).branchId;
-  const saved = (db.prepare("SELECT id, name, source, config FROM saved_reports WHERE (? IS NULL OR branch_id=?) ORDER BY id DESC LIMIT 50").all(branch,branch) as any[]).filter(row=>REPORT_SOURCE_PERMISSIONS[row.source] && canUser(session,REPORT_SOURCE_PERMISSIONS[row.source]));
+  const saved=await loadReports(cookieStore,pageSession);
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6 space-y-5">
       <div>
@@ -27,4 +26,9 @@ export default async function ReportBuilderPage() {
       <ReportBuilderClient saved={JSON.parse(JSON.stringify(saved))} />
     </div>
   );
+}
+
+async function loadReports(cookieStore:Awaited<ReturnType<typeof cookies>>,pageSession:Session){
+ {const app=await readyApplicationPostgres();return (await new PostgresReportBuilder(app.database,app.schema).catalog(cookieStore.get('repaid_session')?.value,await postgresCookieBranch(app.database,app.schema,pageSession,cookieStore.get(BRANCH_COOKIE)?.value))).saved;}
+
 }

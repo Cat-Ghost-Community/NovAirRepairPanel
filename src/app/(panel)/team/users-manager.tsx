@@ -2,8 +2,7 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast, Modal } from "@/components/ui";
 import { Pencil } from "lucide-react";
@@ -28,6 +27,7 @@ export function AddUserButton({ branches }: { branches: Branch[] }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [f, setF] = useState({ name: "", email: "", password: "", role: "technician", branch_id: "", phone: "" });
+  const operation=useRef<{payload:string;key:string}|null>(null);
 
   const submit = async () => {
     if (busy) return;
@@ -38,13 +38,16 @@ export function AddUserButton({ branches }: { branches: Branch[] }) {
     }
     setBusy(true);
     try {
+      const payload=JSON.stringify({ ...f, branch_id: f.branch_id || null });
+      if(operation.current?.payload!==payload)operation.current={payload,key:crypto.randomUUID()};
       const res = await fetch("/api/users", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...f, branch_id: f.branch_id || null }),
+        headers: { "content-type": "application/json", "Idempotency-Key":operation.current.key },
+        body: payload,
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error ?? "خطا در ثبت کاربر");
+      operation.current=null;
       toast(`کاربر «${f.name}» اضافه شد`);
       setOpen(false);
       setF({ name: "", email: "", password: "", role: "technician", branch_id: "", phone: "" });
@@ -111,17 +114,21 @@ export function UserActions({ user, branches }: { user: { id: number; name: stri
   const [role, setRole] = useState(user.role);
   const [branchId, setBranchId] = useState(String(user.branch_id ?? ""));
   const [newPw, setNewPw] = useState("");
+  const operation=useRef<{payload:string;key:string}|null>(null);
 
   const patch = async (body: Record<string, unknown>, msg: string) => {
+    if(busy)return;
     setBusy(true);
     try {
+      const payload=JSON.stringify(body);if(operation.current?.payload!==payload)operation.current={payload,key:crypto.randomUUID()};
       const res = await fetch(`/api/users/${user.id}`, {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        headers: { "content-type": "application/json", "Idempotency-Key":operation.current.key },
+        body: payload,
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error ?? "خطا");
+      operation.current=null;
       toast(msg);
       router.refresh();
       setOpen(false);

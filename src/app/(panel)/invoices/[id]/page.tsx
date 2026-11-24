@@ -1,24 +1,27 @@
+import {postgresCookieBranch} from '@/lib/db/pg-branch';
+import type {Session} from '@/lib/auth';
+
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {PostgresInvoicePages} from '@/lib/db/pg-invoice-pages';
 import {TableScroll} from '@/components/table-scroll';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney,fmtMoneyNumber,currencyUnitLabel, fmtDate, fmtDateTime, toFaDigits } from "@/lib/format";
 import { InvStatusBadge } from "@/app/(panel)/repairs/[id]/workspace-client";
 import { PrintButton } from "./print-button";
 import { InstallmentsPanel } from "./installments-panel";
 import { DueDateEditor } from "./due-date-editor";
 import { Breadcrumb } from "@/components/breadcrumb";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 import { RefundButton } from "./refund-button";
 import { AutoPrint, InvoiceActions } from "./invoice-actions";
-import { activeBranch, BRANCH_COOKIE } from "@/lib/branch";
-import { invoiceObligation } from '@/lib/invoice-obligation';
-import { netInvoicePaid } from '@/lib/payment-state';
+import { BRANCH_COOKIE } from "@/lib/branch";
+
 import {DocumentBrand,DocumentFooter} from '@/components/document-print';
-import {readPrintSettings} from '@/lib/print-settings-server';
+
 import {chargeKindLabel} from '@/lib/charge-category';
 import {customerDisplayName} from '@/lib/customer-identity';
 import {multiplyRial} from '@/lib/money';
@@ -29,51 +32,14 @@ const METHOD_FA: Record<string, string> = { cash: "نقد", card: "کارتخو�
 const TYPE_FA: Record<string, string> = { purchase: "فاکتور خرید", sale: "فاکتور فروش", repair: "فاکتور تعمیر دستگاه" };
 
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  await requirePageAccess("/invoices/[id]");
-  const { id } = await params;
-  const session = getSessionByToken((await cookies()).get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "invoices.view")) redirect("/");
-  const canRefund = canUser(session, "payments.refund");
-  const canEdit = canUser(session, "invoices.edit");
-  const canPay = canUser(session, "payments.create");
-  const db = getDb();
-  const documentSettings=readPrintSettings(db);
-  const invId = Number(id);
-  const inv = db
-    .prepare(
-      `SELECT i.*, c.first_name, c.last_name, c.salutation, c.company, c.mobile, c.address, c.city,
-              sup.name supplier_name, sup.phone supplier_phone, sup.address supplier_address,
-              t.number ticket_number, t.delivered_at, d.brand device_brand, d.model device_model,
-              e.name employee_name, b.name branch_name
-       FROM invoices i
-       LEFT JOIN customers c ON c.id = i.customer_id AND COALESCE(i.type,'repair') != 'purchase'
-       LEFT JOIN suppliers sup ON sup.id = i.supplier_id
-       LEFT JOIN repair_tickets t ON t.id = i.ticket_id
-       LEFT JOIN devices d ON d.id = t.device_id
-       LEFT JOIN users e ON e.id = i.employee_id
-       LEFT JOIN branches b ON b.id = i.branch_id
-       WHERE i.id = ?`
-    )
-    .get(invId) as any;
-  if (!inv) notFound();
-  const branchScope = activeBranch(session, (await cookies()).get(BRANCH_COOKIE)?.value);
-  if (!branchScope.all && inv.branch_id !== branchScope.branchId) notFound();
+  const session=await requirePageAccess('/invoices/[id]'),cookieStore=await cookies(),{id}=await params;
+  const {inv,items,payments,checks,refunds,installments,documentSettings,shop,obligation,canRefund,canEdit,canPay,canConfirm,canManage,canViewHistory}=await loadInvoice(session,cookieStore,id);
   const type = (inv.type ?? "repair") as string;
   const isPurchase = type === "purchase";
-  const items = db.prepare("SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort, id").all(invId) as any[];
-  const payments = db.prepare("SELECT * FROM payments WHERE invoice_id = ? ORDER BY created_at").all(invId) as any[];
-  const checks = db.prepare("SELECT * FROM checks WHERE invoice_id = ? ORDER BY id").all(invId) as any[];
-  const refunds = db
-    .prepare(`SELECT r.* FROM refunds r JOIN payments p ON p.id = r.payment_id WHERE p.invoice_id = ? ORDER BY r.created_at DESC`)
-    .all(invId) as any[];
-  const installments = db.prepare("SELECT * FROM effective_installments WHERE invoice_id = ? ORDER BY seq").all(invId) as any[];
   const refundedByPayment = new Map<number, number>();
   for (const r of refunds) refundedByPayment.set(Number(r.payment_id), (refundedByPayment.get(Number(r.payment_id)) ?? 0) + Number(r.amount ?? 0));
-  const shop = (db.prepare("SELECT value FROM settings WHERE key = 'business_name'").get() as any)?.value ?? "RePaird";
   const inPayments = payments.filter((p) => p.direction !== "out");
   const outPayments = payments.filter((p) => p.direction === "out");
-  const obligation=invoiceObligation(db,invId);inv.paid=netInvoicePaid(db,invId,isPurchase?'out':'in');
   const balance = obligation.effective_total - inv.paid;
   const lineDiscTotal = items.reduce((s: number, i: any) => s + Number(i.line_discount ?? 0), 0);
   const endDisc = Math.max(0, Number(inv.discount ?? 0) - lineDiscTotal);
@@ -98,7 +64,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           balance={balance}
           canPay={canPay}
           canEdit={canEdit}
-          canConfirm={isPurchase ? canUser(session, "purchasing.manage") : canUser(session, "invoices.create")}
+          canConfirm={canConfirm}
         />
         <PrintButton />
       </div>
@@ -204,7 +170,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               return (
                 <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-0.5 text-sm">
                   <span className="text-zinc-500">
-                    {fmtDateTime(p.created_at)} · {METHOD_FA[p.method] ?? p.method}
+                    {fmtDateTime(p.created_at)} · {METHOD_FA[p.method??''] ?? p.method}
                     {p.reference ? ` · ${p.reference}` : ""}
                   </span>
                   <span className="flex items-center gap-2">
@@ -229,7 +195,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
             {outPayments.map((p) => (
               <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-0.5 text-sm">
                 <span className="text-zinc-500">
-                  {fmtDateTime(p.created_at)} · {METHOD_FA[p.method] ?? p.method}
+                  {fmtDateTime(p.created_at)} · {METHOD_FA[p.method??''] ?? p.method}
                   {p.reference ? ` · ${p.reference}` : ""}
                 </span>
                 <span className="font-medium">{fmtMoney(p.amount)}</span>
@@ -282,11 +248,16 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           <InstallmentsPanel
             invoiceId={inv.id}
             balance={balance}
-            canManage={canUser(session,"finance.manage")} canReceive={canUser(session,"payments.create")} canViewHistory={canUser(session,"finance.view")}
+            canManage={canManage} canReceive={canPay} canViewHistory={canViewHistory}
             installments={installments.map((i: any) => ({ id: i.id, seq: i.seq, amount: i.amount, paid_amount: i.paid_amount, due_date: i.due_date, status: i.status,legacy_review:i.legacy_review }))}
           />
         </div>
       )}
     </div>
   );
+}
+
+async function loadInvoice(session:Session,cookieStore:Awaited<ReturnType<typeof cookies>>,id:string){
+ {const app=await readyApplicationPostgres();try{return await new PostgresInvoicePages(app.database,app.schema).detail(cookieStore.get('repaid_session')?.value,await postgresCookieBranch(app.database,app.schema,session,cookieStore.get(BRANCH_COOKIE)?.value),Number(id));}catch(error){if((error as {status?:number}).status===404)notFound();throw error;}}
+
 }

@@ -5,7 +5,7 @@ import {operationHash} from '../src/lib/operation-identity';
 
 type Request=(route:string,method?:string,body?:unknown,cookie?:string,key?:string)=>Promise<Response>;
 /** Real HTTP commands + independent exact persisted outcomes. No fake provider,
- * policy approval, historical fixture or SQLite service participates. */
+ * policy approval, historical fixture or historical local storage service participates. */
 export async function postgresFinancialHttpScenarios(db:PostgresDatabase,schema:string,request:Request,owner:string,reviewer:string,foreignStaff:string,customer:number,check:(message:string)=>void){
  const t=(name:string)=>postgresRelation(schema,name),day=new Date().toISOString().slice(0,10);
  const command=async(route:string,body:unknown,key:string)=>{const response=await request(route,'POST',body,owner,key);assert.ok([200,201].includes(response.status),'Financial HTTP command failed: '+route+' '+await response.clone().text());return response.json();};
@@ -34,10 +34,11 @@ export async function postgresFinancialHttpScenarios(db:PostgresDatabase,schema:
  const expense=await command('/api/expenses',{amount:25,category:'Synthetic actual cash expense',date:day},'http-finance-expense');await review('expense',expense.id,25,[{account_code:'6000',debit:25},{account_code:'1000',credit:25}]);
  const after=await(await request('/api/accounting','GET',undefined,owner)).json();assert.equal(after.statements.profit,975);assert.equal(after.trial.balanced,true);
  assert.equal((await request('/api/accounting?branch_id=1','GET',undefined,foreignStaff)).status,403);
- assert.equal((await request('/api/accounting','POST',{action:'apply_opening',id:1,confirm:true},owner,'http-unsupported-opening')).status,503);
- check('expense source and journal atomic HTTP integration; branch denial and incomplete opening explicitly blocked');
+ assert.equal((await request('/api/accounting','POST',{action:'apply_opening',id:1,confirm:true},owner,'http-missing-opening')).status,404);
+ check('expense source and journal atomic HTTP integration; branch denial and nonexistent opening rejected');
  // Explicitly new empty account metadata, never a fabricated historical opening.
  await db.query(`INSERT INTO ${t('bank_accounts')}(id,name,current_balance) VALUES(1,'Synthetic HTTP bank',0)`);
+ await db.query(`SELECT setval(pg_get_serial_sequence($1,'id'),(SELECT max(id) FROM ${t('bank_accounts')}),true)`,[t('bank_accounts')]);
  const bank=await command('/api/bank',{account_id:1,type:'deposit',amount:10,date:day,ref:'Synthetic owner contribution'},'http-finance-bank-deposit');await review('bank',bank.id,10,[{account_code:'1020',debit:10,bank_account_id:1},{account_code:'3000',credit:10}]);
  const chequePayment=await command('/api/payments',{invoice_id:invoice.id,amount:100,method:'check',cheque:{due_date:day}},'http-finance-cheque-receipt');
  let position=(await db.query(`SELECT paid FROM ${t('effective_invoices')} WHERE id=$1`,[invoice.id])).rows[0];assert.equal(position.paid,'300');

@@ -1,9 +1,8 @@
 "use client";
-import {postFinancial} from '@/lib/financial-client';
+import {postAttachment,postFinancial,FinancialRequestError} from '@/lib/financial-client';
 import {customerDisplayName} from '@/lib/customer-identity';
 
 import { SearchableSelect } from "@/components/searchable-select";
-
 
 import { useEffect, useState, useRef, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
@@ -13,7 +12,7 @@ import { JalaliDatePicker } from "@/components/jalali-date-picker";
 import { Check } from "lucide-react";
 import { Icon } from "@/components/icon";
 import { PatternLock } from "@/components/pattern-lock";
-import { toFaDigits,parseMoneyInput } from "@/lib/format";
+import { toFaDigits,parseMoneyInput,currencyUnitLabel } from "@/lib/format";
 import {DeviceRegistrationFields,useDeviceCatalog} from '@/components/device-registration-fields';
 import {deviceFormPayload,deviceTypeLabel} from '@/lib/device-catalog';
 import { customerTypeFa, customerTypeBadge } from "@/lib/customer-type";
@@ -174,9 +173,7 @@ export default function NewRepairPage() {
     try {
       let customerId=customer?.id;
       if(!customerId){
-        const response=await fetch('/api/customers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...newCust,force:!!custDupes})});const data=await response.json();
-        if(response.status===409&&data.duplicate){setCustDupes(data.duplicates);setStep(0);return;}
-        if(!response.ok)throw Error(data.error??'ثبت مشتری انجام نشد.');customerId=Number(data.id);previousCustomer.current=customerId;setCustomer({...newCust,id:customerId});
+        const data=await postFinancial<{id:number}>('/api/customers',{...newCust,force:!!custDupes});customerId=Number(data.id);previousCustomer.current=customerId;setCustomer({...newCust,id:customerId});
       }
       const records=intake.map(row=>{
         const values=intakeRegistration(catalog,row.registration);
@@ -186,19 +183,17 @@ export default function NewRepairPage() {
       if(intake.length===1){
         let deviceId=intake[0].device?.id;
         if(!deviceId){
-          const response=await fetch('/api/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...deviceFormPayload(catalog,newDev.type,newDev),customer_id:customerId})});const data=await response.json();
-          if(response.status===409&&data.duplicate){setDevDupes(data.duplicates);setStep(1);return;}
-          if(!response.ok)throw Error(data.error??'ثبت دستگاه انجام نشد.');deviceId=Number(data.id);setDevice({id:deviceId,type:newDev.type,brand:String(newDev.brand??''),model:String(newDev.model??''),serial:String(newDev.serial??''),imei:String(newDev.imei??'')});
+          const data=await postFinancial<{id:number}>('/api/devices',{...deviceFormPayload(catalog,newDev.type,newDev),customer_id:customerId});deviceId=Number(data.id);setDevice({id:deviceId,type:newDev.type,brand:String(newDev.brand??''),model:String(newDev.model??''),serial:String(newDev.serial??''),imei:String(newDev.imei??'')});
         }
-        endpoint='/api/repairs';body={...records[0],customer_id:customerId,device_id:deviceId,deposit:amount};
+        const record:Record<string,unknown>=records[0];endpoint='/api/repairs';body={...Object.fromEntries(['repair_type','problem','source','condition_notes','accessories','security_type','security_value','security_hint','inspection','priority','technician_id','diagnostic_fee','estimated_completion','custom_answers'].filter(field=>record[field]!==undefined).map(field=>[field,record[field]])),customer_id:customerId,device_id:deviceId,deposit:amount};
       }
-      const result=await postFinancial<{id:number;number:string;group_id:string;tickets:Array<{id:number;number:string}>}>(endpoint,body);
+      const result=await postFinancial<{id:number;number:string;group_id:string;tickets:Array<{id:number;number:string}>}>(endpoint,body,'POST',{persistIdentity:!records.some(row=>row.security_value)});
       const tickets:Array<{id:number;number:string}>=intake.length===1?[result]:result.tickets;
       let failedPhotos=0;
-      for(let index=0;index<tickets.length;index++)for(const photo of intake[index].photos){const form=new FormData();form.append('file',photo,photo instanceof File?photo.name:'intake-photo.jpg');form.append('phase','before');try{const upload=await fetch('/api/repairs/'+tickets[index].id+'/attachments',{method:'POST',body:form});if(!upload.ok)failedPhotos++;}catch{failedPhotos++;}}
+      for(let index=0;index<tickets.length;index++)for(const photo of intake[index].photos){const form=new FormData();form.append('file',photo,photo instanceof File?photo.name:'intake-photo.jpg');form.append('phase','before');try{await postAttachment('/api/repairs/'+tickets[index].id+'/attachments',form);}catch{failedPhotos++;}}
       completed=true;toast(failedPhotos?'پذیرش ثبت شد؛ '+toFaDigits(failedPhotos)+' عکس بارگذاری نشد. عکس‌ها را از پروندهٔ دستگاه اضافه کنید.':toFaDigits(tickets.length)+' دستگاه پذیرش شد',failedPhotos?'error':'success');
       router.push(intake.length===1?'/repairs/'+tickets[0].id:'/repairs/group-receipt/'+result.group_id);
-    }catch(error){toast(error instanceof Error?error.message:'ثبت پذیرش انجام نشد؛ برای تکرار امن دوباره تلاش کنید.','error');}
+    }catch(error){if(error instanceof FinancialRequestError&&error.status===409&&error.data.duplicate===true&&Array.isArray(error.data.duplicates)){if(error.url==='/api/customers'){setCustDupes(error.data.duplicates);setStep(0);}else if(error.url==='/api/devices'){setDevDupes(error.data.duplicates);setStep(1);}}toast(error instanceof Error?error.message:'ثبت پذیرش انجام نشد؛ برای تکرار امن دوباره تلاش کنید.','error');}
     finally{if(!completed){inflight.current=false;setSubmitting(false);}}
   };
 
@@ -556,11 +551,11 @@ export default function NewRepairPage() {
                 />
               </div>
               <div>
-                <label className="label" htmlFor="dfee">هزینه عیب‌یابی (تومان)</label>
+                <label className="label" htmlFor="dfee">هزینه عیب‌یابی ({currencyUnitLabel()})</label>
                 <input id="dfee" className="input num" dir="ltr" placeholder="پیش‌فرض از تنظیمات" value={diagnosticFee} onChange={(e) => setDiagnosticFee(e.target.value)} />
               </div>
               <div>
-                <label className="label" htmlFor="dep">{intake.length>1?'بیعانهٔ کل پذیرش (تومان)':'بیعانه (تومان)'}</label>
+                <label className="label" htmlFor="dep">{intake.length>1?'بیعانهٔ کل پذیرش':'بیعانه'} ({currencyUnitLabel()})</label>
                 <input id="dep" className="input num" dir="ltr" placeholder="۰" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
               </div>
             </div>

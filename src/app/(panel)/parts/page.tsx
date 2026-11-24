@@ -1,51 +1,30 @@
+
+import {postgresShellState} from '@/lib/db/pg-shell';
+import {readyApplicationPostgres} from '@/lib/db/pg-application';
+import {listPostgresInventory} from '@/lib/db/pg-inventory-read';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
-import { getDb } from "@/lib/db/schema";
+
 import { fmtMoney, toFaDigits } from "@/lib/format";
 import { EmptyState } from "@/components/ui";
 import { Pagination } from "@/components/pagination";
-import { resolvePaging } from "@/lib/pagination";
-import { getSessionByToken, canUser } from "@/lib/auth";
+
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { activeBranch,BRANCH_COOKIE } from '@/lib/branch';
-import { inventoryValue } from '@/lib/inventory';
+import { BRANCH_COOKIE } from '@/lib/branch';
 
 export const dynamic = "force-dynamic";
 
 export default async function PartsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requirePageAccess("/parts");
+  const session=await requirePageAccess("/parts");
   const cookieStore = await cookies();
-  const session = getSessionByToken(cookieStore.get("repaid_session")?.value);
-  if (!session) redirect("/login");
-  if (!canUser(session, "inventory.view")) redirect("/");
-  const sp = await searchParams;
-  const db = getDb();
-  const scope=activeBranch(session,cookieStore.get(BRANCH_COOKIE)?.value);
-  const q = sp.q?.trim();
-  let sql = `SELECT p.*, s.name supplier_name, COALESCE(SUM(st.qty),0) stock
-    FROM parts p
-    LEFT JOIN suppliers s ON s.id = p.preferred_supplier_id
-    LEFT JOIN inventory_stock st ON st.part_id = p.id AND (? IS NULL OR st.location_id IN (SELECT id FROM inventory_locations WHERE branch_id=?))
-    WHERE p.is_active = 1`;
-  const params: any[] = [scope.branchId,scope.branchId];
-  if (q) {
-    sql += " AND (p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR p.compatibility LIKE ?)";
-    const like = `%${q}%`;
-    params.push(like, like, like, like);
-  }
-  if (sp.category) { sql += " AND p.category = ?"; params.push(sp.category); }
-  sql+=' GROUP BY p.id';
-  if (sp.filter === "low") sql += " HAVING stock > 0 AND stock <= COALESCE(p.reorder_point, p.min_stock, 0)";
-  if (sp.filter === "out") sql += " HAVING stock = 0";
-  const countSql = `SELECT COUNT(*) c FROM (${sql})`;
-  const total = Number(db.prepare(countSql).get(...params)?.c ?? 0);
-  const { page, perPage, offset, totalPages } = resolvePaging(sp, total);
-  sql += ` ORDER BY p.name LIMIT ${perPage} OFFSET ${offset}`;
-  const parts = JSON.parse(JSON.stringify(db.prepare(sql).all(...params) as any[])) as any[];
+  const sp=await searchParams,q=sp.q?.trim();
+  const {parts,total,page,perPage,totalPages,totalValue,categories}=await(async()=>{
+   {
+    const state=await postgresShellState(cookieStore.get('repaid_session')?.value,cookieStore.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
+    return listPostgresInventory(database,schema,cookieStore.get('repaid_session')?.value,state.scope?.branchId??null,sp);
+   }
 
-  const totalValue = inventoryValue(scope.branchId);
-  const categories = db.prepare("SELECT DISTINCT category FROM parts WHERE category IS NOT NULL ORDER BY category").all() as any[];
+})();
 
   return (
     <div className="mx-auto max-w-7xl p-4 sm:p-6">

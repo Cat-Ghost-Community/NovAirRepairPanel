@@ -142,17 +142,19 @@ assert_secret_file() {
 }
 load_config() {
   [[ ! -e /etc/repaid/address-pending || ${ADDRESS_RECOVERY_ALLOWED:-0} == 1 ]] || { fail 'Interrupted address change: run sudo repaid --address-recover before another operation.'; return 1; }
-  [[ ! -e /etc/repaid/reinstall.json || ${REINSTALL_RECOVERY_ALLOWED:-0} == 1 ]] || { fail 'Interrupted clean reinstall: run sudo repaid --reinstall-recover; no other mutation is allowed.'; return 1; }
+  [[ ! -e /etc/repaid/reinstall.json ]] || { fail 'A retained pre-migration reset marker requires original recovery tooling and custody; no mutation is allowed.'; return 1; }
   [[ -f $CONFIG_FILE ]] || { fail 'Not installed. Run setup.sh first.'; return 1; }
   assert_root_file "$CONFIG_FILE" || return 1
   # shellcheck source=/dev/null
   . "$CONFIG_FILE"
+  DATABASE_ENGINE=${DATABASE_ENGINE:-}
+  [[ $DATABASE_ENGINE == postgres ]] || { fail 'Unsupported saved database engine.'; return 1; }
   validate_config
 }
 save_config() {
   local tmp key; install -d -o root -g root -m 0755 /etc/repaid
   [[ ! -L $CONFIG_FILE ]] || return 1; tmp=$(mktemp "${CONFIG_FILE}.XXXXXX") || return 1; chmod 600 "$tmp"
-  for key in APP_DIR DATA_DIR BACKUP_DIR DOMAIN SERVER_IP SSL_TYPE CONTACT_EMAIL GIT_REPO GIT_REF APP_PORT NODE_BIN INSTALL_STATE PREVIOUS_RELEASE PREVIOUS_SCHEMA GITHUB_TOKEN_FILE SSH_IDENTITY_FILE; do
+  for key in DATABASE_ENGINE APP_DIR DATA_DIR BACKUP_DIR DOMAIN SERVER_IP SSL_TYPE CONTACT_EMAIL GIT_REPO GIT_REF APP_PORT NODE_BIN INSTALL_STATE PREVIOUS_RELEASE PREVIOUS_SCHEMA GITHUB_TOKEN_FILE SSH_IDENTITY_FILE; do
     _config_write_line "$tmp" "$key" "${!key:-}" || { rm -f -- "$tmp"; return 1; }
   done
   mv -f -- "$tmp" "$CONFIG_FILE"

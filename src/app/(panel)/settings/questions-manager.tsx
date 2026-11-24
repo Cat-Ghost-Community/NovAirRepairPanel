@@ -2,11 +2,10 @@
 
 import { SearchableSelect } from "@/components/searchable-select";
 
-
 import { useEffect, useState } from "react";
 import { useToast } from "@/components/ui";
+import {postFinancial} from '@/lib/financial-client';
 import { DragSortList } from "@/components/drag-sort-list";
-import { toFaDigits } from "@/lib/format";
 
 type Question = { id: number; label: string; type: string; options: string; is_required: number; is_active?: number; sort: number };
 
@@ -36,69 +35,26 @@ export function QuestionsManager() {
 
   const parsedPreview = type === "select" ? splitOpts(options) : [];
 
-  const add = async () => {
-    if (!label.trim()) return;
-    if (type === "select" && parsedPreview.length < 2) {
-      toast("برای سوال چندگزینه‌ای حداقل ۲ گزینه جدا کنید (با «،»)", "error");
-      return;
-    }
-    const res = await fetch("/api/intake-questions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label, type, options: type === "select" ? parsedPreview : [], is_required: required }),
-    });
-    if (res.ok) {
-      toast("سوال اضافه شد");
-      setLabel(""); setOptions(""); setRequired(false);
-      load();
-    } else toast("خطا در افزودن سوال", "error");
+  const add=async()=>{
+    if(!label.trim())return;
+    if(type==='select'&&parsedPreview.length<2){toast('حداقل دو گزینه وارد کنید.','error');return;}
+    try{await postFinancial('/api/intake-questions',{label,type,options:type==='select'?parsedPreview:[],is_required:required});toast('سؤال اضافه شد');setLabel('');setOptions('');setRequired(false);load();}
+    catch(error){toast(error instanceof Error?error.message:'ذخیره نشد.','error');}
   };
-
-  const saveEdit = async () => {
-    if (!editing || !editing.label.trim()) return;
-    const opts = editing.type === "select" ? splitOpts(editing.options || "") : [];
-    if (editing.type === "select" && opts.length < 2) {
-      toast("برای سوال چندگزینه‌ای حداقل ۲ گزینه لازم است", "error");
-      return;
-    }
-    const res = await fetch("/api/intake-questions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: editing.id, label: editing.label, type: editing.type, options: opts, is_required: !!editing.is_required }),
-    });
-    if (res.ok) {
-      toast("سوال ویرایش شد");
-      setEditing(null);
-      load();
-    } else toast("خطا در ویرایش سوال", "error");
+  const saveEdit=async()=>{
+    if(!editing||!editing.label.trim())return;
+    const opts=editing.type==='select'?splitOpts(editing.options||''):[];
+    if(editing.type==='select'&&opts.length<2){toast('حداقل دو گزینه وارد کنید.','error');return;}
+    try{await postFinancial('/api/intake-questions',{id:editing.id,label:editing.label,type:editing.type,options:opts,is_required:!!editing.is_required},'PATCH');toast('سؤال ویرایش شد');setEditing(null);load();}
+    catch(error){toast(error instanceof Error?error.message:'ذخیره نشد.','error');}
   };
-
-  const remove = async (id: number) => {
-    const res = await fetch(`/api/intake-questions?id=${id}`, { method: "DELETE" });
-    if (res.ok) { toast("سوال حذف شد"); load(); }
+  const remove=async(id:number)=>{try{await postFinancial('/api/intake-questions?id='+id,{},'DELETE');toast('سؤال غیرفعال شد');load();}catch(error){toast(error instanceof Error?error.message:'ذخیره نشد.','error');}};
+  const reorder=async(orderedIds:number[])=>{
+    const previous=questions,byId=new Map(questions.map(question=>[question.id,question]));setQuestions(orderedIds.flatMap(id=>byId.has(id)?[byId.get(id)!]:[]));
+    try{await postFinancial('/api/intake-questions',{order:orderedIds},'PATCH');toast('ترتیب ذخیره شد');}
+    catch(error){setQuestions(previous);toast(error instanceof Error?error.message:'ترتیب ذخیره نشد.','error');load();}
   };
-
-  const reorder = async (orderedIds: number[]) => {
-    // بهینه‌سازی خوش‌بینانه: ترتیب محلی فوراً عوض می‌شود، سپس ذخیره
-    const map = new Map(questions.map((q) => [q.id, q]));
-    setQuestions(orderedIds.map((id) => map.get(id)!).filter(Boolean));
-    const res = await fetch("/api/intake-questions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ order: orderedIds }),
-    });
-    if (res.ok) toast("ترتیب سوالات ذخیره شد");
-    else { toast("خطا در ذخیره ترتیب", "error"); load(); }
-  };
-
-  const toggleActive = async (q: Question) => {
-    const res = await fetch("/api/intake-questions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: q.id, is_active: q.is_active === 0 ? 1 : 0 }),
-    });
-    if (res.ok) load();
-  };
+  const toggleActive=async(question:Question)=>{try{await postFinancial('/api/intake-questions',{id:question.id,is_active:question.is_active===0?1:0},'PATCH');load();}catch(error){toast(error instanceof Error?error.message:'ذخیره نشد.','error');}};
 
   const parsedOf = (raw: string | null): string[] => {
     if (!raw) return [];

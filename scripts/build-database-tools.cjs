@@ -1,2 +1,11 @@
-const {build}=require('esbuild');
-build({entryPoints:{'backup-plain':'scripts/backup.ts',backup:'scripts/backup-encrypted.ts',scheduled:'scripts/scheduled-backup.ts',restore:'scripts/restore-backup.ts',snapshot:'scripts/create-migration-snapshot.ts',rehearse:'scripts/rehearse-postgres.ts',verify:'scripts/verify-postgres.ts','migrate-attachments':'scripts/migrate-attachments.ts','port-ledger':'scripts/port-postgres-ledger.ts','prepare-recovery':'scripts/prepare-recovery.ts','recovery-set':'scripts/recovery-set.ts',deployment:'scripts/deployment-operations.ts','migrate-postgres':'scripts/migrate-postgres.ts'},outdir:'.database-tools',outExtension:{'.js':'.cjs'},platform:'node',target:'node24',format:'cjs',bundle:true,external:['pg-native'],tsconfig:'tsconfig.json',logLevel:'warning'}).catch(()=>{console.error('Database operations tool build failed');process.exitCode=1;});
+const {build}=require('esbuild'),fs=require('node:fs'),path=require('node:path');
+const entryPoints={deployment:'scripts/deployment-operations.ts','migrate-postgres':'scripts/migrate-postgres.ts','linux-recovery':'scripts/linux-postgres-recovery.ts','postgres-recovery-worker':'scripts/postgres-recovery-worker.ts','postgres-promotion':'scripts/postgres-promotion.ts'};
+async function main(){
+ const outdir=path.resolve('.database-tools');
+ if(fs.existsSync(outdir)&&fs.lstatSync(outdir).isSymbolicLink())throw Error('Database tool output cannot be a symlink');
+ await build({entryPoints,outdir,outExtension:{'.js':'.cjs'},platform:'node',target:'node24',format:'cjs',bundle:true,external:['pg-native'],tsconfig:'tsconfig.json',logLevel:'warning'});
+ const current=new Set(Object.keys(entryPoints).map(name=>name+'.cjs'));
+ // A successful rebuild must not ship previously generated administration tools.
+ for(const file of fs.readdirSync(outdir,{withFileTypes:true}))if(file.isFile()&&file.name.endsWith('.cjs')&&!current.has(file.name))fs.unlinkSync(path.join(outdir,file.name));
+}
+main().catch(()=>{console.error('Database operations tool build failed');process.exitCode=1;});
