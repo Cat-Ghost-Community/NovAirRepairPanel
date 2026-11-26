@@ -1,5 +1,5 @@
 /** Route authorization is enforced by the server layout, separately from navigation visibility. */
-const ROUTE_PERMISSIONS: Record<string, string> = {
+export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
   workspace:'dashboard.view',dashboard:'dashboard.view',
   repairs: "repairs.view", customers: "customers.view", devices: "devices.view",
   parts: "inventory.view", "inventory-tools": "inventory.view", serials: "inventory.view",

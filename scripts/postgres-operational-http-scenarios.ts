@@ -48,7 +48,7 @@ export async function postgresOperationalHttpScenarios(db:PostgresDatabase,schem
  const note=await db.query(`INSERT INTO ${t('notifications')}(user_id,branch_id,title,body,link) VALUES(1,1,'موجودی کم','Synthetic owned alert','/parts/1'),(4,1,'موجودی کم','Private reviewer alert','/parts/1') RETURNING id,user_id`);
  const id=Number(note.rows.find(row=>row.user_id==='1')!.id);
  assert.equal((await request('/api/notifications','HEAD',undefined,owner)).status,200);
- const notes=await(await request('/api/notifications','GET',undefined,owner)).json();assert.equal(notes.notifications.some((row:{user_id:number})=>row.user_id!==1),false);assert.equal(notes.unread,1);
+ const notes=await(await request('/api/notifications?area=parts&filter=unread','GET',undefined,owner)).json();assert.ok(notes.notifications.some((row:{id:number;user_id:number})=>row.id===id&&row.user_id===1));assert.ok(notes.notifications.every((row:{user_id:number})=>row.user_id===1));
  const mark={action:'mark_read',id},marked=await command('/api/notifications',mark,'ops-http-mark-note');assert.equal(marked.updated,1);assert.deepEqual(await command('/api/notifications',mark,'ops-http-mark-note'),marked);
  assert.equal((await request('/api/notifications','POST',{action:'mark_all_read'},owner,'ops-http-mark-note')).status,409);
  assert.equal((await request('/api/notifications','POST',mark,one,'ops-http-forbidden-note')).status,404);
@@ -66,11 +66,26 @@ export async function postgresOperationalBrowserScenario(page:Page,db:PostgresDa
  const saved=(await db.query(`SELECT id,customer_id FROM ${t('devices')} WHERE imei='OPS-BROWSER-001'`)).rows[0];assert.equal(saved.customer_id,String(customer));
  for(const route of ['/devices','/devices/'+saved.id]){await page.goto(origin+route);for(const width of [320,375,768,1440])for(const dark of [false,true]){await page.setViewportSize({width,height:width<768?812:1000});await page.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'Device viewport overflow: '+route+' '+width);}}
  check('real Persian device form, original list/profile UI, durable submission and 320/375/768/1440 light/dark browser journeys');
- await page.getByRole('button',{name:'اعلان‌ها',exact:true}).click();await page.getByText('Browser unread alert',{exact:true}).waitFor();
- const marked=page.waitForResponse(response=>response.url().endsWith('/api/notifications')&&response.request().method()==='POST');await page.getByRole('button',{name:'خواندن همه',exact:true}).click();assert.equal((await marked).status(),200);
+ await page.getByRole('button',{name:'اعلان‌ها',exact:true}).click();
+ const inbox=page.getByRole('region',{name:'صندوق اعلان‌ها'});
+ await inbox.getByRole('button',{name:'نخوانده',exact:true}).click();
+ const notice=inbox.getByText('Browser unread alert',{exact:true});
+ await notice.waitFor();
+ assert.equal(await notice.count(),1);
+ for(const width of [320,375,768,1440]){
+  await page.setViewportSize({width,height:812});
+  const box=await inbox.boundingBox();
+  assert.ok(box&&box.x>=0&&box.x+box.width<=width+1,'Notification inbox exceeds viewport '+width);
+ }
+ const marked=page.waitForResponse(response=>response.url().endsWith('/api/notifications')&&response.request().method()==='POST');await inbox.getByRole('button',{name:'خواندن همه',exact:true}).click();assert.equal((await marked).status(),200);
  await page.waitForFunction(()=>{const button=Array.from(document.querySelectorAll('button')).find(button=>button.textContent?.trim()==='خواندن همه');return button instanceof HTMLButtonElement&&button.disabled;});
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('notifications')} WHERE user_id=1 AND COALESCE(read,0)=0`)).rows[0].n,'0');
- check('real header notification popover confirms server mutation before showing read state, with persisted own-recipient result');
+ await notice.waitFor({state:'hidden'});
+ await inbox.getByRole('button',{name:'خوانده',exact:true}).click();await notice.waitFor();
+ await inbox.getByRole('button',{name:'پاک کردن خوانده‌ها',exact:true}).click();await notice.waitFor({state:'hidden'});
+ assert.ok((await db.query(`SELECT dismissed_at FROM ${t('notifications')} WHERE user_id=1 AND body='Browser unread alert'`)).rows[0]?.dismissed_at);
+ await page.keyboard.press('Escape');await inbox.waitFor({state:'hidden'});
+ check('responsive header notification inbox displays each item once and persists read, filter and clear actions');
 }
 
 export async function deviceSupportHttpAcceptance(context:{db:PostgresDatabase;schema:string;request:Request;owner:string;one:string;two:string;deviceId:number;check:(message:string)=>void}){

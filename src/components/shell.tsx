@@ -1,10 +1,12 @@
 "use client";
 
 import {NotificationAnnouncements} from './notification-announcements';
+import {NotificationBadge, NotificationInbox, type InboxFilter} from './notification-inbox';
+import {notificationLink, type NotificationItem} from '@/lib/notification-inbox';
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback,useEffect, useMemo, useRef, useState,useTransition } from "react";
-import { Avatar, ThemeToggle, ThemeInitEffect, useToast } from "@/components/ui";
+import { Avatar, ThemeToggle, ThemeInitEffect } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { BranchSelect } from "@/components/select";
 import { hasPerm } from "@/lib/perms-shared";
@@ -22,11 +24,6 @@ const ROLE_FA: Record<string, string> = {
 type NavItem = { href: string; label: string; icon: string; perm?: string; roles?: string[] };
 type NavGroup = { section: string; items: NavItem[] };
 
-/** ارقام فارسی برای نشان‌های شمارشی */
-function faCount(n: number): string {
-  return String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
-}
-
 /** منو با مجوز هر آیتم — آیتم بدون دسترسی هرگز رندر نمی‌شود */
 const NAV: NavGroup[] = [
   {
@@ -43,6 +40,8 @@ const NAV: NavGroup[] = [
       { href: "/repairs/queue", label: "کارتابل من", icon: "timer", roles: ["technician", "repair_manager", "owner", "admin"] },
       { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
       { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },
+      { href: "/appointments", label: "نوبت‌ها", icon: "calendar", perm: "appointments.view" },
+      { href: "/complaints", label: "شکایت‌ها", icon: "clipboard", perm: "complaints.view" },
       { href: "/tariffs", label: "تعرفه تعمیرات", icon: "calculator", perm: "repairs.view" },
     ],
   },
@@ -117,7 +116,6 @@ export function Shell({
   canSwitchBranch: boolean;
   children: React.ReactNode;
 }) {
-  const toast=useToast();
   const pathname = usePathname();
   const router = useRouter();
   const isPublicPage = pathname.startsWith("/track") || pathname.includes("/receipt") || pathname.includes("/group-receipt");
@@ -132,11 +130,17 @@ export function Shell({
   }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [storedNotifs, setNotifs] = useState<any[]>([]);
+  const [storedNotifs, setNotifs] = useState<NotificationItem[]>([]);
+  const [noticeCounts,setNoticeCounts]=useState<Record<string,number>>({});
+  const [noticeRead,setNoticeRead]=useState(0);
+  const [noticeMore,setNoticeMore]=useState(false);
+  const [noticeView,setNoticeView]=useState<{scope:string;filter:InboxFilter;page:number}|null>(null);
   const [storedUnread, setUnread] = useState(0);
   const [storedNotifError,setNotifError]=useState<string|null>(null);
   const [storedNotifLoading,setNotifLoading]=useState(false);
   const notificationScope=user.id+':'+String(activeBranchId);
+  const noticeFilter=noticeView?.scope===notificationScope?noticeView.filter:'all';
+  const noticePage=noticeView?.scope===notificationScope?noticeView.page:1;
   const [notificationSnapshotScope,setNotificationSnapshotScope]=useState('');
   const notificationScopeRef=useRef(notificationScope);
   const notifs=notificationSnapshotScope===notificationScope?storedNotifs:[];
@@ -152,8 +156,8 @@ export function Shell({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [branchSel, setBranchSel] = useState<string>(activeBranchId == null ? "all" : String(activeBranchId));
   const [branchPending,startBranchTransition]=useTransition();
-  const searchRef = useRef<HTMLInputElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+  const notifButton = useRef<HTMLButtonElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => setSidebarOpen(false), [pathname]);
@@ -178,6 +182,7 @@ export function Shell({
         setSearchOpen((v) => !v);
       }
       if (e.key === "Escape") {
+        if(notifRef.current?.contains(document.activeElement))notifButton.current?.focus();
         setNotifOpen(false);
         setUserMenu(false);
       }
@@ -220,32 +225,52 @@ export function Shell({
     if (typeof document !== "undefined" && document.hidden) return;
     notifController.current?.abort();const controller=new AbortController();notifController.current=controller;
     try {
-      const res = await fetch("/api/notifications",{signal:controller.signal});
+      const res = await fetch("/api/notifications?"+new URLSearchParams({page:String(noticePage),filter:noticeFilter}),{signal:controller.signal,cache:"no-store"});
       const data = await res.json();
       if(!res.ok)throw new Error(data.error??'دریافت اعلان‌ها ناموفق بود.');
       if(controller.signal.aborted)return;
       setNotificationSnapshotScope(notificationScope);
       setNotifs(data.notifications ?? []);
       setUnread(data.unread ?? 0);
+      setNoticeRead(data.read ?? 0);
+      setNoticeMore(Boolean(data.hasMore));
+      setNoticeCounts(Object.fromEntries((data.sections??[]).map((section:{area:string;unread:number})=>[section.area,section.unread])));
       setNotifError(null);
-    } catch(error) {if(!controller.signal.aborted){setNotificationSnapshotScope(notificationScope);setNotifs([]);setUnread(0);setNotifError(error instanceof Error?error.message:'دریافت اعلان‌ها ناموفق بود.');}}
+    } catch(error) {if(!controller.signal.aborted){setNotificationSnapshotScope(notificationScope);setNotifs([]);setUnread(0);setNoticeCounts({});setNoticeRead(0);setNoticeMore(false);setNotifError(error instanceof Error?error.message:'دریافت اعلان‌ها ناموفق بود.');}}
     finally{if(!controller.signal.aborted)setNotifLoading(false);}
-  },[notificationScope]);
+  },[notificationScope,noticeFilter,noticePage]);
   useEffect(() => {
     notificationScopeRef.current=notificationScope;
-    loadNotifs();
+    const initial=setTimeout(loadNotifs,0);
     const iv = setInterval(loadNotifs, 30000);
+    const openInbox=()=>{
+      setNotifOpen(true);
+      if(noticeFilter==='all'&&noticePage===1)void loadNotifs();
+      else{
+        notifController.current?.abort();
+        setNotifLoading(true);
+        setNotifs([]);
+        setNoticeView({scope:notificationScope,filter:'all',page:1});
+      }
+      notifButton.current?.focus();
+    };
+    window.addEventListener('repaid:open-notifications',openInbox);
+    document.addEventListener('visibilitychange',loadNotifs);
     window.addEventListener('repaid:notifications',loadNotifs);
-    return () => {clearInterval(iv);notifController.current?.abort();window.removeEventListener('repaid:notifications',loadNotifs);};
-  }, [loadNotifs,notificationScope]);
-  const markNotification=async(body:{action:'mark_read'|'mark_all_read';id?:number})=>{
+    return () => {clearTimeout(initial);clearInterval(iv);notifController.current?.abort();window.removeEventListener('repaid:notifications',loadNotifs);window.removeEventListener('repaid:open-notifications',openInbox);document.removeEventListener('visibilitychange',loadNotifs);};
+  }, [loadNotifs,notificationScope,noticeFilter,noticePage]);
+  const markNotification=async(body:{action:'mark_read'|'mark_all_read'|'clear_read';id?:number})=>{
     if(notifBusy)return false;setNotifBusy(true);
+    if(!globalThis.crypto?.randomUUID){setNotifError('برای تغییر اعلان‌ها از اتصال امن استفاده کنید.');setNotifBusy(false);return false;}
     const json=JSON.stringify(body),identity=notificationScope+':'+json;
     let key=notifOperations.current.get(identity);if(!key){key=crypto.randomUUID();notifOperations.current.set(identity,key);}
     try{
       const response=await fetch('/api/notifications',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body:json});
       const result=await response.json();if(!response.ok)throw new Error(result.error??'ثبت وضعیت اعلان انجام نشد.');
-      notifOperations.current.delete(identity);if(notificationScopeRef.current===notificationScope)await loadNotifs();return true;
+      notifOperations.current.delete(identity);if(notificationScopeRef.current!==notificationScope)return false;
+      if(noticePage>1){setNotifLoading(true);setNotifs([]);setNoticeView({scope:notificationScope,filter:noticeFilter,page:1});}
+      else await loadNotifs();
+      return true;
     }catch(error){if(notificationScopeRef.current===notificationScope)setNotifError(error instanceof Error?error.message:'ثبت وضعیت اعلان انجام نشد.');return false;}
     finally{setNotifBusy(false);}
   };
@@ -317,11 +342,7 @@ export function Shell({
                     <Link key={item.href} href={item.href} className={`nav-item ${active(item.href) ? "nav-item-active" : ""}`}>
                       <Icon name={item.icon} size={17} className="shrink-0 opacity-80" />
                       <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                      {item.href === "/chat" && chatUnread > 0 && (
-                        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                          {chatUnread > 99 ? "۹۹+" : faCount(chatUnread)}
-                        </span>
-                      )}
+                      <NotificationBadge count={item.href==='/chat'?chatUnread:notificationSnapshotScope===notificationScope?(noticeCounts[item.href.slice(1)]??0):0}/>
                     </Link>
                   ))}
                 </div>
@@ -400,52 +421,27 @@ export function Shell({
               )
             )}
 
-            <div className="relative" ref={notifRef}>
-              <button className="btn-ghost btn-sm btn-icon relative" aria-label="اعلان‌ها" aria-expanded={notifOpen} onClick={() => { setNotifOpen((v) => !v); if (!notifOpen) loadNotifs(); }}>
+            <div className="sm:relative" ref={notifRef}>
+              <button ref={notifButton} type="button" className="btn-ghost btn-sm btn-icon relative" aria-label="اعلان‌ها"
+                aria-expanded={notifOpen} aria-controls={notifOpen?'panel-notification-inbox':undefined} onClick={()=>{setNotifOpen(v=>!v);if(!notifOpen)void loadNotifs();}}>
                 <Icon name="bell" size={17} />
-                {unread > 0 && (
-                  <span className="absolute -top-0.5 -left-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                    {unread > 9 ? "۹+" : unread}
-                  </span>
-                )}
+                <span className="absolute -end-1 -top-1"><NotificationBadge count={unread}/></span>
               </button>
-              {notifOpen && (
-                <div className="menu-panel left-0 top-11 w-[min(20rem,calc(100vw-1.5rem))] p-0">
-                  <div className="menu-head">
-                    <span>اعلان‌ها</span>
-                    <button
-                      className="btn-ghost btn-sm text-brand-600"
-                      disabled={notifBusy||notifLoading||unread===0}
-                      onClick={() => void markNotification({action:'mark_all_read'})}
-                    >
-                      خواندن همه
-                    </button>
-                  </div>
-                  <div className="max-h-80 overflow-y-auto">
-                    {notifError&&<div className="p-3 text-sm" role="alert"><p>{notifError}</p><button className="btn-secondary btn-sm mt-2" disabled={notifLoading||notifBusy} onClick={()=>{setNotifLoading(true);void loadNotifs();}}>تلاش دوباره</button></div>}
-                    {notifLoading&&notifs.length===0&&<p className="p-3 text-sm text-zinc-500" role="status">در حال دریافت اعلان‌ها…</p>}
-                    {!notifLoading&&!notifError&&notifs.length === 0 && <div className="px-3 py-6 text-center text-sm text-zinc-400">اعلانی وجود ندارد</div>}
-                    {notifs.map((n: any) => (
-                      <button
-                        key={n.id}
-                        disabled={notifBusy}
-                        onClick={async () => {
-                          if(!n.read&&!await markNotification({action:'mark_read',id:n.id}))return;
-                          setNotifOpen(false);
-                          if(n.link)router.push(n.link);
-                        }}
-                        className={`block w-full border-b border-zinc-100 px-3 py-2.5 text-right hover:bg-zinc-50 dark:border-zinc-800/60 dark:hover:bg-zinc-800/50 ${n.read ? "opacity-60" : ""}`}
-                      >
-                        <div className="flex items-center gap-2">
-                          {n.priority === "high" && <span className="badge-red">!</span>}
-                          <span className="text-[13px] font-medium">{n.title}</span>
-                        </div>
-                        <div className="mt-0.5 line-clamp-2 text-xs text-zinc-500">{n.body}</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {notifOpen&&<NotificationInbox key={notificationScope} userId={user.id} items={notifs} unread={unread}
+                read={notificationSnapshotScope===notificationScope?noticeRead:0} filter={noticeFilter} page={noticePage} more={noticeMore}
+                labels={Object.fromEntries(NAV.flatMap(group=>group.items.map(item=>[item.href.slice(1),item.label])))}
+                loading={notifLoading} busy={notifBusy} error={notifError}
+                onFilter={filter=>{if(filter===noticeFilter)return;notifController.current?.abort();setNotifLoading(true);setNotifs([]);setNoticeView({scope:notificationScope,filter,page:1});}}
+                onPage={page=>{notifController.current?.abort();setNotifLoading(true);setNotifs([]);setNoticeView({scope:notificationScope,filter:noticeFilter,page});}}
+                onRetry={()=>void loadNotifs()}
+                onReadAll={()=>void markNotification({action:'mark_all_read'})}
+                onClear={()=>void markNotification({action:'clear_read'})}
+                onRead={async item=>{
+                  if(!item.read&&!await markNotification({action:'mark_read',id:item.id}))return;
+                  const link=notificationLink(item.link);
+                  if(link){setNotifOpen(false);router.push(link);}
+                }}
+              />}
             </div>
 
             <ThemeToggle />
@@ -493,11 +489,9 @@ export function Shell({
           {mobileNav.map((item) => (
             <Link key={item.href} href={item.href} className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 text-xs ${active(item.href) ? "text-brand-600 dark:text-brand-400" : "text-zinc-500"}`}>
               <Icon name={item.icon} size={20} className="shrink-0" />
-              {item.href === "/chat" && chatUnread > 0 && (
-                <span className="absolute top-1 right-[calc(50%+10px)] inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
-                  {chatUnread > 9 ? "۹+" : faCount(chatUnread)}
-                </span>
-              )}
+              <span className="absolute right-[calc(50%+10px)] top-0">
+                <NotificationBadge count={item.href==='/chat'?chatUnread:notificationSnapshotScope===notificationScope?(noticeCounts[item.href.slice(1)]??0):0}/>
+              </span>
               {item.label}
             </Link>
           ))}

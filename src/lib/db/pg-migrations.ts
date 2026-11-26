@@ -1,4 +1,5 @@
 import {postgresRefundBankStatements,verifyPostgresRefundBankGuards} from './pg-refund-bank-guards';
+import {postgresNotificationInboxStatements} from './pg-notification-inbox-migration';
 import {postgresRepairCancellationStatements,verifyPostgresRepairCancellationGuards} from './pg-repair-cancellation-guards';
 import {postgresFinancialSetupStatements,verifyPostgresFinancialSetupGuards} from './pg-financial-setup-guards';
 import {postgresDeploymentStateStatements,verifyPostgresDeploymentStateGuards} from './pg-deployment-state';
@@ -138,7 +139,9 @@ names.push('controlled_repair_cancellation_preserves_actual_costs_receipts_work_
 checksums.push(sha(postgresRepairCancellationStatements('repaid').join('\n')));
 names.push('noncash_return_refunds_link_actual_bank_movements_without_duplicate_ledger_recognition');
 checksums.push(sha(postgresRefundBankStatements('repaid').join('\n')));
-export const POSTGRES_SCHEMA_VERSION=43;
+names.push('notification_inbox_retained_read_history');
+checksums.push(sha(postgresNotificationInboxStatements('repaid').join('\n')));
+export const POSTGRES_SCHEMA_VERSION=44;
 type Applied={version:number;name:string;checksum:string;schema_sha256:string};
 
 export async function postgresSchemaEvidence(db:PostgresDatabase,schema:string){
@@ -275,6 +278,7 @@ export async function applyPostgresMigrations(db:PostgresDatabase,schema:string,
    if(version===41)for(const statement of postgresFinancialSetupStatements(schema))await db.query(statement);
    if(version===42)for(const statement of postgresRepairCancellationStatements(schema))await db.query(statement);
    if(version===43)for(const statement of postgresRefundBankStatements(schema))await db.query(statement);
+   if(version===44)for(const statement of postgresNotificationInboxStatements(schema))await db.query(statement);
    const digest=await schemaFingerprint(db,schema);
    await db.query(`INSERT INTO ${q}._repaid_migrations(version,name,checksum,schema_sha256,execution_ms) VALUES($1,$2,$3,$4,$5)`,[version,names[version-1],checksums[version-1],digest,Date.now()-started]);applied.push(version);
   }

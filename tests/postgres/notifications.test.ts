@@ -5,6 +5,7 @@ import {createPostgresDatabase} from '../../src/lib/db/postgres';
 import {applyPostgresMigrations,verifyPostgresMigrations} from '../../src/lib/db/pg-migrations';
 import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
 import {listPostgresNotifications,markPostgresNotifications} from '../../src/lib/db/pg-notifications';
+import {claimPostgresNotifications} from '../../src/lib/db/pg-notification-delivery';
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database)throw Error('Disposable PostgreSQL runner required');
 const db=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),other=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),schema='repaid_integration_'+randomBytes(12).toString('hex'),t=(name:string)=>'"'+schema+'"."'+name+'"';
@@ -77,6 +78,34 @@ it('explicitly marks legacy NULL flags and blocks invalid historical scalar stat
  assert.equal((await listPostgresNotifications(db,schema,peer,2)).unread,1);
  await assert.rejects(()=>listPostgresNotifications(db,schema,invalid,null),status(409));await assert.rejects(()=>markPostgresNotifications(db,schema,invalid,1,'notification-invalid-flag',{action:'mark_read',id:401}),status(409));
  assert.equal((await db.query(`SELECT read FROM ${t('notifications')} WHERE id=401`)).rows[0].read,'2');
+});
+it('routes area events to permitted users, claims once across tabs and clears only viewed items',async()=>{
+ const reception=randomBytes(24).toString('hex'),foreign=randomBytes(24).toString('hex');
+ await db.query(`INSERT INTO ${t('users')}(id,name,email,password_hash,role,branch_id)
+   VALUES(5,'Reception','desk@notification.invalid','not-used','reception',1),(6,'Remote','remote@notification.invalid','not-used','reception',2)`);
+ for(const [token,id] of [[reception,5],[foreign,6]] as const)await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(token),id,new Date(Date.now()+3600000).toISOString()]);
+ assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1),[]);
+ const record=async(id:number)=> (await db.query(`INSERT INTO ${t('audit_logs')}(user_id,branch_id,action,entity,entity_id) VALUES(1,1,'create','appointment',$1) RETURNING id`,[id])).rows[0].id;
+ const first=await record(11),second=await record(12);
+ const items=(await listPostgresNotifications(db,schema,reception,1,1,30,'unread','appointments'));
+ assert.equal(items.notifications.length,2);
+ assert.deepEqual(new Set(items.notifications.map(item=>item.body)),new Set(['شناسهٔ رکورد: ۱۱','شناسهٔ رکورد: ۱۲']));
+ assert.deepEqual(items.sections,[{area:'appointments',unread:2,read:0}]);
+ assert.equal((await listPostgresNotifications(db,schema,foreign,2)).unread,0);
+ assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('notifications')} WHERE source_audit_id IN ($1,$2) AND user_id IN(1,3,6)`,[first,second])).rows[0].n,'0');
+ const claims=await Promise.all([claimPostgresNotifications(db,schema,reception,1),claimPostgresNotifications(other,schema,reception,1)]);
+ assert.deepEqual(claims.flat().map(row=>row.id).sort(),items.notifications.map(row=>row.id).sort());
+ assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1),[]);
+ const id=items.notifications[0].id;
+ await markPostgresNotifications(db,schema,reception,1,'notification-area-read',{action:'mark_read',id});
+ assert.equal((await listPostgresNotifications(db,schema,reception,1,1,30,'read','appointments')).notifications[0].id,id);
+ assert.deepEqual(await markPostgresNotifications(db,schema,reception,1,'notification-area-clear',{action:'clear_read'}),{ok:true,updated:1});
+ assert.equal((await listPostgresNotifications(db,schema,reception,1)).unread,1);
+ assert.ok((await db.query(`SELECT dismissed_at FROM ${t('notifications')} WHERE id=$1`,[id])).rows[0].dismissed_at);
+ await db.query(`INSERT INTO ${t('user_permissions')}(user_id,perm,effect) VALUES(5,'appointments.view','deny')`);
+ const denied=await record(13);
+ assert.equal((await listPostgresNotifications(db,schema,reception,1)).unread,0);
+ assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('notifications')} WHERE source_audit_id=$1 AND user_id=5`,[denied])).rows[0].n,'0');
 });
 it('uses the scoped chronological index on a larger measured collection without forcing the planner',async()=>{
  await db.query(`INSERT INTO ${t('notifications')}(user_id,branch_id,title,body,link) SELECT CASE WHEN n%100=0 THEN 1 ELSE 2 END,CASE WHEN n%100=0 THEN 1 ELSE 2 END,'موجودی کم','Synthetic query-plan alert','/parts/1' FROM generate_series(1,10000) n`);

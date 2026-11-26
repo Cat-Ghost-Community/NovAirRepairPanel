@@ -70,7 +70,6 @@ export function ChatClient({
   const [lightbox, setLightbox] = useState<{ images: number[]; activeId: number } | null>(null);
   const [confirmState, setConfirmState] = useState<{ title: string; body: string; label: string; danger?: boolean; action: () => void } | null>(null);
   const [enterToSend, setEnterToSend] = useState(true);
-  const [browserNotify, setBrowserNotify] = useState(false);
 
   const cursorRef = useRef(0);
   const bootstrapRef=useRef(true);
@@ -91,7 +90,6 @@ export function ChatClient({
     try {
       const e = localStorage.getItem("chat_enter_send");
       if (e != null) setEnterToSend(e === "1");
-      setBrowserNotify(localStorage.getItem("chat_browser_notify") === "1");
     } catch {}
   }, []);
 
@@ -102,29 +100,6 @@ export function ChatClient({
       } catch {}
       return !v;
     });
-  };
-  const toggleBrowserNotify = async () => {
-    if (browserNotify) {
-      setBrowserNotify(false);
-      try {
-        localStorage.setItem("chat_browser_notify", "0");
-      } catch {}
-      return;
-    }
-    if (!("Notification" in window)) {
-      toast.error("مرورگر شما از اعلان پشتیبانی نمی‌کند");
-      return;
-    }
-    const perm = await Notification.requestPermission();
-    if (perm === "granted") {
-      setBrowserNotify(true);
-      try {
-        localStorage.setItem("chat_browser_notify", "1");
-      } catch {}
-      toast.success("اعلان مرورگر روشن شد");
-    } else {
-      toast.error("دسترسی اعلان داده نشد — چت همچنان کار می‌کند");
-    }
   };
 
   // ---- فهرست مکالمه‌ها ----
@@ -606,10 +581,9 @@ export function ChatClient({
             <input type="checkbox" checked={enterToSend} onChange={toggleEnter} />
             ارسال با Enter
           </label>
-          <label className="flex cursor-pointer items-center gap-1.5" title="اعلان سیستمی وقتی تب فعال نیست">
-            <input type="checkbox" checked={browserNotify} onChange={() => void toggleBrowserNotify()} />
-            اعلان مرورگر
-          </label>
+          <button type="button" className="hover:underline" onClick={() => window.dispatchEvent(new Event("repaid:open-notifications"))}>
+            تنظیمات اعلان‌ها
+          </button>
         </div>
       </aside>
 
