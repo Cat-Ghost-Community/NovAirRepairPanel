@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {postgresRelation} from './postgres-auth';
 import {postgresServiceCreditStatements} from './pg-service-credit-guards';
 import type {PostgresDatabase} from './postgres';
@@ -159,10 +160,11 @@ export function postgresPhysicalReturnStatements(schema:string){
  ];
 }
 export async function verifyPostgresPhysicalReturnGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const body=bodies(schema),forward=Number((await db.query(`SELECT COALESCE(max(version),0) version FROM ${postgresRelation(schema,'_repaid_migrations')}`)).rows[0].version)>=43?(await import('./pg-refund-bank-guards')).postgresRefundBankForwardBodies(schema):null;
  for(const kind of ['guard','proof'] as const)for(const name of ['pg_physical_return_'+kind,'pg_service_credit_'+kind]){
   const expected=kind==='proof'&&forward?forward[name as 'pg_physical_return_proof'|'pg_service_credit_proof']:name.startsWith('pg_service_credit')?postgresPhysicalReturnRouterBody(schema,kind):body[kind],rows=(await db.query(`SELECT p.prosrc,p.prosecdef,p.pronargs,p.proconfig,l.lanname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname=$2`,[schema,name])).rows;
-  if(rows.length!==1||rows[0].prosrc!==expected||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Physical return guard missing or altered');
+  if(rows.length!==1||rows[0].prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,expected):expected)||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Physical return guard missing or altered');
  }
  for(const table of ['business_return_lines','credit_note_lines','return_settlements','pg_return_commands']){
   const rows=(await db.query(`SELECT t.tgname,t.tgtype,t.tgenabled,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgqual IS NOT NULL conditional,p.proname,nf.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace nf ON nf.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname=$2 AND NOT t.tgisinternal`,[schema,table])).rows;

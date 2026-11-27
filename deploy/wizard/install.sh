@@ -160,7 +160,7 @@ fresh_install() {
       unset owner_password confirmation
     fi
   else info 'Existing owner retained; no account or password reset.'; fi
-  postgres_apply_grants || return 1
+  postgres_apply_grants "$CANDIDATE" || return 1
   progress_step 5 8 'Configure this application service and TLS proxy'
   touch "$MAINTENANCE_FILE"; chmod 0644 "$MAINTENANCE_FILE"
   if [[ -f /etc/systemd/system/repaid.service ]]; then
@@ -173,7 +173,8 @@ fresh_install() {
   progress_step 7 8 'Create and independently verify the initial encrypted recovery set'
     postgres_initial_recovery "$CANDIDATE" || { fail 'Initial PostgreSQL encrypted backup/restore rehearsal failed; maintenance remains.'; return 1; }
   systemctl enable --now repaid-backup.timer repaid-backup-check.timer || return 1
-  systemctl enable --now repaid-postgres-recovery-worker.timer || return 1
+  systemctl enable --now repaid-postgres-recovery-worker.timer repaid-sms-worker.service repaid-backup-retention.timer || return 1
+  enable_pitr_timers || return 1
   progress_step 8 8 'Install management command and verify HTTPS'
   install_command || return 1
   rm -f -- "$MAINTENANCE_FILE" || return 1

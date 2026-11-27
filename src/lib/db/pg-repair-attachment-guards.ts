@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
 
@@ -22,8 +23,9 @@ export function postgresRepairAttachmentStatements(schema:string){const q=(table
  `CREATE CONSTRAINT TRIGGER repaid_repair_attachment_commit AFTER INSERT ON ${q('repair_attachments')} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${q('repaid_repair_attachment_commit')}()`,
  ];}
 export async function verifyPostgresRepairAttachmentGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const defs=definitions(schema),rows=(await db.query(`SELECT p.proname,p.prosrc,p.prosecdef,p.pronargs,p.provolatile,p.proconfig,p.prorettype::regtype::text result FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname=ANY($2::text[])`,[schema,Object.keys(defs)])).rows;
- for(const [name,body]of Object.entries(defs)){const row=rows.find(row=>row.proname===name);if(!row||row.prosrc!==body||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native attachment source guard missing or altered');}if(rows.length!==Object.keys(defs).length)throw Error('Duplicate attachment source guard');
+ for(const [name,body]of Object.entries(defs)){const row=rows.find(row=>row.proname===name);if(!row||row.prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,body):body)||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native attachment source guard missing or altered');}if(rows.length!==Object.keys(defs).length)throw Error('Duplicate attachment source guard');
  const triggers=(await db.query(`SELECT t.tgname,t.tgenabled,t.tgtype,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgqual IS NOT NULL conditional,p.proname,pn.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pn ON pn.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname='repair_attachments' AND NOT t.tgisinternal`,[schema])).rows;
  for(const [suffix,mask,deferred]of [['guard',31,false],['truncate',34,false],['audit',5,false],['commit',5,true]] as const){const name='repaid_repair_attachment_'+suffix,row=triggers.find(row=>row.tgname===name),fn=suffix==='truncate'?'repaid_repair_attachment_guard':name;if(!row||row.tgenabled!=='O'||row.tgtype!==mask||row.tgdeferrable!==deferred||row.tginitdeferred!==deferred||row.tgnargs!==0||row.conditional||row.proname!==fn||row.nspname!==schema)throw Error('Native attachment source trigger missing or altered');}
  if(triggers.some(row=>row.tgname==='repaid_unported_write'))throw Error('Native attachments remain fenced');return {verified:true};

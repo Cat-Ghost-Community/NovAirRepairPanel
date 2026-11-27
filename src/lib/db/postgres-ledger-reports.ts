@@ -9,15 +9,19 @@ export function postgresReviewedSourcesRelation(schema:string){return postgresRe
 /** Individual postings retain safe integer rials. Long-lived aggregate balances
  * may exceed that range; serialize exact decimal text instead of losing rials. */
 function reportRial(value:bigint|string){const amount=BigInt(value),maximum=BigInt(Number.MAX_SAFE_INTEGER);return amount<=maximum&&amount>=-maximum?Number(amount):amount.toString();}
-/** Async SQL/report port using the SAME accounts, journal lines and recognition states as trialBalance.
- * Reports use native source-linked journals and bounded ledger reads. */
+/** The new posting book provides balances. The account catalog and pending
+ * operational events retain their existing public contracts. */
 export async function postgresTrialBalance(db:PostgresDatabase,schema:string,token:string,filters:{branch_id?:number|null;from?:string;to:string}){
  const table=(name:string)=>postgresRelation(schema,name),to=accountingDate(filters.to),from=filters.from?accountingDate(filters.from):null;if(from&&from>to)throw new HttpError(400,'بازهٔ گزارش معتبر نیست.');
  const work=async()=>{
   const scope=await authorizePostgresScope(db,schema,token,'finance.view',filters.branch_id),accounts=await db.query<Account>(`SELECT code,name,classification,normal_side,active FROM ${table('accounting_accounts')} ORDER BY code LIMIT 2001`);if(accounts.rows.length>2000)throw new HttpError(409,'تعداد سرفصل‌ها نیازمند گزارش دسته‌ای است.');
-  const balances=await db.query(`SELECT l.account_code,COALESCE(sum(CASE WHEN $1::text IS NOT NULL AND j.posting_date<$1 THEN l.debit-l.credit ELSE 0 END),0) opening,
-   COALESCE(sum(CASE WHEN $1::text IS NULL OR j.posting_date>=$1 THEN l.debit ELSE 0 END),0) debit,COALESCE(sum(CASE WHEN $1::text IS NULL OR j.posting_date>=$1 THEN l.credit ELSE 0 END),0) credit
-   FROM ${table('accounting_lines')} l JOIN ${table('accounting_journals')} j ON j.id=l.journal_id WHERE j.state IN ('posted','reversed') AND j.posting_date<=$2 AND ($3::bigint IS NULL OR j.branch_id=$3) GROUP BY l.account_code`,[from,to,scope.branchId]);
+  const balances=await db.query(`SELECT l.account_code,
+   COALESCE(sum(l.amount) FILTER (WHERE e.entry_date<$1::date),0) AS opening,
+   COALESCE(sum(l.amount) FILTER (WHERE ($1 IS NULL OR e.entry_date>=$1) AND l.amount>0),0) AS debit,
+   COALESCE(-sum(l.amount) FILTER (WHERE ($1 IS NULL OR e.entry_date>=$1) AND l.amount<0),0) AS credit
+   FROM ${table('book_lines')} l JOIN ${table('book_entries')} e USING (journal_id)
+   WHERE e.entry_date<=$2::date AND e.currency='IRR' AND ($3::bigint IS NULL OR e.branch_id=$3)
+   GROUP BY l.account_code`,[from,to,scope.branchId]);
   const byCode=new Map(balances.rows.map(row=>[String(row.account_code),row]));let debit=BigInt(0),credit=BigInt(0),opening=BigInt(0);
   const rows=accounts.rows.map(account=>{const raw=byCode.get(String(account.code)),value={opening:BigInt(raw?.opening??'0'),debit:BigInt(raw?.debit??'0'),credit:BigInt(raw?.credit??'0')};debit+=value.debit;credit+=value.credit;opening+=value.opening;return {...account,active:safePostgresInteger(account.active),opening:reportRial(value.opening),debit:reportRial(value.debit),credit:reportRial(value.credit),balance:reportRial(value.opening+value.debit-value.credit)};});
   const pending=await db.query(`SELECT count(*) n FROM ${table('accounting_events')} e LEFT JOIN ${postgresReviewedSourcesRelation(schema)} r ON r.event_id=e.id LEFT JOIN ${table('accounting_journals')} j ON j.id=r.journal_id
@@ -31,13 +35,27 @@ export async function postgresGeneralLedger(db:PostgresDatabase,schema:string,to
  if(from>to||!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>200)throw new HttpError(400,'بازه یا صفحه‌بندی معتبر نیست.');
  const work=async()=>{
   const scope=await authorizePostgresScope(db,schema,token,'finance.view',filters.branch_id),q=(name:string)=>postgresRelation(schema,name),account=(await db.query(`SELECT * FROM ${q('accounting_accounts')} WHERE code=$1`,[filters.account_code])).rows[0];if(!account)throw new HttpError(404,'سرفصل یافت نشد.');
-  const base=`FROM ${q('accounting_lines')} l JOIN ${q('accounting_journals')} j ON j.id=l.journal_id WHERE l.account_code=$1 AND j.posting_date<=$2 AND j.state IN ('posted','reversed') AND ($3::bigint IS NULL OR j.branch_id=$3)`,values=[filters.account_code,to,scope.branchId];
-  const totals=(await db.query(`SELECT COALESCE(SUM(CASE WHEN j.posting_date<$4 THEN l.debit-l.credit ELSE 0 END),0)::text opening,COALESCE(SUM(CASE WHEN j.posting_date<$4 OR j.posted_sequence<=$5 THEN l.debit-l.credit ELSE 0 END),0)::text running ${base}`, [...values,from,after])).rows[0];let running=BigInt(totals.running);
-  const rows=(await db.query(`SELECT l.*,j.posting_date,j.posted_sequence,j.source_type,j.source_id,j.memo journal_memo,j.state ${base} AND j.posting_date>=$4 AND j.posted_sequence>$5 ORDER BY j.posted_sequence,l.position LIMIT $6`,[...values,from,after,limit+1])).rows;
+  const base=`FROM ${q('book_lines')} l JOIN ${q('book_entries')} e USING (journal_id)
+   WHERE l.account_code=$1 AND e.entry_date<=$2::date AND e.currency='IRR' AND ($3::bigint IS NULL OR e.branch_id=$3)`;
+  const values=[filters.account_code,to,scope.branchId];
+  const fields=`l.source_line_id AS id,l.journal_id,l.position,l.account_code,l.memo,l.customer_id,l.supplier_id,l.employee_id,l.part_id,l.bank_account_id,
+   greatest(l.amount,0) AS debit,greatest(-l.amount,0) AS credit,to_char(e.entry_date,'YYYY-MM-DD') AS posting_date,e.sequence AS posted_sequence,
+   e.source_type,e.source_id,e.memo AS journal_memo,
+   CASE WHEN EXISTS (SELECT 1 FROM ${q('book_entries')} r WHERE r.reversal_of=e.journal_id) THEN 'reversed' ELSE 'posted' END AS state`;
+  const totals=(await db.query(`SELECT COALESCE(sum(l.amount) FILTER (WHERE e.entry_date<$4::date),0)::text AS opening,
+   COALESCE(sum(l.amount) FILTER (WHERE e.entry_date<$4::date OR e.sequence<=$5),0)::text AS running ${base}`,[...values,from,after])).rows[0];
+  let running=BigInt(totals.running);
+  const rows=(await db.query(`SELECT ${fields} ${base} AND e.entry_date>=$4::date AND e.sequence>$5 ORDER BY e.sequence,l.position LIMIT $6`,[...values,from,after,limit+1])).rows;
   let page=rows.slice(0,limit);
-  if(rows.length>limit&&page.at(-1)!.posted_sequence===rows[limit].posted_sequence){const boundary=page.at(-1)!.posted_sequence;page=page.filter(r=>r.posted_sequence!==boundary);if(!page.length)page=(await db.query(`SELECT l.*,j.posting_date,j.posted_sequence,j.source_type,j.source_id,j.memo journal_memo,j.state ${base} AND j.posted_sequence=$4 ORDER BY l.position LIMIT 500`,[...values,boundary])).rows;}
+  if(rows.length>limit&&page.at(-1)?.posted_sequence===rows[limit].posted_sequence){
+   const boundary=rows[limit].posted_sequence;
+   page=page.filter(row=>row.posted_sequence!==boundary);
+   if(!page.length)page=(await db.query(`SELECT ${fields} ${base} AND e.sequence=$4 ORDER BY l.position LIMIT 501`,[...values,boundary])).rows;
+   if(page.length>500)throw new HttpError(409,'سند قدیمی بزرگ نیازمند بررسی مستقل است.');
+  }
   const result=page.map(row=>{const debit=safePostgresInteger(row.debit),credit=safePostgresInteger(row.credit);running+=BigInt(debit)-BigInt(credit);return {...row,id:safePostgresInteger(row.id),journal_id:safePostgresInteger(row.journal_id),position:safePostgresInteger(row.position),posted_sequence:safePostgresInteger(row.posted_sequence),debit,credit,balance:reportRial(running)};});
-  const last=page.length?safePostgresInteger(page.at(-1)!.posted_sequence):null,next=last!=null&&(await db.query(`SELECT 1 ${base} AND j.posting_date>=$4 AND j.posted_sequence>$5 LIMIT 1`,[...values,from,last])).rowCount?last:null;
+  const final=page.at(-1),last=final?safePostgresInteger(final.posted_sequence):null;
+  const next=last!=null&&(await db.query(`SELECT 1 ${base} AND e.entry_date>=$4::date AND e.sequence>$5 LIMIT 1`,[...values,from,last])).rowCount?last:null;
   return {currency:'IRR',account,branch_id:scope.branchId,from,to,opening:reportRial(totals.opening),rows:result,next};
  };return db.isTransaction()?work():db.transaction(work,{isolation:'repeatable read',readOnly:true});
 }

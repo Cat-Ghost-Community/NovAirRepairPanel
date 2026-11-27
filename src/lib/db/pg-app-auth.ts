@@ -4,19 +4,24 @@ import type {Session} from '../auth';
 import {deriveLoginHash,hashLoginPassword} from '../credential-verification';
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
-import {postgresEffectivePermissions,postgresRelation} from './postgres-auth';
+import {postgresEffectivePermissions,postgresRelation,postgresRowRoles} from './postgres-auth';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
+import {consumeAccountTotp} from './pg-account-totp';
 
 const WINDOW_MS=5*60*1000,SESSION_MS=7*24*60*60*1000;
-type UserRow={id:string|number;name:string;email:string;role:string;branch_id:string|number|null;avatar_color:string|null;expires_at:string|Date;branch_active:string|number|null};
+type UserRow={id:string|number;name:string;email:string;role:string;additional_roles?:string[];branch_id:string|number|null;avatar_color:string|null;expires_at:string|Date;branch_active:string|number|null};
 export type PostgresIdentity={session:Session;permissions:string[]};
 export const postgresSessionDigest=(token:string)=>'sha256:'+createHash('sha256').update(token).digest('hex');
 const validToken=(token:unknown):token is string=>typeof token==='string'&&/^[a-f0-9]{48}$/.test(token);
 
 /** Authentication reads current native employment, permissions and session state. */
-export async function authenticatePostgres(db:PostgresDatabase,schema:string,emailInput:unknown,passwordInput:unknown,previousToken?:string):Promise<string>{
+export async function authenticatePostgres(db:PostgresDatabase,schema:string,emailInput:unknown,passwordInput:unknown,previousToken?:string,secondFactor?:unknown):Promise<string>{
  if(typeof emailInput!=='string'||typeof passwordInput!=='string'||emailInput.length>254||emailInput.includes('\0')||passwordInput.length>1024||!emailInput.trim()||!passwordInput)throw new HttpError(400,'ایمیل و گذرواژه معتبر وارد کنید.');
  const table=(name:string)=>postgresRelation(schema,name),email=emailInput.trim().toLowerCase(),key=createHash('sha256').update(email).digest('hex'),now=Date.now();
+ const budget=await db.query<{count:string}>(`INSERT INTO ${table('login_attempts')}(key,count,window_start) VALUES('login:site',1,$1)
+  ON CONFLICT(key) DO UPDATE SET count=CASE WHEN ${table('login_attempts')}.window_start<=$2 THEN 1 ELSE LEAST(${table('login_attempts')}.count+1,181) END,
+  window_start=CASE WHEN ${table('login_attempts')}.window_start<=$2 THEN EXCLUDED.window_start ELSE ${table('login_attempts')}.window_start END RETURNING count`,[now,now-60000]);
+ if(safePostgresInteger(budget.rows[0].count)>180)throw new HttpError(429,'ظرفیت ورود تکمیل شده است. کمی بعد دوباره تلاش کنید.');
  // This standalone statement commits before scrypt. Different processes reserve
  // the same durable budget atomically, including while earlier hashes run.
  const reserved=await db.query<{count:string|number}>(`INSERT INTO ${table('login_attempts')}(key,count,window_start) VALUES($1,1,$2)
@@ -38,6 +43,7 @@ export async function authenticatePostgres(db:PostgresDatabase,schema:string,ema
  return db.transaction(async()=>{
   const current=(await db.query<{id:string|number;branch_id:string|number|null;role:string;branch_active:number|string|null}>(`SELECT u.id,u.branch_id,u.role,b.is_active branch_active FROM ${table('users')} u LEFT JOIN ${table('branches')} b ON b.id=u.branch_id WHERE u.id=$1 AND u.is_active=1 AND u.password_hash=$2 FOR UPDATE OF u`,[user.id,user.password_hash])).rows[0];
   if(!current)throw new HttpError(401,'اطلاعات حساب تغییر کرده است. دوباره وارد شوید.');
+  await consumeAccountTotp(db,schema,current.id,secondFactor);
   if(!['owner','admin'].includes(current.role)&&(current.branch_id==null||Number(current.branch_active)!==1))throw new HttpError(403,'شعبهٔ فعال به حساب شما اختصاص ندارد.');
   if(upgraded)await db.query(`UPDATE ${table('users')} SET password_hash=$1 WHERE id=$2`,[upgraded,current.id]);
   await db.query(`DELETE FROM ${table('login_attempts')} WHERE key=$1`,[key]);
@@ -56,18 +62,24 @@ export async function authenticatePostgres(db:PostgresDatabase,schema:string,ema
  * request actor/session row locks only inside their own domain transaction. */
 export async function loadPostgresIdentity(db:PostgresDatabase,schema:string,token:string|undefined,lockActor=false):Promise<PostgresIdentity|null>{
  if(!validToken(token))return null;
+ return loadPostgresIdentityByDigest(db,schema,postgresSessionDigest(token),lockActor,token);
+}
+
+export async function loadPostgresIdentityByDigest(db:PostgresDatabase,schema:string,digest:string,lockActor=false,legacyToken?:string):Promise<PostgresIdentity|null>{
+ if(!/^sha256:[a-f0-9]{64}$/.test(digest))return null;
+ const tokens=legacyToken?[legacyToken,digest]:[digest];
  if(lockActor&&db.isTransaction())await lockPostgresFinancialShared(db,schema);
- const table=(name:string)=>postgresRelation(schema,name),rows=await db.query<UserRow>(`SELECT u.id,u.name,u.email,u.role,u.branch_id,u.avatar_color,s.expires_at,b.is_active branch_active FROM ${table('sessions')} s JOIN ${table('users')} u ON u.id=s.user_id LEFT JOIN ${table('branches')} b ON b.id=u.branch_id WHERE s.token=ANY($1::text[]) AND u.is_active=1 ORDER BY s.expires_at DESC LIMIT 1${lockActor?' FOR UPDATE OF u,s':''}`,[[token,postgresSessionDigest(token)]]),row=rows.rows[0];
+ const table=(name:string)=>postgresRelation(schema,name),rows=await db.query<UserRow>(`SELECT u.id,u.name,u.email,u.role,to_jsonb(u)->'additional_roles' additional_roles,u.branch_id,u.avatar_color,s.expires_at,b.is_active branch_active FROM ${table('sessions')} s JOIN ${table('users')} u ON u.id=s.user_id LEFT JOIN ${table('branches')} b ON b.id=u.branch_id WHERE s.token=ANY($1::text[]) AND u.is_active=1 ORDER BY s.expires_at DESC LIMIT 1${lockActor?' FOR UPDATE OF u,s':''}`,[tokens]),row=rows.rows[0];
  if(!row)return null;
  const expiration=row.expires_at instanceof Date?row.expires_at.getTime():Date.parse(row.expires_at);
  if(!Number.isFinite(expiration)||expiration<=Date.now()){
   // Read repositories may own a READ ONLY snapshot. Expiration still denies
   // access immediately; cleanup is performed outside an active transaction.
-  if(!db.isTransaction())await db.query(`DELETE FROM ${table('sessions')} WHERE token=ANY($1::text[])`,[[token,postgresSessionDigest(token)]]);return null;
+  if(!db.isTransaction())await db.query(`DELETE FROM ${table('sessions')} WHERE token=ANY($1::text[])`,[tokens]);return null;
  }
  if(!['owner','admin'].includes(row.role)&&(row.branch_id==null||Number(row.branch_active)!==1))return null;
- const user:Session['user']={id:safePostgresInteger(row.id),name:String(row.name),email:String(row.email),role:String(row.role),branch_id:row.branch_id==null?null:safePostgresInteger(row.branch_id),avatar_color:String(row.avatar_color??'#0ea5e9')};
- return {session:{user},permissions:await postgresEffectivePermissions(db,schema,user.id,user.role)};
+ const user:Session['user']={id:safePostgresInteger(row.id),name:String(row.name),email:String(row.email),role:String(row.role),roles:postgresRowRoles(String(row.role),row.additional_roles),branch_id:row.branch_id==null?null:safePostgresInteger(row.branch_id),avatar_color:String(row.avatar_color??'#0ea5e9')};
+ return {session:{user},permissions:await postgresEffectivePermissions(db,schema,user.id,user.role,user.roles)};
 }
 
 export async function getPostgresSessionByToken(db:PostgresDatabase,schema:string,token:string|undefined):Promise<Session|null>{return (await loadPostgresIdentity(db,schema,token))?.session??null;}

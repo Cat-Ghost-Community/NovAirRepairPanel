@@ -22,19 +22,19 @@ export function PrintSettingsForm({values,name}:{values:Record<string,string>;na
    await postFinancial('/api/settings',{values:form});toast('تنظیمات چاپ ذخیره شد.');router.refresh();
   }catch(cause){setError(cause instanceof Error?cause.message:'ارتباط برقرار نشد؛ دوباره تلاش کنید.');}finally{lock.current=false;setBusy(false);}
  }
- return <form onSubmit={event=>void save(event)} className="space-y-5 p-5"><p className="text-sm leading-7 text-zinc-500">تنظیمات ظاهر هنگام چاپ اعمال می‌شوند؛ مبلغ، شماره و سوابق مالی اسناد تغییر نمی‌کنند. تصویر امضای ثبت‌شده همیشه حفظ و نمایش داده می‌شود. برای PDF، در پنجرهٔ چاپ «Save as PDF» را انتخاب و سربرگ و پابرگ مرورگر را خاموش کنید.</p>
-  <fieldset disabled={busy} className="grid gap-4 sm:grid-cols-2">{fields.map(([key,label])=><label key={key} className={['business_address','print_footer'].includes(key)?'sm:col-span-2':''}><span className="label">{label}</span>
+ return <form onSubmit={event=>void save(event)} className="space-y-5 px-4 py-4 sm:px-5"><p className="text-sm leading-7 text-zinc-500">تنظیمات ظاهر هنگام چاپ اعمال می‌شوند؛ مبلغ، شماره و سوابق مالی اسناد تغییر نمی‌کنند. تصویر امضای ثبت‌شده همیشه حفظ و نمایش داده می‌شود. برای PDF، در پنجرهٔ چاپ «Save as PDF» را انتخاب و سربرگ و پابرگ مرورگر را خاموش کنید.</p>
+  <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">{fields.map(([key,label])=><label key={key} className={['business_address','print_footer'].includes(key)?'min-w-0 sm:col-span-2':'min-w-0'}><span className="label">{label}</span>
    {selects[key]?<select aria-label={label} className="input" value={form[key]} onChange={event=>setForm(previous=>({...previous,[key]:event.target.value}))}>{selects[key]?.map(([value,text])=><option key={value} value={value}>{text}</option>)}</select>:
     ['business_address','print_footer'].includes(key)?<textarea aria-label={label} className="input min-h-20" maxLength={600} value={form[key]} onChange={event=>setForm(previous=>({...previous,[key]:event.target.value}))}/>:
-    <input aria-label={label} className="input" type={key==='print_accent'?'color':['print_font_size','print_margin'].includes(key)?'number':'text'} min={key==='print_font_size'?9:5} max={key==='print_font_size'?14:20} step={1} maxLength={key==='business_phone'?80:undefined} dir="ltr" value={form[key]} aria-invalid={!!errors[key]} onChange={event=>setForm(previous=>({...previous,[key]:event.target.value}))}/>}
+    <input aria-label={label} className={key==='print_accent'?'input h-10':'input'} type={key==='print_accent'?'color':['print_font_size','print_margin'].includes(key)?'number':'text'} min={key==='print_font_size'?9:5} max={key==='print_font_size'?14:20} step={1} maxLength={key==='business_phone'?80:undefined} dir="ltr" value={form[key]} aria-invalid={!!errors[key]} onChange={event=>setForm(previous=>({...previous,[key]:event.target.value}))}/>}
    {errors[key]&&<span className="mt-1 block text-xs text-red-600" role="alert">{errors[key]}</span>}
   </label>)}</fieldset>
   <p className="text-xs leading-6 text-zinc-500">در رسید رول ۸۰ میلی‌متری، قلم ۱۰ پوینت و حاشیهٔ ۳ میلی‌متر برای حفظ فضای مفید و خوانایی ثابت است.</p>
-  <section aria-label="پیش‌نمایش نمونهٔ سند" className="rounded-lg border border-zinc-200 bg-white p-5 text-zinc-900" style={{fontSize:Number(preview.print_font_size)+'pt','--document-accent':preview.print_accent} as React.CSSProperties}>
+  <section aria-label="پیش‌نمایش نمونهٔ سند" className="rounded-lg border border-zinc-200 bg-white p-3 wrap-anywhere text-zinc-900 sm:p-5" style={{fontSize:Number(preview.print_font_size)+'pt','--document-header-align':preview.print_header_align} as React.CSSProperties}>
    <p className="mb-4 text-xs text-zinc-500">پیش‌نمایش نمونه؛ سند مالی نیست. صفحه‌بندی نهایی در پیش‌نمایش چاپ دیده می‌شود.</p>
    <div style={{color:preview.print_accent}}><DocumentBrand name={name||'نام کسب‌وکار'} settings={preview}/></div><div className="my-3 border-t" style={{borderColor:preview.print_accent}}/>
-   <div className="flex justify-between gap-3" style={{paddingBlock:preview.print_density==='compact'?'1.5mm':'2.5mm'}}><span>خدمات تعمیر — شرح عملیات</span><span>مبلغ طبق فاکتور</span></div>
-   {preview.print_show_signature==='1'&&<div className="mt-6 flex justify-between gap-3 text-sm"><span>امضای مشتری</span><span>مهر و امضای تعمیرگاه</span></div>}<DocumentFooter settings={preview}/>
+   <div className="flex flex-wrap justify-between gap-3" style={{paddingBlock:preview.print_density==='compact'?'1.5mm':'2.5mm'}}><span>خدمات تعمیر — شرح عملیات</span><span>مبلغ طبق فاکتور</span></div>
+   {preview.print_show_signature==='1'&&<div className="mt-6 flex flex-wrap justify-between gap-3 text-sm"><span>امضای مشتری</span><span>مهر و امضای تعمیرگاه</span></div>}<DocumentFooter settings={preview}/>
   </section>
   {error&&<p role="alert" className="text-sm text-red-600">{error}</p>}
   <button className="btn-primary" type="submit" disabled={busy||invalid}>{busy?'در حال ذخیره…':'ذخیره تنظیمات چاپ'}</button>

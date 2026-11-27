@@ -31,6 +31,14 @@ export async function verifyPostgresLedgerEvidence(db:PostgresDatabase,schema:st
    for(const row of batch.rows){const id=safePostgresInteger(row.id);if(createHash('sha256').update(String(row.payload_json)).digest('hex')!==row.payload_hash||row.event_key!==`${row.source_type}:${row.source_id}:${row.event_type}`){problem(id,'source_event_digest');errorCount++;}
     try{const payload=JSON.parse(String(row.payload_json));if(String(payload.document.id)!==row.source_id||(payload.document.branch_id!=null&&payload.document.branch_id!==safePostgresInteger(row.branch_id))){problem(id,'source_event_reference');errorCount++;}}catch{problem(id,'source_event_payload');errorCount++;}after=id;events++;
    }
-  }return {count,events,valid:errorCount===0,error_count:errorCount,errors,errors_truncated:errorCount>errors.length,application_ready:false};
+  }
+  // Older backup manifests are verified before upgrade, then checked again once
+  // the new books have been created and reconciled.
+  const books=(await db.query(`SELECT to_regclass($1) relation`,[table('book_import_differences')])).rows[0].relation;
+  if(books){
+   const differences=(await db.query(`SELECT journal_id,reason FROM ${table('book_import_differences')} LIMIT 1001`)).rows;
+   for(const difference of differences){problem(safePostgresInteger(difference.journal_id),'books_'+difference.reason);errorCount++;}
+  }
+  return {count,events,valid:errorCount===0,error_count:errorCount,errors,errors_truncated:errorCount>errors.length,application_ready:false};
  },db.isTransaction()?{}:{isolation:'repeatable read',readOnly:true});
 }

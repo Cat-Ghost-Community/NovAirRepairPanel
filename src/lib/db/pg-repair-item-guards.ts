@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
 
@@ -33,10 +34,11 @@ export function postgresRepairItemStatements(schema:string){const q=(table:strin
  `CREATE CONSTRAINT TRIGGER repaid_repair_item_commit AFTER INSERT OR DELETE ON ${q('ticket_items')} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${q('repaid_repair_item_commit')}()`,
  ];}
 export async function verifyPostgresRepairItemGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const defs=definitions(schema);
  if((await db.query(`SELECT 1 FROM ${postgresRelation(schema,'_repaid_migrations')} WHERE version>=32`)).rowCount){const forward=(await import('./pg-managed-repair-guards')).postgresManagedRepairOverrides(schema);Object.assign(defs,Object.fromEntries(Object.entries(forward).filter(([name])=>Object.hasOwn(defs,name))));}
  const rows=(await db.query(`SELECT p.proname,p.prosrc,p.prosecdef,p.pronargs,p.provolatile,p.proconfig,p.prorettype::regtype::text result FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname=ANY($2::text[])`,[schema,Object.keys(defs)])).rows;
- for(const [name,body]of Object.entries(defs)){const row=rows.find(row=>row.proname===name);if(!row||row.prosrc!==body||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native repair cost source guard missing or altered');}if(rows.length!==Object.keys(defs).length)throw Error('Duplicate repair cost source guard');
+ for(const [name,body]of Object.entries(defs)){const row=rows.find(row=>row.proname===name);if(!row||row.prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,body):body)||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native repair cost source guard missing or altered');}if(rows.length!==Object.keys(defs).length)throw Error('Duplicate repair cost source guard');
  const triggers=(await db.query(`SELECT t.tgname,t.tgenabled,t.tgtype,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgqual IS NOT NULL conditional,p.proname,pn.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pn ON pn.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname='ticket_items' AND NOT t.tgisinternal`,[schema])).rows;
  for(const [suffix,mask,deferred]of [['guard',31,false],['truncate',34,false],['audit',13,false],['commit',13,true]] as const){const name='repaid_repair_item_'+suffix,row=triggers.find(row=>row.tgname===name),fn=suffix==='truncate'?'repaid_repair_item_guard':name;if(!row||row.tgenabled!=='O'||row.tgtype!==mask||row.tgdeferrable!==deferred||row.tginitdeferred!==deferred||row.tgnargs!==0||row.conditional||row.proname!==fn||row.nspname!==schema)throw Error('Native repair cost source trigger missing or altered');}if(triggers.some(row=>row.tgname==='repaid_unported_write'))throw Error('Native repair cost lines remain fenced');return {verified:true};
 }

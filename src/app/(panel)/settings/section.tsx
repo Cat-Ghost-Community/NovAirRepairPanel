@@ -39,9 +39,9 @@ export function SettingsSection({
   return (
     <section
       id={id}
-      className="glass-panel scroll-mt-24 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm transition-shadow hover:shadow dark:border-zinc-800 dark:bg-zinc-900"
+      className="glass-panel min-w-0 scroll-mt-36 rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
     >
-      <header className="flex flex-wrap items-start gap-3 border-b border-zinc-100 bg-zinc-50/70 px-4 py-4 sm:px-5 dark:border-zinc-800/70 dark:bg-zinc-900/60">
+      <header className="flex items-start gap-3 rounded-t-2xl border-b border-zinc-100 bg-zinc-50/70 px-4 py-4 sm:px-5 dark:border-zinc-800/70 dark:bg-zinc-900/60">
         <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${TONES[tone]}`} aria-hidden>
           <Icon name={icon} size={19} />
         </span>
@@ -50,7 +50,7 @@ export function SettingsSection({
             <span className="rounded-full bg-zinc-200/70 px-2 py-0.5 text-[10px] font-semibold text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
               {toFaDigits(index)}
             </span>
-            <h2 className="text-[15px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">{title}</h2>
+            <h2 id={`heading-${id}`} className="text-[15px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">{title}</h2>
             {badge}
           </div>
           <p className="mt-1 max-w-3xl text-xs leading-5 text-zinc-500 dark:text-zinc-400">{desc}</p>
@@ -78,14 +78,14 @@ export function SettingsStat({
   return (
     <a
       href={href}
-      className="group flex items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2.5 transition-colors hover:border-brand-300 hover:bg-brand-50/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-brand-700 dark:hover:bg-brand-500/5"
+      className="group flex min-w-0 items-start gap-3 rounded-xl border border-zinc-200 bg-white px-3 py-2.5 transition-colors hover:border-brand-300 hover:bg-brand-50/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-brand-700 dark:hover:bg-brand-500/5"
     >
       <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${TONES[tone]}`} aria-hidden>
         <Icon name={icon} size={17} />
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-[11px] text-zinc-500 dark:text-zinc-400">{label}</span>
-        <span className="block truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{value}</span>
+        <span className="block wrap-anywhere text-[11px] text-zinc-500 dark:text-zinc-400">{label}</span>
+        <span className="block wrap-anywhere text-sm font-semibold text-zinc-900 dark:text-zinc-100">{value}</span>
       </span>
     </a>
   );

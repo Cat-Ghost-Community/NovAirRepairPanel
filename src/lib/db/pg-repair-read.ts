@@ -4,6 +4,7 @@ import {quantityValue} from '../money';
 import {orderDate} from '../repair-orders-shared';
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
+import {hasRestrictedTechnicianRole} from '../auth-roles';
 import {resolvePaging} from '../pagination';
 import type {BoardView} from '../board-shared';
 import type {WorkLogRow} from '../worklog-shared';
@@ -43,8 +44,10 @@ export async function postgresRepairBoard(db:PostgresDatabase,schema:string,toke
   const balance=actor.hidePrices?'NULL::numeric':`(SELECT COALESCE(SUM(GREATEST(i.total-i.paid,0)),0) FROM ${q('effective_invoices')} i WHERE i.ticket_id=t.id AND i.branch_id=t.branch_id AND i.type!='purchase' AND i.status NOT IN ('draft','cancelled'))`;
   const projection=`t.id,t.work_version,t.number,t.priority,t.problem,t.estimated_completion,t.ready_at,t.is_warranty,t.status_id,t.customer_id,t.technician_id,t.technician2_id,t.created_at,c.first_name,c.last_name,d.brand,d.model,d.type,s.name status_name,s.color status_color,s.category status_category,u.name tech_name,u.avatar_color,b.name branch_name,${balance} balance`;
   const tickets=(await db.query(`WITH ranked AS(SELECT t.id,row_number() OVER(PARTITION BY t.status_id ORDER BY ${order}) stage_rank ${selected}) SELECT ${projection} ${selected} AND t.id IN(SELECT id FROM ranked WHERE $7::bigint IS NULL OR stage_rank<=$7) ORDER BY ${order} LIMIT $8 OFFSET $9`,[...args,activeStatus?pgId(activeStatus):null,previewLimit,previewLimit===null?p.perPage:200*previewLimit,previewLimit===null?p.offset:0])).rows.map(raw=>{const row=present<Pick<RepairRead,'id'|'work_version'|'number'|'priority'|'problem'|'estimated_completion'|'status_id'|'status_name'|'brand'|'model'|'first_name'|'last_name'|'technician_id'|'technician2_id'|'tech_name'|'branch_name'|'is_warranty'>>(raw,actor.hidePrices);requirePostgresReadFields(row,['number']);return {...row,balance:raw.balance==null?null:number(raw.balance)};});
-  const technicians=(await db.query(`SELECT id,name FROM ${q('users')} WHERE role IN ('technician','repair_manager') AND is_active=1 AND ($1::bigint IS NULL OR branch_id=$1) ORDER BY name,id`,[actor.branchId])).rows.map(r=>({id:number(r.id),name:String(r.name)}));
-  return {statuses:statuses.map(s=>({...s,allowed_next:JSON.stringify(s.allowed_next)})),tickets,counts,technicians,total,paging:p,previewLimit,view,activeStatus,canMove:hasPerm(actor.permissions,'repairs.status'),workerId:actor.session.user.role==='technician'&&actor.workflow.mode!=='legacy'?actor.session.user.id:undefined};
+  const technicians=(await db.query(`SELECT id,name FROM ${q('users')} WHERE (role IN ('technician','repair_manager') OR additional_roles && ARRAY['technician','repair_manager']::text[]) AND is_active=1 AND ($1::bigint IS NULL OR branch_id=$1) ORDER BY name,id`,[actor.branchId])).rows.map(r=>({id:number(r.id),name:String(r.name)}));
+  const user=actor.session.user;
+  const limitWork=hasRestrictedTechnicianRole(user)&&(actor.workflow.mode!=='legacy'||user.role==='accountant'&&(await db.query(`SELECT value FROM ${q('settings')} WHERE key='flag:repairs.only_assigned'`)).rows[0]?.value==='1');
+  return {statuses:statuses.map(s=>({...s,allowed_next:JSON.stringify(s.allowed_next)})),tickets,counts,technicians,total,paging:p,previewLimit,view,activeStatus,canMove:hasPerm(actor.permissions,'repairs.status'),workerId:limitWork?user.id:undefined};
  },{isolation:'repeatable read',readOnly:true});
 }
 export async function listPostgresRepairs(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,options:{page?:number;perPage?:number;mine?:boolean;q?:string;status?:string;delayed?:boolean;completed?:boolean;from?:string;to?:string}={}){

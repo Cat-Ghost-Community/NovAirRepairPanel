@@ -84,7 +84,7 @@ verify_control_sources() {
   # hook-modified management code into the next root-executed release.
   [[ ! -L $candidate/deploy && ! -L $candidate/deploy/wizard ]] || return 1
   list=$(mktemp "$APP_DIR/.control-list.XXXXXX") || return 1
-  git --git-dir="$APP_DIR/repository.git" ls-tree -rz --name-only "$RELEASE_SHA" -- setup.sh install.sh deploy.sh manage.sh deploy/wizard deploy/repaid-backup.timer deploy/repaid-backup-check.timer > "$list" || { rm -f -- "$list"; return 1; }
+  git --git-dir="$APP_DIR/repository.git" ls-tree -rz --name-only "$RELEASE_SHA" -- setup.sh install.sh deploy.sh manage.sh deploy/wizard deploy/repaid-pitr.sh deploy/repaid-backup.timer deploy/repaid-backup-check.timer > "$list" || { rm -f -- "$list"; return 1; }
   while IFS= read -r -d '' control; do
     parent=${control%/*}; while [[ $parent != "$control" && $parent != . ]]; do [[ ! -L $candidate/$parent ]] || { rm -f -- "$list"; return 1; }; [[ $parent == */* ]] || break; parent=${parent%/*}; done
     [[ -f $candidate/$control && ! -L $candidate/$control ]] || { rm -f -- "$list"; return 1; }
@@ -134,19 +134,81 @@ snapshot_before_update() {
     BACKUP_SET=$(printf '%s' "$output" | "$NODE_BIN" -pe 'const v=JSON.parse(require("fs").readFileSync(0,"utf8"));if(v.archived!==true||!/^[a-f0-9]{64}$/.test(v.snapshot))throw Error("Verified snapshot identity required");v.snapshot') || return 1
     info "Encrypted PostgreSQL recovery point created: $BACKUP_SET"
 }
+UPDATE_RECOVERY_FILE=/etc/repaid/unpublished-update-recovery
+write_update_recovery() {
+  local destination=$UPDATE_RECOVERY_FILE temp
+  [[ ! -L $destination ]] || return 1
+  temp=$(mktemp "$destination.XXXXXX") || return 1
+  chmod 0600 "$temp" && printf '%s\n' "$1" "$2" "$3" "$4" "$5" > "$temp" && mv -fT -- "$temp" "$destination"
+}
+discard_update_recovery() {
+  [[ ! -e $UPDATE_RECOVERY_FILE && ! -L $UPDATE_RECOVERY_FILE ]] || {
+    assert_secret_file "$UPDATE_RECOVERY_FILE" && rm -f -- "$UPDATE_RECOVERY_FILE"
+  }
+}
+recover_unpublished_update() {
+  [[ -f $MAINTENANCE_FILE ]] && assert_secret_file "$UPDATE_RECOVERY_FILE" || return 1
+  local -a record
+  mapfile -t record < "$UPDATE_RECOVERY_FILE"
+  [[ ${#record[@]} == 5 ]] || { fail 'Invalid unpublished update evidence.'; return 1; }
+  local previous=${record[0]} candidate=${record[1]} snapshot=${record[2]} schema=${record[3]} generation=${record[4]} output phase selected
+  selected=$(readlink -f "$APP_DIR/current") || return 1
+  [[ $previous == "$PREVIOUS_RELEASE" && $schema == "$PREVIOUS_SCHEMA" && $snapshot =~ ^[a-f0-9]{64}$ && $schema =~ ^[a-f0-9]{64}$ &&
+     ( $selected == "$previous" || $selected == "$candidate" ) && ( -z $generation || $generation =~ ^[a-f0-9]{24}$ ) ]] ||
+    { fail 'Unpublished update evidence differs from the managed release.'; return 1; }
+  assert_release "$previous" && assert_release "$candidate" || return 1
+  confirm_exact RECOVER_UPDATE "restore the verified pre-update snapshot $snapshot with the previous code; keep the failed database" || return 1
+  pause_backup_timers && systemctl stop "$SERVICE" || return 1
+  if [[ -z $generation ]]; then
+    output=$(run_pg_promotion "$previous" prepare "$snapshot" 2>> "$DEPLOY_LOG") || return 1
+    generation=$(printf '%s' "$output" | "$NODE_BIN" -pe 'const v=JSON.parse(require("fs").readFileSync(0,"utf8"));if(v.phase!=="staged"||!/^[a-f0-9]{24}$/.test(v.generation)||v.snapshot!==process.argv[1])throw Error("Verified pre-update recovery required");v.generation' "$snapshot") || return 1
+    write_update_recovery "$previous" "$candidate" "$snapshot" "$schema" "$generation" || return 1
+  fi
+  output=$(run_pg_promotion "$previous" status "$generation" 2>> "$DEPLOY_LOG") || return 1
+  phase=$(printf '%s' "$output" | "$NODE_BIN" -pe 'const v=JSON.parse(require("fs").readFileSync(0,"utf8"));if(v.generation!==process.argv[1]||v.snapshot!==process.argv[2])throw Error("Recovery provenance differs");v.phase' "$generation" "$snapshot") || return 1
+  case $phase in
+    staged|applying|applied) run_pg_promotion "$previous" activate "$generation" >> "$DEPLOY_LOG" 2>&1 || return 1;;
+    completed) ;;
+    *) fail 'Recovery generation needs review. Both databases remain retained.'; return 1;;
+  esac
+  activate_link "$previous" && write_services && systemctl start "$SERVICE" && backend_health || {
+    systemctl stop "$SERVICE"; fail 'Recovery target startup failed. Maintenance and both databases remain available for review.'; return 1
+  }
+  verify_active_pitr && write_nginx tls && public_health || return 1
+  if [[ $phase != completed ]]; then run_pg_promotion "$previous" complete "$generation" >> "$DEPLOY_LOG" 2>&1 || return 1; fi
+  resume_backup_timers && discard_update_recovery && rm -f -- "$MAINTENANCE_FILE" || return 1
+  info 'Verified pre-update database and previous release are serving. The failed database was retained.'
+}
 pause_backup_timers() {
   local -a timers=(repaid-backup.timer repaid-backup-check.timer) units=(repaid-backup.service repaid-backup-check.service)
   timers+=(repaid-postgres-recovery-worker.timer); units+=(repaid-postgres-recovery-worker.service)
+  local optional
+  for optional in backup-retention pitr-backup pitr-check; do
+    if [[ -f /etc/systemd/system/repaid-$optional.timer ]]; then
+      timers+=("repaid-$optional.timer"); units+=("repaid-$optional.service")
+    fi
+  done
   systemctl stop "${timers[@]}" || return 1
   local unit state
   for unit in "${units[@]}"; do
     state=$(systemctl show "$unit" --property=ActiveState --value) || return 1
     case $state in inactive|failed) ;; *) systemctl start "${timers[@]}"; fail 'A backup/check is running; retry update after it finishes. No active job was killed.'; return 1;; esac
   done
+  if [[ -f /etc/systemd/system/repaid-sms-worker.service ]] && ! systemctl stop repaid-sms-worker.service; then
+    systemctl start "${timers[@]}"; return 1
+  fi
 }
-resume_backup_timers() { systemctl start repaid-backup.timer repaid-backup-check.timer repaid-postgres-recovery-worker.timer; }
+resume_backup_timers() {
+  systemctl start repaid-backup.timer repaid-backup-check.timer repaid-postgres-recovery-worker.timer || return 1
+  local optional
+  for optional in backup-retention pitr-backup pitr-check; do
+    if [[ -f /etc/systemd/system/repaid-$optional.timer ]]; then systemctl start "repaid-$optional.timer" || return 1; fi
+  done
+  if [[ -f /etc/systemd/system/repaid-sms-worker.service ]]; then systemctl start repaid-sms-worker.service || return 1; fi
+}
 smart_update() {
   require_root && require_linux && load_config && site_lock && resource_preflight || return 1
+  [[ ! -e $UPDATE_RECOVERY_FILE && ! -L $UPDATE_RECOVERY_FILE ]] || { fail 'An unpublished update must be recovered before another update.'; return 1; }
   [[ -z ${REQUESTED_REPO:-} || $REQUESTED_REPO == "$GIT_REPO" ]] || { fail 'Repository changes require a separate reviewed installation.'; return 1; }
   [[ -z ${REQUESTED_REF:-} ]] || { GIT_REF=$REQUESTED_REF; validate_config || return 1; }
   local old before after
@@ -162,29 +224,41 @@ smart_update() {
   fi
   before=$(run_app "$old" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
   PREVIOUS_RELEASE=$old; PREVIOUS_SCHEMA=$before; save_config || return 1
-  installation_deployment "$CANDIDATE" migrate --apply >> "$DEPLOY_LOG" 2>&1 || { systemctl start "$SERVICE"; fail 'Atomic schema application failed; maintenance remains for review.'; return 1; }
-  postgres_apply_grants || { fail 'Native application grants did not verify; maintenance remains.'; return 1; }
+  write_update_recovery "$old" "$CANDIDATE" "$BACKUP_SET" "$before" '' || return 1
+  if ! installation_deployment "$CANDIDATE" migrate --apply >> "$DEPLOY_LOG" 2>&1; then
+    after=$(run_app "$old" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
+    if [[ $after == "$before" ]]; then
+      systemctl start "$SERVICE" && backend_health && discard_update_recovery && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE" || return 1
+      fail 'Migration failed. The unchanged previous release is serving again.'; return 1
+    fi
+    fail 'Migration failed and schema identity changed. Maintenance remains for reviewed recovery.'; return 1
+  fi
+  postgres_apply_grants "$CANDIDATE" || { fail 'Candidate application grants failed; pre-update recovery remains available.'; return 1; }
   activate_link "$CANDIDATE" && write_services && systemctl start "$SERVICE" || return 1
   if ! backend_health; then
     systemctl stop "$SERVICE" || return 1
     after=$(run_app "$CANDIDATE" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
-    if [[ $after == "$before" ]]; then activate_link "$old" && systemctl start "$SERVICE" && backend_health && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE"; fi
-    fail 'Candidate failed. No database was restored; schema-changing recovery requires review. Check service logs.'; return 1
+    if [[ $after == "$before" ]]; then activate_link "$old" && systemctl start "$SERVICE" && backend_health && discard_update_recovery && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE"; fi
+    fail 'Candidate failed. Use the rollback command to review the recorded pre-update recovery point. Check service logs.'; return 1
   fi
-  resume_backup_timers && rm -f -- "$MAINTENANCE_FILE" || return 1
-  public_health || { touch "$MAINTENANCE_FILE"; fail 'HTTPS proxy verification failed; maintenance retained.'; return 1; }
+  write_nginx tls && systemctl enable repaid-sms-worker.service repaid-backup-retention.timer || return 1
+  verify_active_pitr && public_health || { fail 'Archive or HTTPS verification failed; maintenance and update recovery retained.'; return 1; }
+  enable_pitr_timers && resume_backup_timers && discard_update_recovery && rm -f -- "$MAINTENANCE_FILE" || return 1
   info "Healthy release active: $RELEASE_SHA"
 }
 rollback_code() {
   require_root && require_linux && load_config && site_lock || return 1
+  if [[ -e $UPDATE_RECOVERY_FILE || -L $UPDATE_RECOVERY_FILE ]]; then recover_unpublished_update; return $?; fi
   [[ -n ${PREVIOUS_RELEASE:-} && -n ${PREVIOUS_SCHEMA:-} ]] || { fail 'No prior managed release recorded.'; return 1; }
   assert_release "$PREVIOUS_RELEASE" || return 1
   local current schema_now; current=$(readlink -f "$APP_DIR/current")
+  schema_now=$(run_app "$current" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
+  [[ $schema_now == "$PREVIOUS_SCHEMA" ]] || { fail 'The published schema differs from the previous release. Use separately reviewed restore promotion.'; return 1; }
   confirm_exact ROLLBACK 'roll back code only, preserving all current data' || return 1
   pause_backup_timers || return 1
   touch "$MAINTENANCE_FILE"; systemctl stop "$SERVICE" || return 1
   schema_now=$(run_app "$current" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
-  if [[ $schema_now != "$PREVIOUS_SCHEMA" ]]; then systemctl start "$SERVICE"; fail 'Schema differs from the previous release. Automatic rollback blocked; no database was replaced.'; return 1; fi
+  if [[ $schema_now != "$PREVIOUS_SCHEMA" ]]; then systemctl start "$SERVICE" && backend_health && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE"; fail 'Schema changed during rollback admission; the current release was retained.'; return 1; fi
   snapshot_before_update "$current" || return 1
   activate_link "$PREVIOUS_RELEASE" && systemctl start "$SERVICE" && backend_health || return 1
   resume_backup_timers && rm -f -- "$MAINTENANCE_FILE" || return 1; info 'Previous code active; customer data preserved.'

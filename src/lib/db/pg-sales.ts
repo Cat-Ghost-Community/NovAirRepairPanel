@@ -1,10 +1,11 @@
+import {hasAccountRole} from '../auth-roles';
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
 import {multiplyRial,percentRial,quantityValue,quantityMicro,sumRial} from '../money';
 import {postgresRelation} from './postgres-auth';
 import {requirePostgresIdentity} from './pg-app-auth';
 import {postgresDurableOperation} from './postgres-operations';
-import {createPostgresReceiptInTransaction,lockPostgresCustomerFunds,nextPostgresNumber,pgId,pgMoney,pgRecord,pgText,postgresFinancialAudit,scopeFor} from './pg-customer-finance';
+import {createPostgresReceiptInTransaction,exactQuantity,lockPostgresCustomerFunds,nextPostgresNumber,pgId,pgMoney,pgRecord,pgText,postgresFinancialAudit,scopeFor} from './pg-customer-finance';
 import {capturePostgresFinancialDocument} from './postgres-financial-events';
 import {movePostgresStock} from './postgres-inventory';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
@@ -36,7 +37,7 @@ export async function createPostgresSale(db:PostgresDatabase,schema:string,token
  });
 }
 async function requirePosRead(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null){
- const scope=await requirePostgresIdentity(db,schema,token,'sales.view',branch),flag=(await db.query(`SELECT value FROM ${postgresRelation(schema,'settings')} WHERE key='flag:hide.prices'`)).rows[0];if(!['owner','admin'].includes(scope.session.user.role)&&(flag?flag.value==='1':scope.session.user.role==='technician'))throw new HttpError(403,'نمایش قیمت صندوق برای این حساب مجاز نیست.');return scope;
+ const scope=await requirePostgresIdentity(db,schema,token,'sales.view',branch),flag=(await db.query(`SELECT value FROM ${postgresRelation(schema,'settings')} WHERE key='flag:hide.prices'`)).rows[0];if(!['owner','admin'].includes(scope.session.user.role)&&(flag?flag.value==='1':scope.session.user.role==='technician'&&!hasAccountRole(scope.session.user,'sales')))throw new HttpError(403,'نمایش قیمت صندوق برای این حساب مجاز نیست.');return scope;
 }
 export async function readPostgresPosCatalog(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,search=''){
  const target=await scopeFor(db,schema,token,'sales.view',branch),term=pgText(search,200)??'',q=(name:string)=>postgresRelation(schema,name);
@@ -45,4 +46,43 @@ export async function readPostgresPosCatalog(db:PostgresDatabase,schema:string,t
   return {branchId:target,branchName:String(branchRow.name),taxRate:Number(await taxRate(db,schema)),hasMore:parts.length>100||services.length>100,parts:parts.slice(0,100).map(row=>({...row,id:pgId(row.id),price:pgMoney(row.price),wholesale_price:row.wholesale_price==null?null:pgMoney(row.wholesale_price),avg_cost:pgMoney(row.avg_cost??0),stock:quantityValue(row.stock)})),services:services.slice(0,100).map(row=>({id:pgId(row.id),name:String(row.name),price:pgMoney(row.price)}))};
  },{isolation:'repeatable read',readOnly:true});
 }
-export async function listPostgresSales(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,page=1){if(!Number.isSafeInteger(page)||page<1||page>100000)throw new HttpError(400,'صفحهٔ فروش معتبر نیست.');const q=(name:string)=>postgresRelation(schema,name);return db.transaction(async()=>{const scope=await requirePosRead(db,schema,token,branch),rows=(await db.query(`SELECT s.*,c.first_name,c.last_name,(SELECT count(*) FROM ${q('sale_items')} WHERE sale_id=s.id) item_count FROM ${q('sales')} s LEFT JOIN ${q('customers')} c ON c.id=s.customer_id WHERE ($1::bigint IS NULL OR s.branch_id=$1) ORDER BY s.created_at DESC,s.id DESC LIMIT 101 OFFSET $2`,[scope.branchId,(page-1)*100])).rows;const fields=new Set(['id','customer_id','branch_id','subtotal','discount','tax','total','paid','user_id','item_count']);return {sales:rows.slice(0,100).map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>key!=='native_transaction_id').map(([key,value])=>[key,value==null?null:fields.has(key)?safePostgresInteger(value as string):value]))),page,hasMore:rows.length>100};},{isolation:'repeatable read',readOnly:true});}
+export async function listPostgresSales(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,page=1,query=''){
+ if(!Number.isSafeInteger(page)||page<1||page>100000)throw new HttpError(400,'صفحهٔ فروش معتبر نیست.');
+ const search=pgText(query,200)??'',q=(name:string)=>postgresRelation(schema,name);
+ return db.transaction(async()=>{
+  const scope=await requirePosRead(db,schema,token,branch);
+  const rows=(await db.query(`SELECT s.*,c.first_name,c.last_name,c.company,
+   (SELECT count(*) FROM ${q('sale_items')} WHERE sale_id=s.id) item_count
+   FROM ${q('sales')} s LEFT JOIN ${q('customers')} c ON c.id=s.customer_id
+   WHERE ($1::bigint IS NULL OR s.branch_id=$1)
+   AND ($2='' OR strpos(lower(concat_ws(' ',s.number,c.company,c.first_name,c.last_name)),lower($2))>0)
+   ORDER BY s.created_at DESC,s.id DESC LIMIT 101 OFFSET $3`,[scope.branchId,search,(page-1)*100])).rows;
+  const fields=new Set(['id','customer_id','branch_id','subtotal','discount','tax','total','paid','user_id','item_count']);
+  return {sales:rows.slice(0,100).map(row=>Object.fromEntries(Object.entries(row).filter(([key])=>key!=='native_transaction_id')
+   .map(([key,value])=>[key,value==null?null:fields.has(key)?safePostgresInteger(value as string):value]))),page,hasMore:rows.length>100};
+ },{isolation:'repeatable read',readOnly:true});
+}
+
+export async function readPostgresSale(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,id:number){
+ const q=(name:string)=>postgresRelation(schema,name);
+ return db.transaction(async()=>{
+  const scope=await requirePosRead(db,schema,token,branch);
+  const sale=(await db.query(`SELECT s.id,s.number,s.created_at,s.customer_id,s.status,s.total,s.subtotal,s.discount,s.tax,s.paid,
+   b.name branch_name,c.company,c.first_name,c.last_name FROM ${q('sales')} s
+   LEFT JOIN ${q('branches')} b ON b.id=s.branch_id LEFT JOIN ${q('customers')} c ON c.id=s.customer_id
+   WHERE s.id=$1 AND ($2::bigint IS NULL OR s.branch_id=$2)`,[pgId(id),scope.branchId])).rows[0];
+  if(!sale)throw new HttpError(404,'فروش یافت نشد.');
+  const lines=(await db.query(`SELECT id,name,qty,unit_price,total FROM ${q('sale_items')} WHERE sale_id=$1 ORDER BY id LIMIT 301`,[id])).rows;
+  if(lines.length>300)throw new HttpError(409,'اقلام این فروش نیازمند بررسی مستقل است.');
+  const invoice=hasPerm(scope.permissions,'invoices.view')?(await db.query(`SELECT id,number FROM ${q('invoices')} WHERE sale_id=$1 AND status<>'cancelled'
+   AND ($2::bigint IS NULL OR branch_id=$2) ORDER BY id DESC LIMIT 1`,[id,scope.branchId])).rows[0]:null;
+  const canCreateInvoice=invoice==null&&sale.customer_id!=null&&sale.status==='completed'&&hasPerm(scope.permissions,'invoices.view')&&hasPerm(scope.permissions,'invoices.create');
+  return {
+   id,number:String(sale.number),createdAt:String(sale.created_at),branchName:String(sale.branch_name??''),status:String(sale.status),
+   customerName:String(sale.company||[sale.first_name,sale.last_name].filter(Boolean).join(' ')),
+   total:pgMoney(sale.total),subtotal:pgMoney(sale.subtotal),discount:pgMoney(sale.discount),tax:pgMoney(sale.tax),paid:pgMoney(sale.paid),
+   lines:lines.map(row=>({id:pgId(row.id),name:String(row.name),quantity:exactQuantity(row.qty),unitPrice:pgMoney(row.unit_price),total:pgMoney(row.total)})),
+   invoice:invoice?{id:pgId(invoice.id),number:String(invoice.number??'')}:null,canCreateInvoice,
+  };
+ },{isolation:'repeatable read',readOnly:true});
+}

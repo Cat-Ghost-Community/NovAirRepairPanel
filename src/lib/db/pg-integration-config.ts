@@ -21,6 +21,9 @@ export function postgresIntegration(environment:Readonly<Record<string,string|un
  return {connectionString:url.toString(),schema,integrationOnly:true,allowLocalPlaintext:true,caFile:undefined};
 }
 export function postgresIntegrationRoute(path:string,method='GET'){
+ if(path==='/api/auth/totp')return method==='GET'||method==='POST';
+ if(path==='/api/notifications/push')return ['GET','HEAD','POST'].includes(method);
+ if(path==='/notification-worker.js')return ['GET','HEAD'].includes(method);
  if(path==='/api/returns')return ['GET','HEAD','POST'].includes(method);
  if(path==='/returns')return ['GET','HEAD'].includes(method);
  if(path==='/api/backup')return ['GET','HEAD','POST'].includes(method);
@@ -59,6 +62,7 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(path==='/serials')return ['GET','HEAD'].includes(method);
  if(path==='/api/serials')return ['GET','HEAD','POST','PATCH'].includes(method);
  if(path==='/finance')return ['GET','HEAD'].includes(method);
+ if(path==='/sales'||/^\/sales\/[1-9][0-9]*$/.test(path))return ['GET','HEAD'].includes(method);
  if(['/reports','/reports/vat','/reports/iran','/api/reports/iran'].includes(path))return ['GET','HEAD'].includes(method);
  if(path==='/inventory-tools')return ['GET','HEAD'].includes(method);
  if(path==='/api/inventory/excel')return ['GET','HEAD','POST'].includes(method);

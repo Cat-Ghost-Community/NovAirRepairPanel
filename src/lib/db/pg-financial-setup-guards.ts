@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
 import {postgresCustomerFinanceSourceGuardBody} from './postgres-customer-finance-guards';
@@ -82,8 +83,9 @@ export function postgresFinancialSetupStatements(schema:string){const {q,functio
  ...additionalSources.map(table=>`CREATE TRIGGER aa_financial_cutover_boundary BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON ${q(table)} FOR EACH STATEMENT EXECUTE FUNCTION ${q('pg_financial_cutover_lock')}()`),
  ];}
 export async function verifyPostgresFinancialSetupGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const {functions}=definitions(schema),rows=(await db.query(`SELECT p.proname,p.prosrc,p.prosecdef,p.proconfig,l.lanname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname=ANY($2::text[])`,[schema,Object.keys(functions)])).rows;
- for(const [name,body]of Object.entries(functions)){const row=rows.find(row=>row.proname===name);if(!row||row.prosrc!==body||row.prosecdef||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Financial setup guard missing or altered');}
+ for(const [name,body]of Object.entries(functions)){const row=rows.find(row=>row.proname===name);if(!row||row.prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,body):body)||row.prosecdef||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Financial setup guard missing or altered');}
  const triggers=(await db.query(`SELECT c.relname,t.tgname,t.tgtype,t.tgenabled,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgqual IS NOT NULL conditional,p.proname,pn.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pn ON pn.oid=p.pronamespace WHERE n.nspname=$1 AND NOT t.tgisinternal`,[schema])).rows;
  const expected:Array<[string,string,number,boolean,string]>=additionalSources.map(table=>[table,'aa_financial_cutover_boundary',62,false,'pg_financial_cutover_lock']);
  for(const table of ['accounting_opening_documents','accounting_opening_event_links','financial_corrections']){expected.push([table,'pg_financial_setup_write',31,false,'pg_financial_setup_guard'],[table,'pg_financial_setup_truncate',34,false,'pg_financial_setup_guard']);if(table!=='accounting_opening_event_links')expected.push([table,'pg_financial_setup_receipt',21,true,'pg_financial_setup_receipt']);}

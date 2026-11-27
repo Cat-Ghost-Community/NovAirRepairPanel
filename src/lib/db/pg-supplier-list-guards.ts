@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
 
@@ -33,10 +34,11 @@ export function postgresSupplierListStatements(schema:string){
 }
 
 export async function verifyPostgresSupplierListGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const statements=postgresSupplierListStatements(schema);
  for(const [index,name]of ['repaid_supplier_list_guard','repaid_supplier_list_audit'].entries()){
   const result=await db.query(`SELECT p.prosrc,p.prosecdef,p.pronargs,p.proconfig,p.provolatile,p.prorettype::regtype::text result,l.lanname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname=$2`,[schema,name]),row=result.rows[0];
-  if(result.rowCount!==1||row.prosrc!==statements[index].split('$planning$')[1]||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Supplier planning function missing or altered');
+  if(result.rowCount!==1||row.prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,statements[index].split('$planning$')[1]):statements[index].split('$planning$')[1])||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Supplier planning function missing or altered');
  }
  const triggers=(await db.query(`SELECT t.tgname,t.tgtype,t.tgenabled,t.tgnargs,t.tgqual IS NOT NULL conditional,t.tgdeferrable,t.tginitdeferred,p.proname,nf.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace nf ON nf.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname='supplier_purchase_items' AND NOT t.tgisinternal`,[schema])).rows;
  for(const [name,mask]of [['repaid_supplier_list_guard',31],['repaid_supplier_list_truncate',34],['repaid_supplier_list_audit',29]] as const){const row=triggers.find(r=>r.tgname===name);if(!row||row.tgtype!==mask||row.tgenabled!=='O'||row.tgnargs!==0||row.conditional||row.tgdeferrable||row.tginitdeferred||row.proname!==(name==='repaid_supplier_list_truncate'?'repaid_supplier_list_guard':name)||row.nspname!==schema)throw Error('Supplier planning trigger missing or altered');}

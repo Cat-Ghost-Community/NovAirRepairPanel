@@ -7,6 +7,12 @@ import {spawnSync} from 'node:child_process';
 import {createPostgresDatabase,type PostgresDatabase} from '../../src/lib/db/postgres';
 import {applyPostgresMigrations,verifyPostgresMigrations,POSTGRES_SCHEMA_VERSION} from '../../src/lib/db/pg-migrations';
 import {productionSchemaCoverage} from '../../src/lib/db/pg-production-schema';
+import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
+import {postgresInitializeChart,postgresCreatePeriod} from '../../src/lib/db/postgres-accounting';
+import {postgresCreateManualJournal,postgresPostManualJournal,postgresReverseManualJournal} from '../../src/lib/db/postgres-journals';
+import {journalDigest,type LedgerProofHeader} from '../../src/lib/ledger-proof';
+import {normalizeJournal} from '../../src/lib/journal-input';
+import {verifyPostgresLedgerEvidence} from '../../src/lib/db/postgres-ledger-proof';
 
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database)throw Error('Disposable PostgreSQL database required');
@@ -22,7 +28,8 @@ async function seed(schema:string){
 
 it('creates the canonical PostgreSQL schema with native exact types, constraints, views and immutable migration history',async()=>{
  const schema=namespace(),result=await applyPostgresMigrations(db,schema);assert.deepEqual(result.applied,Array.from({length:POSTGRES_SCHEMA_VERSION},(_,i)=>i+1));assert.equal(result.coverage.baseline_tables,110);assert.equal(result.coverage.read_views,10);
- const tables=await db.query('SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_type=$2',[schema,'BASE TABLE']);assert.equal(tables.rowCount,141);assert.ok(tables.rows.some(row=>row.table_name==='pg_repair_delivery_commands'));assert.ok(tables.rows.some(row=>row.table_name==='pg_service_credit_commands'));assert.ok(tables.rows.some(row=>row.table_name==='pg_recovery_jobs'));assert.ok(tables.rows.some(row=>row.table_name==='pg_return_commands'));assert.ok(tables.rows.some(row=>row.table_name==='pg_refund_bank_links'));assert.ok(tables.rows.some(row=>row.table_name==='pg_accounting_event_claims'));
+ const tables=await db.query('SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_type=$2',[schema,'BASE TABLE']);assert.equal(tables.rowCount,146);
+ for(const name of ['pg_repair_delivery_commands','pg_service_credit_commands','pg_recovery_jobs','pg_return_commands','pg_refund_bank_links','pg_accounting_event_claims','notification_delivery_leases','notification_push_subscriptions','account_totp','book_entries','book_lines'])assert.ok(tables.rows.some(row=>row.table_name===name),name);
  const frozen=JSON.parse(readFileSync('tests/fixtures/postgres-m8-checksums.json','utf8')) as {checksums:string[]};assert.equal(frozen.checksums.length,8);
  assert.deepEqual((await db.query(`SELECT checksum FROM ${table(schema,'_repaid_migrations')} WHERE version<=8 ORDER BY version`)).rows.map(row=>String(row.checksum)),frozen.checksums,'Previously verified migration1–8 identities must remain unchanged');
  const columns=(await db.query(`SELECT data_type FROM information_schema.columns WHERE table_schema=$1 AND table_name='accounting_lines' AND column_name='debit'`,[schema])).rows;assert.equal(columns[0].data_type,'bigint');
@@ -30,6 +37,55 @@ it('creates the canonical PostgreSQL schema with native exact types, constraints
  assert.equal((await verifyPostgresMigrations(db,schema)).verified,true);assert.deepEqual((await applyPostgresMigrations(other,schema)).applied,[]);
  await assert.rejects(db.query(`UPDATE ${table(schema,'_repaid_migrations')} SET checksum=$1 WHERE version=1`,['0'.repeat(64)]),code('23514'));
  await assert.rejects(db.query(`TRUNCATE ${table(schema,'_repaid_migrations')}`),code('23514'));
+});
+
+it('imports exact posted books, cuts over to authoritative posting and rejects bypasses',async()=>{
+ const schema=namespace(),q=(name:string)=>table(schema,name),token=randomBytes(24).toString('hex');
+ await applyPostgresMigrations(db,schema,{targetVersion:47});
+ await seed(schema);
+ await db.query(`INSERT INTO ${q('sessions')}(token,user_id,expires_at) VALUES($1,9001,$2)`,[postgresSessionDigest(token),new Date(Date.now()+3600000).toISOString()]);
+ await postgresInitializeChart(db,schema,token);
+ const period=await postgresCreatePeriod(db,schema,token,{name:'Rewrite fixture period',start_date:'2026-01-01',end_date:'2026-12-31'});
+ const amount=Number.MAX_SAFE_INTEGER;
+ const input={
+  branch_id:9,posting_date:'2026-11-24',memo:'Historical book entry',source_type:'manual',source_id:'9001',event_key:'migration-book-fixture',
+  lines:[{account_code:'1000',debit:amount},{account_code:'4000',credit:amount}],
+ };
+ const original=await postgresCreateManualJournal(db,schema,token,input);
+ const header:LedgerProofHeader={...input,id:original.id,period_id:period.id,request_hash:original.request_hash,created_by:9001,
+  posted_by:9001,posted_sequence:1,posted_at:'2026-11-24T12:00:00.000Z',previous_hash:'',reversal_of:null};
+ const digest=journalDigest(header,normalizeJournal(input).lines);
+ await db.query(`UPDATE ${q('accounting_journals')} SET state='posted',posted_by=9001,posted_at=$1,posted_sequence=1,previous_hash='',digest=$2 WHERE id=$3`,[header.posted_at,digest,original.id]);
+ await applyPostgresMigrations(db,schema,{targetVersion:48});
+ const journals=(await db.query(`SELECT * FROM ${q('accounting_journals')} ORDER BY id`)).rows;
+ await applyPostgresMigrations(db,schema);
+ assert.deepEqual((await db.query(`SELECT * FROM ${q('accounting_journals')} ORDER BY id`)).rows,journals);
+ assert.deepEqual((await db.query(`SELECT amount FROM ${q('book_lines')} WHERE journal_id=$1 ORDER BY position`,[original.id])).rows,[{amount:String(amount)},{amount:String(-amount)}]);
+ await assert.rejects(db.query(`INSERT INTO ${q('book_lines')}(journal_id,position,source_line_id,account_code,amount,memo) VALUES($1,3,987654,'1000',1,'late')`,[original.id]),code('23514'));
+ await assert.rejects(db.query(`DELETE FROM ${q('book_entries')} WHERE journal_id=$1`,[original.id]),code('23514'));
+ await assert.rejects(db.query(`TRUNCATE ${q('book_lines')}`),code('23514'));
+ const reverse=await postgresReverseManualJournal(db,schema,token,original.id,'2026-11-25','Documented historical correction');
+ assert.deepEqual((await db.query(`SELECT reversal_of,currency FROM ${q('book_entries')} WHERE journal_id=$1`,[reverse.id])).rows,[{reversal_of:String(original.id),currency:'IRR'}]);
+ assert.deepEqual((await db.query(`SELECT amount FROM ${q('book_lines')} WHERE journal_id=$1 ORDER BY position`,[reverse.id])).rows,[{amount:String(-amount)},{amount:String(amount)}]);
+ const next=await postgresCreateManualJournal(db,schema,token,{...input,event_key:'book-posting-cutover',memo:'ثبت «آزمون»\n"Unicode" \\ check'});
+ await assert.rejects(db.query(`UPDATE ${q('accounting_journals')} SET state='posted',posted_by=9001,posted_at=$1,posted_sequence=3,
+  previous_hash=(SELECT legacy_digest FROM ${q('book_entries')} WHERE sequence=2),digest=$2 WHERE id=$3`,[header.posted_at,'a'.repeat(64),next.id]),
+  {message:/without an authoritative book entry/});
+ await assert.rejects(db.query(`SELECT ${q('book_commit_posting')}($1,9001,$2,3,
+   (SELECT legacy_digest FROM ${q('book_entries')} WHERE sequence=2),$3,$4)`,[next.id,header.posted_at,'a'.repeat(64),next.request_hash]),
+  {message:/differs from the authoritative draft/});
+ await db.query(`CREATE FUNCTION ${q('fail_book_post_audit')}() RETURNS trigger LANGUAGE plpgsql AS $fixture$
+  BEGIN IF NEW.action='post' AND NEW.entity='accounting_journal' AND NEW.entity_id=${next.id} THEN
+   RAISE EXCEPTION 'Injected posting audit failure'; END IF; RETURN NEW; END $fixture$`);
+ await db.query(`CREATE TRIGGER fail_book_post_audit BEFORE INSERT ON ${q('audit_logs')} FOR EACH ROW EXECUTE FUNCTION ${q('fail_book_post_audit')}()`);
+ await assert.rejects(postgresPostManualJournal(db,schema,token,next.id),{message:/Injected posting audit failure/});
+ assert.equal((await db.query(`SELECT state FROM ${q('accounting_journals')} WHERE id=$1`,[next.id])).rows[0].state,'draft');
+ assert.equal((await db.query(`SELECT 1 FROM ${q('book_entries')} WHERE journal_id=$1`,[next.id])).rowCount,0);
+ await db.query(`DROP TRIGGER fail_book_post_audit ON ${q('audit_logs')}`);
+ await db.query(`DROP FUNCTION ${q('fail_book_post_audit')}()`);
+ await postgresPostManualJournal(db,schema,token,next.id);
+ assert.equal((await db.query(`SELECT sequence FROM ${q('book_entries')} WHERE journal_id=$1`,[next.id])).rows[0].sequence,'3');
+ assert.equal((await verifyPostgresLedgerEvidence(db,schema)).valid,true);
 });
 it('upgrades populated schema without changing preserved identities or Persian evidence and advances identity sequences transactionally',async()=>{
  const schema=namespace();await applyPostgresMigrations(db,schema,{targetVersion:1});await seed(schema);

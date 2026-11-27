@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 const SOURCE_PERMISSIONS={"repairs":"repairs.view","invoices":"invoices.view","sales":"sales.view","payments":"payments.view","parts":"inventory.view","customers":"customers.view"};
 // Frozen role defaults are part of this migration, independent of future role edits.
 const ROLE_DEFAULTS:Record<string,string[]>={"reports.view":["owner","admin","manager","inventory","accountant"],"repairs.view":["owner","admin","manager","repair_manager","reception","technician","accountant"],"invoices.view":["owner","admin","manager","reception","accountant","sales"],"sales.view":["owner","admin","manager","reception","accountant","sales"],"payments.view":["owner","admin","manager","reception","accountant","sales"],"inventory.view":["owner","admin","manager","repair_manager","technician","inventory","sales"],"customers.view":["owner","admin","manager","repair_manager","reception","technician","accountant","sales"]};
@@ -28,10 +29,11 @@ export function postgresReportBuilderStatements(schema:string){
  ];
 }
 export async function verifyPostgresReportBuilderGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const statements=postgresReportBuilderStatements(schema);
  for(const [index,name]of ['repaid_report_guard','repaid_report_audit'].entries()){
   const rows=(await db.query(`SELECT p.prosrc,p.prosecdef,p.pronargs,p.provolatile,p.proconfig,p.prorettype::regtype::text result,l.lanname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname=$2`,[schema,name])).rows;
-  if(rows.length!==1||rows[0].prosrc!==statements[index].split('$report$')[1]||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].provolatile!=='v'||rows[0].result!=='trigger'||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native saved report guard missing or altered');
+  if(rows.length!==1||rows[0].prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,statements[index].split('$report$')[1]):statements[index].split('$report$')[1])||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].provolatile!=='v'||rows[0].result!=='trigger'||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native saved report guard missing or altered');
  }
  const rows=(await db.query(`SELECT t.tgname,t.tgenabled,t.tgtype,t.tgnargs,t.tgqual IS NOT NULL conditional,t.tgdeferrable,t.tginitdeferred,p.proname,nf.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace nf ON nf.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname='saved_reports' AND NOT t.tgisinternal`,[schema])).rows;
  for(const [name,mask,fn]of [['repaid_report_guard',31,'repaid_report_guard'],['repaid_report_truncate',34,'repaid_report_guard'],['repaid_report_audit',13,'repaid_report_audit']]){const row=rows.find(r=>r.tgname===name);if(!row||row.tgenabled!=='O'||row.tgtype!==mask||row.tgnargs!==0||row.conditional||row.tgdeferrable||row.tginitdeferred||row.proname!==fn||row.nspname!==schema)throw Error('Native saved report trigger missing or altered');}if(rows.some(row=>row.tgname==='repaid_unported_write'))throw Error('Saved report fence remains');return {verified:true};

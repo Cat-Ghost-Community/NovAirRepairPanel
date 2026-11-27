@@ -2,6 +2,8 @@ import {verifyPostgresRepairDeliveryGuards} from './pg-repair-delivery-guards';
 import {verifyPostgresSmsGuards} from './pg-sms-guards';
 import fs from 'node:fs';
 import path from 'node:path';
+import {hostname} from 'node:os';
+import {parseEnv} from 'node:util';
 import {createHash,createDecipheriv,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
@@ -23,6 +25,27 @@ type ObjectEvidence={key:string;size:number};
 export type LinuxRecoveryManifest={format:1;set:string;created_at:string;schema:string;schema_version:number;server:{address:string;port:number;version:number};schema_sha256:string;dump_sha256:string;secrets_sha256:string;object_root:string;tables:{name:string;rows:string}[];objects:ObjectEvidence[]};
 type Marker={format:1;snapshot:string;repository:string;set_path:string;created_at:string};
 type Configuration={state:string;objects?:string;schema:string;environment:NodeJS.ProcessEnv;source?:URL;ca?:string;plain:boolean};
+
+const backupPolicyKeys=new Set([
+ 'RESTIC_REPOSITORY_FILE','RESTIC_PASSWORD_FILE','REPAID_BACKUP_REQUIRE_OFFSITE','REPAID_BACKUP_RETENTION','REPAID_BACKUP_MAX_AGE_SECONDS',
+ 'AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN','AWS_REGION','AWS_DEFAULT_REGION','AWS_PROFILE','AWS_SHARED_CREDENTIALS_FILE',
+ 'AZURE_ACCOUNT_NAME','AZURE_ACCOUNT_KEY','AZURE_ACCOUNT_SAS','B2_ACCOUNT_ID','B2_ACCOUNT_KEY','GOOGLE_PROJECT_ID','GOOGLE_APPLICATION_CREDENTIALS',
+ 'RESTIC_REST_USERNAME','RESTIC_REST_PASSWORD','RCLONE_CONFIG','SSH_AUTH_SOCK',
+]);
+
+/** Repository policy cannot override managed PostgreSQL endpoints or storage paths. */
+export function parseLinuxBackupPolicy(input:string){
+ const values=parseEnv(input);
+ for(const key of Object.keys(values))if(!backupPolicyKeys.has(key))throw new LinuxRecoveryError('Unsupported setting in private backup policy');
+ for(const key of ['REPAID_BACKUP_REQUIRE_OFFSITE','REPAID_BACKUP_RETENTION']){
+  if(values[key]!=null&&!['0','1'].includes(values[key]))throw new LinuxRecoveryError('Backup policy switches must be 0 or 1');
+ }
+ if(values.REPAID_BACKUP_MAX_AGE_SECONDS!==undefined){
+  const age=Number(values.REPAID_BACKUP_MAX_AGE_SECONDS);
+  if(!Number.isSafeInteger(age)||age<300||age>604800)throw new LinuxRecoveryError('Backup freshness policy must be between 300 and 604800 seconds');
+ }
+ return values;
+}
 
 export function linuxRecoveryPath(value:unknown):string{
  if(typeof value!=='string'||!value.startsWith('/')||value==='/'||value.endsWith('/')||value!==path.posix.normalize(value)||/[\x00-\x1f\x7f\\*?\[\]]/.test(value))throw new LinuxRecoveryError('Canonical absolute Linux path required');
@@ -83,11 +106,14 @@ function configuration(sourceRequired=false,postgresRequired=sourceRequired):Con
  if(process.platform!=='linux')throw new LinuxRecoveryError('Production recovery commands run exclusively on Linux');
  const state=linuxRecoveryPath(process.env.REPAID_PG_RECOVERY_STATE);ordinary(state,'directory',true);
  const schema=process.env.REPAID_PG_SCHEMA??'repaid';productionNamespace(schema);
- const environment:NodeJS.ProcessEnv={...process.env,RESTIC_CACHE_DIR:path.join(state,'cache')};
+ const policy=process.env.REPAID_PG_BACKUP_POLICY?linuxRecoveryPath(process.env.REPAID_PG_BACKUP_POLICY):undefined;
+ const policyExists=policy&&fs.lstatSync(policy,{throwIfNoEntry:false});
+ const environment:NodeJS.ProcessEnv={...process.env,...(policyExists?parseLinuxBackupPolicy(fs.readFileSync(privateInput(policy),'utf8')):{}),RESTIC_CACHE_DIR:path.join(state,'cache')};
  if(environment.RESTIC_PASSWORD||environment.RESTIC_PASSWORD_COMMAND||environment.RESTIC_REPOSITORY)throw new LinuxRecoveryError('Use private Restic repository/password files exclusively');
  privateInput(linuxRecoveryPath(environment.RESTIC_REPOSITORY_FILE));privateInput(linuxRecoveryPath(environment.RESTIC_PASSWORD_FILE));
  const repository=fs.readFileSync(environment.RESTIC_REPOSITORY_FILE!,'utf8').trim();
  if(!repository.startsWith('/')&&!/^(s3|sftp|rest|azure|gs|b2|rclone|swift):/.test(repository))throw new LinuxRecoveryError('Explicit absolute or remote repository required');
+ if(environment.REPAID_BACKUP_REQUIRE_OFFSITE==='1'&&repository.startsWith('/'))throw new LinuxRecoveryError('Backup policy requires a remote encrypted Restic repository');
  if(repository.startsWith('/')&&!disjoint(state,linuxRecoveryPath(repository)))throw new LinuxRecoveryError('Encrypted repository must be separate from recovery work');
  let objects:string|undefined;
  if(sourceRequired||process.env.REPAID_OBJECT_DIR){objects=linuxRecoveryPath(process.env.REPAID_OBJECT_DIR);if(sourceRequired)ordinary(objects,'directory');if(!disjoint(state,objects)||repository.startsWith('/')&&!disjoint(objects,repository))throw new LinuxRecoveryError('Recovery/object/repository directories must be separate');}
@@ -160,6 +186,12 @@ async function verifyEncryption(db:PostgresDatabase,schema:string,key:string){
  let after='0';
  for(;;){const rows=(await db.query(`SELECT id,security_value_enc FROM ${postgresRelation(schema,'repair_tickets')} WHERE id>$1 AND security_value_enc LIKE 'v2.%' ORDER BY id LIMIT 1000`,[after])).rows;if(!rows.length)break;for(const row of rows){verifyLinuxRecoveryCredential(String(row.security_value_enc),key);after=String(row.id);}}
  const settings=await db.query(`SELECT value FROM ${postgresRelation(schema,'settings')} WHERE key='sms_api_key'`);for(const row of settings.rows)verifyLinuxRecoveryCredential(String(row.value),key);
+ for(const [table,field] of [['account_totp','secret'],['account_totp','pending_secret'],['notification_push_subscriptions','subscription']] as const){
+  const relation=postgresRelation(schema,table);
+  if(!(await db.query('SELECT to_regclass($1) name',[relation])).rows[0]?.name)continue;
+  const rows=(await db.query(`SELECT to_jsonb(source_row)->>$1 value FROM ${relation} source_row WHERE to_jsonb(source_row)->>$1 IS NOT NULL`,[field])).rows;
+  for(const row of rows)verifyLinuxRecoveryCredential(String(row.value),key);
+ }
 }
 export async function verifyLinuxRecoveryObjects(root:string,objects:ObjectEvidence[]){
  ordinary(root,'directory');
@@ -273,7 +305,7 @@ export async function createLinuxPostgresRecovery(){
 }
 
 export async function checkLinuxPostgresRecovery(){
- const c=configuration(),marker=readMarker(c);checkLinuxRecoveryAge(marker.created_at,Number(process.env.REPAID_BACKUP_MAX_AGE_SECONDS??7200));
+ const c=configuration(),marker=readMarker(c);checkLinuxRecoveryAge(marker.created_at,Number(c.environment.REPAID_BACKUP_MAX_AGE_SECONDS??7200));
  if(marker.repository!==await repositoryId(c))throw new LinuxRecoveryError('Recovery repository changed');
  const {manifest,setPath}=await snapshotManifest(c,marker.snapshot);if(setPath!==marker.set_path||manifest.created_at!==marker.created_at)throw new LinuxRecoveryError('Recovery completion marker differs from encrypted evidence');
  return {fresh:true,snapshot:marker.snapshot,database_restore_verified:false,production_activated:false};
@@ -325,3 +357,21 @@ export async function rehearseLinuxPostgresRecovery(snapshot?:string,financialTr
 }
 
 export async function scrubLinuxPostgresRepository(){const c=configuration();await restic(c,['check','--read-data']);return {repository_data_verified:true,database_restore_verified:false,production_activated:false};}
+
+export async function retainLinuxPostgresSnapshots(apply=false,scheduled=false){
+ const c=configuration();
+ if(apply&&c.environment.REPAID_BACKUP_RETENTION!=='1'){
+  if(scheduled)return {applied:false,reason:'retention_disabled'};
+  throw new LinuxRecoveryError('Retention policy has not been enabled');
+ }
+ return locked(c,async()=>{
+  const marker=readMarker(c);
+  await checkLinuxPostgresRecovery();
+  const command=['forget','--host',hostname(),'--tag',TAG,'--group-by','host','--keep-last','24',
+   '--keep-daily','14','--keep-weekly','8','--keep-monthly','12','--keep-tag','repaid-hold',
+   '--keep-tag',path.basename(marker.set_path),apply?'--prune':'--dry-run'];
+  const result=await restic(c,command,{limit:33554432});
+  await snapshotManifest(c,marker.snapshot);
+  return {applied:apply,protected_snapshot:marker.snapshot,report:result.output};
+ });
+}

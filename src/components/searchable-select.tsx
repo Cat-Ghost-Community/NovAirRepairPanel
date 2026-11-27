@@ -39,7 +39,7 @@ function placePanel(trigger:HTMLButtonElement,panel:HTMLDivElement){
 }
 
 /** Search UI with a real select underneath: native FormData, reset, validation and change events remain intact. */
-export function SearchableSelect({ children, className = "input", value, defaultValue, onChange, triggerAdornment,triggerCaption,onSearchChange,...props }: SelectHTMLAttributes<HTMLSelectElement>&{triggerAdornment?:ReactNode;triggerCaption?:string;onSearchChange?:(query:string)=>void}) {
+export function SearchableSelect({ children, className = "input", value, defaultValue, onChange, triggerAdornment,triggerCaption,onSearchChange,remoteSearch=false,...props }: SelectHTMLAttributes<HTMLSelectElement>&{triggerAdornment?:ReactNode;triggerCaption?:string;onSearchChange?:(query:string)=>void;remoteSearch?:boolean}) {
   const uid = useId();
   const native = useRef<HTMLSelectElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -53,7 +53,7 @@ export function SearchableSelect({ children, className = "input", value, default
   const [invalid, setInvalid] = useState(false);
   const options = optionsOf(children);
   const selected = options.find(o => o.value === String(value ?? localValue ?? options[0]?.value));
-  const filtered = options.filter(o => normalize(`${o.label} ${o.group ?? ""}`).includes(normalize(query)));
+  const filtered = remoteSearch ? options : options.filter(o => normalize(`${o.label} ${o.group ?? ""}`).includes(normalize(query)));
   const listId = `${uid}-options`;
   const fieldId = props.id;
   const explicitLabel = props["aria-label"];

@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 export default async function CommunicationPage() {
   const pageSession=await requirePageAccess("/communication");
   const cookieStore = await cookies();
-  const {customers,initial,canSend,canManage}=await loadCommunication(cookieStore,pageSession);
+  const {initial,canSend,canManage}=await loadCommunication(cookieStore,pageSession);
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6 space-y-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -30,7 +30,9 @@ export default async function CommunicationPage() {
             پیام‌های تغییر وضعیت، قالب‌های ارسال و گزارش درگاه را در این بخش مدیریت کنید.
           </p>
         </div>
-        {canSend&&<SendMessageButton customers={customers} templates={JSON.parse(JSON.stringify(initial.templates.filter(t=>t.is_active===1)))}/>}
+        {canSend&&<SendMessageButton templates={initial.templates.filter(t=>t.is_active===1).map(t=>({
+          id:Number(t.id),name:t.name==null?null:String(t.name),event:t.event==null?null:String(t.event),body:String(t.body??''),
+        }))}/>}
       </div>
 
       <SmsOutbox canSend={canSend} canReconcile={canManage}/>
@@ -40,6 +42,6 @@ export default async function CommunicationPage() {
 }
 
 async function loadCommunication(cookieStore:Awaited<ReturnType<typeof cookies>>,pageSession:Session){
- {const app=await readyApplicationPostgres(),token=cookieStore.get('repaid_session')?.value,actor=await requirePostgresIdentity(app.database,app.schema,token,'communication.view',await postgresCookieBranch(app.database,app.schema,pageSession,cookieStore.get(BRANCH_COOKIE)?.value)),initial=await new PostgresSms(app.database,app.schema).configuration(token,actor.branchId);return {customers:initial.customers,initial,canSend:hasPerm(actor.permissions,'communication.send'),canManage:['owner','admin'].includes(actor.session.user.role)&&hasPerm(actor.permissions,'communication.manage')};}
+ {const app=await readyApplicationPostgres(),token=cookieStore.get('repaid_session')?.value,actor=await requirePostgresIdentity(app.database,app.schema,token,'communication.view',await postgresCookieBranch(app.database,app.schema,pageSession,cookieStore.get(BRANCH_COOKIE)?.value)),initial=await new PostgresSms(app.database,app.schema).configuration(token,actor.branchId);return {initial,canSend:hasPerm(actor.permissions,'communication.send'),canManage:['owner','admin'].includes(actor.session.user.role)&&hasPerm(actor.permissions,'communication.manage')};}
 
 }

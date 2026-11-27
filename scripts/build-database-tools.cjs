@@ -1,5 +1,5 @@
 const {build}=require('esbuild'),fs=require('node:fs'),path=require('node:path');
-const entryPoints={deployment:'scripts/deployment-operations.ts','migrate-postgres':'scripts/migrate-postgres.ts','linux-recovery':'scripts/linux-postgres-recovery.ts','postgres-recovery-worker':'scripts/postgres-recovery-worker.ts','postgres-promotion':'scripts/postgres-promotion.ts'};
+const entryPoints={deployment:'scripts/deployment-operations.ts','migrate-postgres':'scripts/migrate-postgres.ts','linux-recovery':'scripts/linux-postgres-recovery.ts','postgres-recovery-worker':'scripts/postgres-recovery-worker.ts','postgres-promotion':'scripts/postgres-promotion.ts','postgres-sms-worker':'scripts/postgres-sms-worker.ts'};
 async function main(){
  const outdir=path.resolve('.database-tools');
  if(fs.existsSync(outdir)&&fs.lstatSync(outdir).isSymbolicLink())throw Error('Database tool output cannot be a symlink');

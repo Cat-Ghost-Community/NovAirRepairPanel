@@ -1,6 +1,6 @@
 import {requirePostgresIdentity} from './pg-app-auth';
 import {postgresRelation} from './postgres-auth';
-import type {PostgresDatabase} from './postgres';
+import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {pgDay} from './pg-customer-finance';
 
 export function postgresCashEventsCte(schema:string){
@@ -25,7 +25,7 @@ export async function postgresOperationalFinance(db:PostgresDatabase,schema:stri
 export async function postgresFinanceBreakdowns(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,from:string,until:string){
  pgDay(from);pgDay(until);const q=(name:string)=>postgresRelation(schema,name);const work=async()=>{
   const actor=await requirePostgresIdentity(db,schema,token,'finance.view',branch),args=[actor.branchId,from,until];
-  const byTech=(await db.query(`SELECT u.name,u.avatar_color,COALESCE(SUM(ii.total),0)::text revenue,COALESCE(SUM(round(ii.cost::numeric*ii.qty)),0)::text cost FROM ${q('invoices')} i JOIN ${q('repair_tickets')} t ON t.id=i.ticket_id JOIN ${q('users')} u ON u.id=t.technician_id JOIN ${q('invoice_items')} ii ON ii.invoice_id=i.id WHERE i.created_at>=$2 AND i.created_at<$3 AND i.status NOT IN ('draft','cancelled') AND i.type='repair' AND ($1::bigint IS NULL OR i.branch_id=$1) GROUP BY u.id ORDER BY SUM(ii.total) DESC,u.id`,args)).rows.map(row=>({name:String(row.name),avatar_color:String(row.avatar_color??''),revenue:BigInt(row.revenue),cost:BigInt(row.cost)}));
+  const byTech=(await db.query(`SELECT u.id,u.name,COALESCE(SUM(ii.total),0)::text revenue,COALESCE(SUM(round(ii.cost::numeric*ii.qty)),0)::text cost FROM ${q('invoices')} i JOIN ${q('repair_tickets')} t ON t.id=i.ticket_id JOIN ${q('users')} u ON u.id=t.technician_id JOIN ${q('invoice_items')} ii ON ii.invoice_id=i.id WHERE i.created_at>=$2 AND i.created_at<$3 AND i.status NOT IN ('draft','cancelled') AND i.type='repair' AND ($1::bigint IS NULL OR i.branch_id=$1) GROUP BY u.id ORDER BY SUM(ii.total) DESC,u.id`,args)).rows.map(row=>({id:safePostgresInteger(row.id),name:String(row.name),revenue:BigInt(row.revenue),cost:BigInt(row.cost)}));
   const byService=(await db.query(`SELECT s.category,COALESCE(SUM(ii.total),0)::text revenue,COALESCE(SUM(round(ii.cost::numeric*ii.qty)),0)::text cost FROM ${q('invoice_items')} ii JOIN ${q('services')} s ON s.id=ii.ref_id AND ii.kind='service' JOIN ${q('invoices')} i ON i.id=ii.invoice_id WHERE i.created_at>=$2 AND i.created_at<$3 AND i.status NOT IN ('draft','cancelled') AND i.type!='purchase' AND ($1::bigint IS NULL OR i.branch_id=$1) GROUP BY s.category ORDER BY SUM(ii.total) DESC,s.category LIMIT 8`,args)).rows.map(row=>({category:row.category==null?null:String(row.category),revenue:BigInt(row.revenue),cost:BigInt(row.cost)}));return {byTech,byService};
  };return db.isTransaction()?work():db.transaction(work,{isolation:'repeatable read',readOnly:true});
 }

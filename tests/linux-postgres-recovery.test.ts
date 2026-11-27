@@ -1,12 +1,18 @@
 import {it} from 'node:test';
 import assert from 'node:assert/strict';
 import {createCipheriv,randomBytes} from 'node:crypto';
-import {linuxRecoveryPath,parseLinuxRecoveryManifest,successfulResticSnapshot,checkLinuxRecoveryAge,postgresRecoveryToolEnvironment,verifyLinuxRecoveryCredential,type LinuxRecoveryManifest} from '../src/lib/db/postgres-linux-recovery';
+import {linuxRecoveryPath,parseLinuxRecoveryManifest,parseLinuxBackupPolicy,successfulResticSnapshot,checkLinuxRecoveryAge,postgresRecoveryToolEnvironment,verifyLinuxRecoveryCredential,type LinuxRecoveryManifest} from '../src/lib/db/postgres-linux-recovery';
 
 const hash='a'.repeat(64),snapshot='b'.repeat(64);
 function manifest():LinuxRecoveryManifest{return {format:1,set:'set-'+'c'.repeat(24),created_at:'2026-11-21T10:00:00.000Z',schema:'repaid',schema_version:18,server:{address:'127.0.0.1',port:5432,version:170011},schema_sha256:hash,dump_sha256:hash,secrets_sha256:hash,object_root:'/var/lib/repaid/objects',tables:[{name:'customers',rows:'9007199254740993'}],objects:[{key:hash,size:42}]};}
 
 it('accepts exact table counts without narrowing them to floating point',()=>{const value=manifest();assert.equal(parseLinuxRecoveryManifest(value).tables[0].rows,'9007199254740993');});
+it('allows an off-site repository policy without accepting database or process overrides',()=>{
+ const result=parseLinuxBackupPolicy('RESTIC_REPOSITORY_FILE=/etc/repaid/offsite\nREPAID_BACKUP_REQUIRE_OFFSITE=1\nREPAID_BACKUP_RETENTION=0\nREPAID_BACKUP_MAX_AGE_SECONDS=1800');
+ assert.equal(result.RESTIC_REPOSITORY_FILE,'/etc/repaid/offsite');
+ assert.equal(result.REPAID_BACKUP_REQUIRE_OFFSITE,'1');
+ for(const value of ['REPAID_PG_URL=remote','REPAID_PG_RECOVERY_STATE=/other','NODE_OPTIONS=--require other','REPAID_BACKUP_RETENTION=maybe','REPAID_BACKUP_MAX_AGE_SECONDS=1'])assert.throws(()=>parseLinuxBackupPolicy(value));
+});
 it('rejects unsupported recovery formats, malformed hashes, namespaces and dates',()=>{
  for(const changed of [{format:2},{set:'set-../live'},{schema:'public; DROP DATABASE live'},{schema_sha256:'not-a-hash'},{dump_sha256:''},{secrets_sha256:''},{created_at:'invalid'},{object_root:'/var/lib/../secrets'}])assert.throws(()=>parseLinuxRecoveryManifest({...manifest(),...changed}));
 });

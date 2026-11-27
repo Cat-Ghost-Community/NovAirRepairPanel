@@ -41,10 +41,12 @@ async function postRecord(db:PostgresDatabase,schema:string,scope:Scope,id:numbe
   if(sourceEventId==null||!(await db.query(`SELECT e.id FROM ${table('accounting_event_reviews')} r JOIN ${table('accounting_events')} e ON e.id=r.event_id WHERE r.event_id=$1 AND r.journal_id=$2 AND e.branch_id=$3 AND ((e.source_type=$4 AND e.source_id=$5) OR ($4='financial_event' AND e.id::text=$5))`,[sourceEventId,id,raw.branch_id,raw.source_type,raw.source_id])).rowCount)throw new HttpError(409,'ثبت سند عملیاتی فقط از مسیر مصوب مرجع آن مجاز است.');
  }
  if((await db.query(`SELECT journal_id FROM ${table('accounting_journal_voids')} WHERE journal_id=$1`,[id])).rowCount)throw new HttpError(409,'پیش‌نویس باطل شده است.');
- const header=headerOf(raw),lines=await linesOf(db,schema,id),previous=(await db.query(`SELECT posted_sequence,digest FROM ${table('accounting_journals')} WHERE posted_sequence IS NOT NULL ORDER BY posted_sequence DESC LIMIT 1`)).rows[0];
+ const header=headerOf(raw),lines=await linesOf(db,schema,id),previous=(await db.query(`SELECT sequence,legacy_digest FROM ${table('book_entries')} ORDER BY sequence DESC LIMIT 1`)).rows[0];
  // Reuse exact normalization and existing proof format; SQL guards independently validate the final mutation.
- const normalized=normalizeJournal({...header,lines});await validateLines(db,schema,scope,normalized);header.posted_by=scope.session.user.id;header.posted_at=new Date().toISOString();header.posted_sequence=safePostgresInteger(BigInt(previous?.posted_sequence??'0')+BigInt(1));header.previous_hash=String(previous?.digest??'');
- const proof=journalDigest(header,lines);await db.query(`UPDATE ${table('accounting_journals')} SET state='posted',posted_by=$1,posted_at=$2,posted_sequence=$3,previous_hash=$4,digest=$5 WHERE id=$6 AND state='draft'`,[header.posted_by,header.posted_at,header.posted_sequence,header.previous_hash,proof,id]);await audit(db,schema,scope,'post',id,header.branch_id,{state:'draft'},{state:'posted',digest:proof,branch_id:header.branch_id});return {id,state:'posted',duplicate:false};
+ const normalized=normalizeJournal({...header,lines});await validateLines(db,schema,scope,normalized);header.posted_by=scope.session.user.id;header.posted_at=new Date().toISOString();header.posted_sequence=safePostgresInteger(BigInt(previous?.sequence??'0')+BigInt(1));header.previous_hash=String(previous?.legacy_digest??'');
+ const proof=journalDigest(header,lines);
+ await db.query(`SELECT ${table('book_commit_posting')}($1,$2,$3,$4,$5,$6,$7)`,[id,header.posted_by,header.posted_at,header.posted_sequence,header.previous_hash,proof,raw.request_hash]);
+ await audit(db,schema,scope,'post',id,header.branch_id,{state:'draft'},{state:'posted',digest:proof,branch_id:header.branch_id});return {id,state:'posted',duplicate:false};
 }
 /** Trusted domain boundary; callers hold a validated current Scope and perform
  * their source-specific independent approval before invoking these helpers. */

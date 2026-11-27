@@ -12,6 +12,7 @@ Environment=NODE_ENV=production
 EnvironmentFile=/etc/repaid/repaid.env
 EnvironmentFile=-/etc/repaid/backup.env
 EnvironmentFile=/etc/repaid/postgres-backup.env
+Environment=REPAID_PG_BACKUP_POLICY=/etc/repaid/postgres-backup-policy.env
 ExecStart=/usr/bin/node /opt/repaid/.database-tools/linux-recovery.cjs create
 UMask=0077
 NoNewPrivileges=true

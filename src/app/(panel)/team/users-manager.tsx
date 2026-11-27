@@ -6,32 +6,50 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast, Modal } from "@/components/ui";
 import { Pencil } from "lucide-react";
+import {ROLE_LABELS,ROLE_ORDER} from '@/lib/auth-roles';
 
 type Branch = { id: number; name: string };
 
-const ROLE_FA: Record<string, string> = {
-  repair_manager: "مدیر تعمیرات",
-  owner: "مدیر ارشد",
-  manager: "مدیر",
-  technician: "تعمیرکار",
-  reception: "پذیرش",
-  inventory: "انباردار",
-  accountant: "حسابدار",
-  sales: "فروشنده",
-};
+function RolePicker({roles,onChange,canAssignOwner,disabled}:{roles:string[];onChange:(roles:string[])=>void;canAssignOwner:boolean;disabled:boolean}){
+  return <fieldset disabled={disabled} className="space-y-2">
+    <legend className="label">نقش‌های کاربر</legend>
+    <div className="grid gap-2 sm:grid-cols-2">
+      {ROLE_ORDER.map(role=>{
+        const selected=roles.includes(role);
+        const senior=role==='owner'||role==='admin';
+        if(role==='owner'&&!canAssignOwner&&!selected)return null;
+        return <label key={role} className="flex items-center gap-2 rounded-lg border border-zinc-200 p-2 text-sm dark:border-zinc-700">
+          <input type="checkbox" checked={selected} disabled={role==='owner'&&!canAssignOwner} onChange={()=>{
+            const updated=new Set(roles);
+            if(selected)updated.delete(role);
+            else{
+              if(senior)updated.delete(role==='owner'?'admin':'owner');
+              updated.add(role);
+            }
+            onChange(ROLE_ORDER.filter(role=>updated.has(role)));
+          }}/>
+          {ROLE_LABELS[role]}
+        </label>;
+      })}
+    </div>
+  </fieldset>;
+}
+function needsBranch(roles:readonly string[]){
+  return !roles.some(role=>role==='owner'||role==='admin')||roles.some(role=>role==='technician'||role==='repair_manager');
+}
 
 /** افزودن کاربر جدید — فقط مدیران ارشد مجاز */
-export function AddUserButton({ branches }: { branches: Branch[] }) {
+export function AddUserButton({ branches,canAssignOwner }: { branches: Branch[];canAssignOwner:boolean }) {
   const toast = useToast();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [f, setF] = useState({ name: "", email: "", password: "", role: "technician", branch_id: "", phone: "" });
+  const [f, setF] = useState({ name: "", email: "", password: "", roles: ["technician"], branch_id: "", phone: "" });
   const operation=useRef<{payload:string;key:string}|null>(null);
 
   const submit = async () => {
     if (busy) return;
-    if (!f.branch_id && !["owner","admin","manager"].includes(f.role)) { toast("شعبه کاربر را انتخاب کنید.", "error"); return; }
+    if (!f.roles.length || !f.branch_id && needsBranch(f.roles)) { toast("دست‌کم یک نقش و شعبهٔ لازم را انتخاب کنید.", "error"); return; }
     if (!f.name.trim() || !f.email.trim() || f.password.length < 12 || f.password.length > 1024) {
       toast("نام، ایمیل و گذرواژه (۱۲ تا ۱۰۲۴ نویسه) را کامل کنید.", "error");
       return;
@@ -50,7 +68,7 @@ export function AddUserButton({ branches }: { branches: Branch[] }) {
       operation.current=null;
       toast(`کاربر «${f.name}» اضافه شد`);
       setOpen(false);
-      setF({ name: "", email: "", password: "", role: "technician", branch_id: "", phone: "" });
+      setF({ name: "", email: "", password: "", roles: ["technician"], branch_id: "", phone: "" });
       router.refresh();
     } catch (e: any) {
       toast(e.message, "error");
@@ -76,17 +94,12 @@ export function AddUserButton({ branches }: { branches: Branch[] }) {
             <label htmlFor="add-user-password" className="label">گذرواژه * (حداقل ۱۲ نویسه)</label>
             <input id="add-user-password" className="input" dir="ltr" type="password" autoComplete="new-password" minLength={12} maxLength={1024} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="add-user-role" className="label">نقش</label>
-              <SearchableSelect id="add-user-role" className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
-                {Object.entries(ROLE_FA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </SearchableSelect>
-            </div>
+          <RolePicker roles={f.roles} onChange={roles=>setF({...f,roles})} canAssignOwner={canAssignOwner} disabled={busy}/>
+          <div>
             <div>
               <label htmlFor="add-user-branch" className="label">شعبه</label>
               <SearchableSelect id="add-user-branch" className="input" value={f.branch_id} onChange={(e) => setF({ ...f, branch_id: e.target.value })}>
-                <option value="">{["owner","admin","manager"].includes(f.role) ? "همه شعبه‌ها" : "انتخاب شعبه"}</option>
+                <option value="">{needsBranch(f.roles) ? "انتخاب شعبه" : "بدون شعبهٔ کاری"}</option>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </SearchableSelect>
             </div>
@@ -106,12 +119,13 @@ export function AddUserButton({ branches }: { branches: Branch[] }) {
 }
 
 /** ویرایش کاربر — نقش/شعبه/فعال‌سازی/ریست رمز */
-export function UserActions({ user, branches }: { user: { id: number; name: string; role: string; branch_id: number | null; is_active: number }; branches: Branch[] }) {
+export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name:string;roles:string[];role_revision:number;branch_id:number|null;is_active:number};branches:Branch[];canAssignOwner:boolean}) {
   const toast = useToast();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [role, setRole] = useState(user.role);
+  const [roles,setRoles]=useState(user.roles);
+  const [revision,setRevision]=useState(user.role_revision);
   const [branchId, setBranchId] = useState(String(user.branch_id ?? ""));
   const [newPw, setNewPw] = useState("");
   const operation=useRef<{payload:string;key:string}|null>(null);
@@ -141,35 +155,30 @@ export function UserActions({ user, branches }: { user: { id: number; name: stri
 
   return (
     <>
-      <button className="btn-ghost btn-sm" onClick={() => setOpen(true)} title="ویرایش"><Pencil size={13} /></button>
+      <button className="btn-ghost btn-sm" onClick={()=>{setRoles(user.roles);setRevision(user.role_revision);setBranchId(String(user.branch_id??''));setNewPw('');operation.current=null;setOpen(true);}} title="ویرایش"><Pencil size={13} /></button>
       <Modal open={open} onClose={() => setOpen(false)} title={`ویرایش «${user.name}»`}>
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label">نقش</label>
-              <SearchableSelect className="input" value={role} onChange={(e) => setRole(e.target.value)}>
-                {Object.entries(ROLE_FA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </SearchableSelect>
-            </div>
+          <RolePicker roles={roles} onChange={setRoles} canAssignOwner={canAssignOwner} disabled={busy}/>
+          <div>
             <div>
               <label className="label">شعبه</label>
               <SearchableSelect className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-                <option value="">همه شعبه‌ها</option>
+                <option value="">{needsBranch(roles) ? "انتخاب شعبه" : "بدون شعبهٔ کاری"}</option>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </SearchableSelect>
             </div>
           </div>
           <div>
             <label className="label">ریست گذرواژه (خالی = بدون تغییر)</label>
-            <input className="input" dir="ltr" value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="گذرواژه جدید…" />
+            <input className="input" type="password" autoComplete="new-password" dir="ltr" value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="گذرواژه جدید…" />
           </div>
           <div className="flex justify-end gap-2 pt-1">
             <button className="btn-secondary btn-sm" onClick={() => setOpen(false)}>انصراف</button>
             <button
               className="btn-primary btn-sm"
-              disabled={busy}
+              disabled={busy||!roles.length||(!branchId&&needsBranch(roles))}
               onClick={() => {
-                const body: Record<string, unknown> = { role, branch_id: branchId || null };
+                const body: Record<string, unknown> = {roles,expected_role_revision:revision,branch_id:branchId||null};
                 if (newPw) body.password = newPw;
                 patch(body, "کاربر به‌روزرسانی شد");
               }}

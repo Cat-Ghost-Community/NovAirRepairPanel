@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {postgresManagedRepairBaseBodies} from './pg-managed-repair-guards';
 import {postgresRelation} from './postgres-auth';
 import {postgresRepairIntakeStatements} from './pg-repair-intake';
@@ -39,8 +40,9 @@ export function postgresRepairGroupStatements(schema:string){const q=(name:strin
  `CREATE CONSTRAINT TRIGGER repaid_repair_group_cash_commit AFTER INSERT ON ${q('repair_group_receipts')} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ${q('repaid_repair_group_cash_commit')}()`,
  ];}
 export async function verifyPostgresRepairGroupGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const defs=definitions(schema),functions=(await db.query(`SELECT p.proname,p.prosrc,p.prosecdef,p.pronargs,p.provolatile,p.proconfig,p.prorettype::regtype::text result,l.lanname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname=ANY($2::text[])`,[schema,Object.keys(defs)])).rows;
- for(const [name,body]of Object.entries(defs)){const row=functions.find(row=>row.proname===name);if(!row||row.prosrc!==body||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native repair group proof missing or changed');}if(functions.length!==Object.keys(defs).length)throw Error('Unexpected group proof overloads');
+ for(const [name,body]of Object.entries(defs)){const row=functions.find(row=>row.proname===name);if(!row||row.prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,body):body)||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native repair group proof missing or changed');}if(functions.length!==Object.keys(defs).length)throw Error('Unexpected group proof overloads');
  const triggers=(await db.query(`SELECT t.tgname,t.tgtype,t.tgenabled,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgqual IS NOT NULL conditional,p.proname,pn.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace pn ON pn.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname='repair_group_receipts' AND NOT t.tgisinternal`,[schema])).rows;
  for(const [suffix,mask,deferred]of [['guard',31,false],['truncate',34,false],['commit',5,true]] as const){const name='repaid_repair_group_cash_'+suffix,row=triggers.find(row=>row.tgname===name);if(!row||row.tgtype!==mask||row.tgenabled!=='O'||row.tgdeferrable!==deferred||row.tginitdeferred!==deferred||row.tgnargs!==0||row.conditional||row.proname!==(suffix==='truncate'?'repaid_repair_group_cash_guard':name)||row.nspname!==schema)throw Error('Native repair group cash trigger missing or changed');}if(triggers.some(row=>row.tgname==='repaid_unported_write'))throw Error('Repair group cash remains fenced');return {verified:true};
 }

@@ -17,3 +17,9 @@ export function smsTemplateError(body:unknown,mode:unknown,templateId:unknown,pa
  for(const text of texts){const stripped=text.replace(/\{\{(\w+)\}\}/g,(_,key)=>SMS_VARIABLES.includes(key)?'':'{{invalid}}');if(stripped.includes('{{')||stripped.includes('}}'))return 'متغیر ناشناخته یا نگارش نامعتبر در قالب وجود دارد.';}
  return null;
 }
+export const SMS_IR_FINAL_DELIVERY_STATES = [1,2,4,6,7] as const;
+export function smsIrDeliveryLabel(state:number|null|undefined){
+ if(state==null)return '';
+ const labels:Record<number,string>={1:'تحویل به گوشی',2:'عدم تحویل به گوشی',3:'در حال پردازش اپراتور',4:'عدم تحویل به اپراتور',5:'پذیرش توسط اپراتور',6:'خطای تحویل',7:'مسدود توسط فهرست سیاه'};
+ return labels[state]??'وضعیت ثبت‌شده در درگاه';
+}

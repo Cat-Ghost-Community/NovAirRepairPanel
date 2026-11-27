@@ -12,8 +12,65 @@ const bash=process.platform==='win32'?path.resolve(execFileSync('git',['--exec-p
 const unix=(value:string)=>process.platform==='win32'?value.replaceAll('\\','/').replace(/^([A-Za-z]):/,(_,drive:string)=>'/'+drive.toLowerCase()):value;
 function shell(script:string,extra:Record<string,string>={}){return spawnSync(bash,['--noprofile','--norc','-c','source "$PROJECT/deploy/wizard/core.sh"; '+script],{encoding:'utf8',windowsHide:true,timeout:20000,env:{...process.env,PROJECT:unix(process.cwd()),FIXTURE:unix(directory),NO_COLOR:'1',...extra}});}
 after(()=>{const resolved=fs.realpathSync(directory);assert.equal(path.dirname(resolved),fs.realpathSync(os.tmpdir()));assert.ok(path.basename(resolved).startsWith('repaid-installer-'));fs.rmSync(resolved,{recursive:true,force:true});});
+it('uses the candidate privilege policy for the upgraded schema and checks policy generation before sending SQL',()=>{
+ const child=shell(`
+  set -e
+  source "$PROJECT/deploy/wizard/postgres.sh"
+  current="$FIXTURE/current"; candidate="$FIXTURE/candidate"
+  mkdir -p "$current/deploy/wizard" "$candidate/deploy/wizard"
+  printf '%s\\n' 'process.stdout.write("installed-policy")' > "$current/deploy/wizard/postgres-state.cjs"
+  printf '%s\\n' 'process.stdout.write("candidate-policy")' > "$candidate/deploy/wizard/postgres-state.cjs"
+  WIZARD_ROOT="$current"; NODE_BIN="$TEST_NODE"; PG_INSTALL_STATE="$FIXTURE/state"
+  DEPLOY_LOG="$FIXTURE/grants.log"
+  pg_active_value(){ if [[ $1 == port ]]; then printf 5456; else printf repaid_fixture; fi; }
+  assert_release(){ [[ $1 == "$candidate" ]]; }
+  postgres_peer(){ [[ $# == 4 && $1 == 5456 && $2 == repaid_fixture && $3 == --single-transaction && $4 == --file=- ]] || return 1; cat; }
+  postgres_apply_grants "$candidate"
+  grep -qx candidate-policy "$DEPLOY_LOG"
+  [[ $(wc -l < "$DEPLOY_LOG") == 1 ]]
+  printf '%s\\n' 'process.exit(1)' > "$candidate/deploy/wizard/postgres-state.cjs"
+  ! postgres_apply_grants "$candidate"
+  [[ $(wc -l < "$DEPLOY_LOG") == 1 ]]
+ `,{TEST_NODE:unix(process.execPath)});
+ assert.equal(child.status,0,child.stderr);
+});
 it('parses every installer entry/module with real Bash',()=>{
- for(const file of ['setup.sh','install.sh','deploy.sh','manage.sh','deploy/install-vps.sh',...fs.readdirSync('deploy/wizard').filter(name=>name.endsWith('.sh')).map(name=>'deploy/wizard/'+name)]){const child=spawnSync(bash,['-n',file],{encoding:'utf8',windowsHide:true});assert.equal(child.status,0,child.stderr);}
+ for(const file of ['setup.sh','install.sh','deploy.sh','manage.sh','deploy/install-vps.sh','deploy/repaid-pitr.sh',...fs.readdirSync('deploy/wizard').filter(name=>name.endsWith('.sh')).map(name=>'deploy/wizard/'+name)]){const child=spawnSync(bash,['-n',file],{encoding:'utf8',windowsHide:true});assert.equal(child.status,0,child.stderr);}
+});
+it('recovers an unpublished schema change with the exact verified snapshot and previous release',()=>{
+ const child=shell(`set -e
+ source "$PROJECT/deploy/wizard/releases.sh"
+ NODE_BIN="$TEST_NODE_BIN"
+ APP_DIR="$FIXTURE"; UPDATE_RECOVERY_FILE="$FIXTURE/update-proof"; MAINTENANCE_FILE="$FIXTURE/update-maintenance"; DEPLOY_LOG="$FIXTURE/update-log"
+ PREVIOUS_RELEASE="$FIXTURE/previous-release"; candidate="$FIXTURE/failed-release"; fixture_selected="$candidate"; PREVIOUS_SCHEMA=$(printf '%064d' 0); snapshot=$(printf '%064d' 1); fixture_generation=$(printf '%024d' 2)
+ : > "$MAINTENANCE_FILE"
+ assert_secret_file(){ [[ -f $1 && ! -L $1 ]]; }; assert_release(){ [[ $1 == "$PREVIOUS_RELEASE" || $1 == "$candidate" ]]; }
+ readlink(){ printf '%s\n' "$fixture_selected"; }
+ systemctl(){ printf '%s\n' "$*" >> "$FIXTURE/update-actions"; }
+ confirm_exact(){ [[ $1 == RECOVER_UPDATE && $2 == *"$snapshot"* ]]; }
+ pause_backup_timers(){ :; }; write_services(){ :; }; verify_active_pitr(){ :; }; write_nginx(){ [[ $1 == tls ]]; }; backend_health(){ :; }; public_health(){ [[ -e $MAINTENANCE_FILE && -e $UPDATE_RECOVERY_FILE && $fail_https == 0 ]]; }
+ resume_backup_timers(){ [[ -e $UPDATE_RECOVERY_FILE ]]; }
+ activate_link(){ [[ $1 == "$PREVIOUS_RELEASE" ]]; fixture_selected="$1"; }
+ run_pg_promotion(){
+  [[ $1 == "$PREVIOUS_RELEASE" ]] || return 1
+  printf '%s\n' "$2" >> "$FIXTURE/update-actions"
+  case $2 in
+    prepare) [[ $3 == "$snapshot" ]] || return 1; printf '{"phase":"staged","snapshot":"%s","generation":"%s"}\n' "$snapshot" "$fixture_generation";;
+    status) [[ $3 == "$fixture_generation" ]] || return 1; printf '{"phase":"staged","snapshot":"%s","generation":"%s"}\n' "$snapshot" "$fixture_generation";;
+    activate|complete) [[ $3 == "$fixture_generation" ]];;
+    *) return 1;;
+  esac
+ }
+ write_update_recovery "$PREVIOUS_RELEASE" "$candidate" "$snapshot" "$PREVIOUS_SCHEMA" ''
+ fail_https=1
+ if recover_unpublished_update; then exit 1; fi
+ [[ -e $UPDATE_RECOVERY_FILE && -e $MAINTENANCE_FILE ]]
+ fail_https=0
+ recover_unpublished_update
+ [[ ! -e $UPDATE_RECOVERY_FILE && ! -e $MAINTENANCE_FILE && $fixture_selected == "$PREVIOUS_RELEASE" ]]
+ `,{TEST_NODE_BIN:unix(process.execPath)});
+ assert.equal(child.status,0,child.stderr);
+ assert.deepEqual(fs.readFileSync(path.join(directory,'update-actions'),'utf8').trim().split(/\r?\n/),['stop repaid','prepare','status','activate','start repaid','stop repaid','status','activate','start repaid','complete']);
 });
 it('retains the failed cluster startup diagnostics in the private deployment log',()=>{
  const child=shell(`source "$PROJECT/deploy/wizard/postgres.sh"

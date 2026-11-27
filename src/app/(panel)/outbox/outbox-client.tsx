@@ -1,4 +1,5 @@
 "use client";
+import {smsIrDeliveryLabel} from '@/lib/sms-shared';
 import {postFinancial} from '@/lib/financial-client';
 
 import { SearchableSelect } from "@/components/searchable-select";
@@ -7,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useToast, EmptyState } from "@/components/ui";
 import { fmtDateTime, toFaDigits } from "@/lib/format";
 
-type Msg = { id: number; body: string; channel: string; status: string; customer_name: string | null; mobile: string | null; user_name: string | null; created_at: string };
+type Msg = { id: number; automatic_stale?: boolean; delivery_state?: number | null; body: string; channel: string; status: string; customer_name: string | null; mobile: string | null; user_name: string | null; created_at: string };
 
 const STATUS_FA: Record<string, { label: string; cls: string }> = {
   queued: { label: "در صف", cls: "badge-amber" },
@@ -64,8 +65,8 @@ export function OutboxClient({ initialSettings,canConfigure }: { initialSettings
     if (acting) return;
     setActing(true);
     try {
-    const d = await postFinancial('/api/messages/dispatch',body,'PATCH');
-    toast(msg);
+    const d = await postFinancial<{sent?:boolean;error?:string}>('/api/messages/dispatch',body,'PATCH');
+    if(d?.sent===false)toast(d.error??"درگاه ارسال را تأیید نکرد.","error");else toast(msg);
     load();
     return d;
     } catch { toast("ارتباط با سرور برقرار نشد. دوباره تلاش کنید.", "error"); }
@@ -156,11 +157,11 @@ export function OutboxClient({ initialSettings,canConfigure }: { initialSettings
                     {m.mobile && <span className="block text-xs text-zinc-400 font-mono" dir="ltr">{m.mobile}</span>}
                   </td>
                   <td className="td max-w-md"><span className="text-[13px] line-clamp-2">{m.body}</span></td>
-                  <td className="td"><span className={st.cls}>{st.label}</span></td>
+                  <td className="td"><span className={st.cls}>{m.automatic_stale&&m.status==="queued"?"پیام خودکار منقضی شده":smsIrDeliveryLabel(m.delivery_state)||st.label}</span></td>
                   <td className="td hidden md:table-cell text-zinc-400 text-xs whitespace-nowrap">{fmtDateTime(m.created_at)}</td>
                   <td className="td">
                     <span className="flex gap-2 text-xs">
-                      {(m.status === "queued" || m.status === "failed") && (
+                      {!m.automatic_stale && (m.status === "queued" || m.status === "failed") && (
                         <button disabled={acting} className="min-h-8 focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50 text-brand-600 hover:underline" onClick={() => act({ action: "send_now", id: m.id }, "درگاه پیام را پذیرفت")}>ارسال</button>
                       )}
                       {m.status === "queued" && (

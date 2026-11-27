@@ -4,6 +4,7 @@
 PG_INSTALL_STATE=/etc/repaid/postgres-installation.json
 MIGRATION_USER=repaid-migrate
 PG_MIGRATION_ENV=/etc/repaid/postgres-migration.env
+PG_BACKUP_POLICY=/etc/repaid/postgres-backup-policy.env
 pg_state() { "$NODE_BIN" "$WIZARD_ROOT/deploy/wizard/postgres-state.cjs" "$@"; }
 pg_install_value() { pg_state summary "$PG_INSTALL_STATE" | "$NODE_BIN" -pe 'const v=JSON.parse(require("fs").readFileSync(0,"utf8"));const k=process.argv[1];if(!Object.hasOwn(v,k))throw Error("Unknown installation field");v[k]' "$1"; }
 pg_active_value() { pg_state active-summary "$PG_INSTALL_STATE" | "$NODE_BIN" -pe 'const v=JSON.parse(require("fs").readFileSync(0,"utf8"));const k=process.argv[1];if(!["port","database","cluster_kind"].includes(k))throw Error("Unknown active installation field");v[k]' "$1"; }
@@ -135,7 +136,13 @@ postgres_prepare_host() {
   for directory in "$DATA_DIR/postgres-recovery" "$DATA_DIR/postgres-restores"; do [[ ! -L $directory ]] && install -d -o "$SERVICE" -g "$SERVICE" -m 0700 "$directory" || return 1; done
   postgres_restic && systemctl enable postgresql.service || return 1
 }
-postgres_apply_grants() { pg_state grants "$PG_INSTALL_STATE" --active | postgres_peer "$(pg_active_value port)" "$(pg_active_value database)" >> "$DEPLOY_LOG" 2>&1; }
+postgres_apply_grants() {
+  local release=${1:-} sql port database
+  [[ -n $release ]] && assert_release "$release" || return 1
+  port=$(pg_active_value port) && database=$(pg_active_value database) || return 1
+  sql=$("$NODE_BIN" "$release/deploy/wizard/postgres-state.cjs" grants "$PG_INSTALL_STATE" --active) || return 1
+  printf '%s\n' "$sql" | postgres_peer "$port" "$database" --single-transaction --file=- >> "$DEPLOY_LOG" 2>&1
+}
 installation_deployment() {
   local release=$1; shift
   run_migrator "$release" "$@"
@@ -150,7 +157,8 @@ run_migrator() {
 }
 run_pg_recovery() {
   local release=$1; shift
-  (cd "$release" && runuser -u "$SERVICE" -- env -i PATH=/usr/bin:/bin HOME="$DATA_DIR" USER="$SERVICE" LANG=C.UTF-8 /usr/bin/flock --nonblock --conflict-exit-code 75 "$DATA_DIR/postgres-recovery/admission.lock" "$NODE_BIN" --env-file="$APP_ENV" --env-file="$BACKUP_ENV" --env-file=/etc/repaid/postgres-backup.env --env-file=/etc/repaid/postgres-restore.env "$release/.database-tools/linux-recovery.cjs" "$@")
+  [[ ! -e $PG_BACKUP_POLICY ]] || assert_root_file "$PG_BACKUP_POLICY" || return 1
+  (cd "$release" && runuser -u "$SERVICE" -- env -i PATH=/usr/bin:/bin HOME="$DATA_DIR" USER="$SERVICE" LANG=C.UTF-8 REPAID_PG_BACKUP_POLICY="$PG_BACKUP_POLICY" /usr/bin/flock --nonblock --conflict-exit-code 75 "$DATA_DIR/postgres-recovery/admission.lock" "$NODE_BIN" --env-file="$APP_ENV" --env-file="$BACKUP_ENV" --env-file=/etc/repaid/postgres-backup.env --env-file=/etc/repaid/postgres-restore.env "$release/.database-tools/linux-recovery.cjs" "$@")
 }
 run_pg_promotion() {
   local release=$1; shift
@@ -162,12 +170,12 @@ postgres_finish_promotion() {
   run_pg_promotion "$release" activate "$generation" >> "$DEPLOY_LOG" 2>&1 || { fail "Promotion requires review: $generation. Maintenance retained; source database preserved."; return 1; }
   write_services && systemctl start "$SERVICE" && backend_health || {
     systemctl stop "$SERVICE" || return 1
-    run_pg_promotion "$release" rollback "$generation" >> "$DEPLOY_LOG" 2>&1 && systemctl start "$SERVICE" && backend_health && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE" || { fail 'Backout requires review; both databases and maintenance retained.'; return 1; }
+    run_pg_promotion "$release" rollback "$generation" >> "$DEPLOY_LOG" 2>&1 && write_services && systemctl start "$SERVICE" && backend_health && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE" || { fail 'Backout requires review; both databases and maintenance retained.'; return 1; }
     fail 'Target health failed. Original configuration restored; source database retained.'; return 1
   }
+  verify_active_pitr && write_nginx tls && public_health || { fail 'Archive or HTTPS verification failed; maintenance retained.'; return 1; }
   run_pg_promotion "$release" complete "$generation" >> "$DEPLOY_LOG" 2>&1 || { fail 'Target needs review before publication; maintenance retained.'; return 1; }
-  rm -f -- "$MAINTENANCE_FILE" || return 1
-  public_health && resume_backup_timers || { touch "$MAINTENANCE_FILE"; fail 'Publication health needs review; target and original database preserved.'; return 1; }
+  resume_backup_timers && rm -f -- "$MAINTENANCE_FILE" || return 1
   info "Verified PostgreSQL restore promoted: $generation. Original database and uploads retained."
 }
 postgres_clean_reinstall() (
@@ -219,7 +227,7 @@ postgres_resume_promotion() {
   confirm_exact RECOVER "recover prepared promotion $generation for $(origin)" || return 1
   touch "$MAINTENANCE_FILE" && pause_backup_timers && systemctl stop "$SERVICE" || return 1
   if [[ $choice == 1 ]]; then postgres_finish_promotion "$release" "$generation"
-  else run_pg_promotion "$release" rollback "$generation" >> "$DEPLOY_LOG" 2>&1 && systemctl start "$SERVICE" && backend_health && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE"; fi
+  else run_pg_promotion "$release" rollback "$generation" >> "$DEPLOY_LOG" 2>&1 && write_services && systemctl start "$SERVICE" && backend_health && resume_backup_timers && rm -f -- "$MAINTENANCE_FILE"; fi
 }
 write_postgres_worker() {
   local unit
@@ -244,6 +252,7 @@ EnvironmentFile=$BACKUP_ENV
 EnvironmentFile=/etc/repaid/postgres-backup.env
 EnvironmentFile=/etc/repaid/postgres-restore.env
 EnvironmentFile=/etc/repaid/postgres-recovery-worker.env
+Environment=REPAID_PG_BACKUP_POLICY=$PG_BACKUP_POLICY
 ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 75 $DATA_DIR/postgres-recovery/admission.lock $NODE_BIN $APP_DIR/current/.database-tools/postgres-recovery-worker.cjs --once
 SuccessExitStatus=75
 NoNewPrivileges=true
@@ -255,8 +264,80 @@ EOF
   [[ $? == 0 ]] || return 1
   { printf '%s\n' '# Managed by Repaid wizard'; cat "$WIZARD_ROOT/deploy/repaid-postgres-recovery-worker.timer"; } > /etc/systemd/system/repaid-postgres-recovery-worker.timer
 }
+has_pitr_config() {
+  local config
+  for config in /etc/repaid/pgbackrest.conf /etc/repaid/pgbackrest-source.conf /etc/repaid/pgbackrest-restore.conf; do
+    [[ ! -e $config && ! -L $config ]] || return 0
+  done
+  return 1
+}
+write_pitr_services() {
+  local runner=/usr/local/lib/repaid/repaid-pitr.sh unit kind calendar command cluster config directory port
+  has_pitr_config || return 0
+  cluster=$(pg_active_value cluster_kind) || return 1
+  [[ $cluster == source || $cluster == restore ]] || return 1
+  config=/etc/repaid/pgbackrest-$cluster.conf
+  if [[ $cluster == source && ! -e $config && ! -L $config ]]; then config=/etc/repaid/pgbackrest.conf; fi
+  port=$(pg_active_value port) || return 1
+  if [[ $cluster == source ]]; then directory=$(pg_install_value cluster) || return 1
+  else directory=$(pg_install_value restore_cluster) || return 1; fi
+  [[ $directory =~ ^repaid_[a-f0-9_]+$ && $port =~ ^[0-9]{4,5}$ ]] || return 1
+  assert_root_file "$config" && [[ -x /usr/bin/pgbackrest ]] || { fail 'Configured point-in-time recovery requires pgBackRest and its private file.'; return 1; }
+  [[ ! -L $(dirname "$runner") && ! -L $runner ]] || return 1
+  install -d -o root -g root -m 0755 "$(dirname "$runner")" || return 1
+  install -o root -g root -m 0755 "$WIZARD_ROOT/deploy/repaid-pitr.sh" "$runner" || return 1
+  for kind in backup check; do
+    if [[ $kind == backup ]]; then calendar='*-*-* 03:30:00'; command='backup scheduled'; else calendar='*-*-* *:00/15:00'; command=check; fi
+    for unit in "/etc/systemd/system/repaid-pitr-$kind.service" "/etc/systemd/system/repaid-pitr-$kind.timer"; do
+      [[ ! -L $unit ]] || return 1
+      [[ ! -e $unit ]] || grep -q '^# Managed by Repaid wizard$' "$unit" || { fail 'An unmanaged point-in-time recovery unit exists.'; return 1; }
+    done
+    cat > "/etc/systemd/system/repaid-pitr-$kind.service" <<EOF
+# Managed by Repaid wizard
+[Unit]
+Description=Repaid PostgreSQL point-in-time recovery $kind
+ConditionPathExists=$config
+ConditionPathIsExecutable=$runner
+After=network-online.target
+OnFailure=repaid-backup-alert@%n.service
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+UMask=0077
+ExecStartPre=/usr/bin/bash $runner --config $config verify-binding /var/lib/postgresql/17/$directory $port
+ExecStart=/usr/bin/bash $runner --config $config $command
+NoNewPrivileges=true
+PrivateTmp=false
+TimeoutStartSec=6h
+EOF
+    [[ $? == 0 ]] || return 1
+    cat > "/etc/systemd/system/repaid-pitr-$kind.timer" <<EOF
+# Managed by Repaid wizard
+[Unit]
+Description=Schedule Repaid PostgreSQL point-in-time recovery $kind
+[Timer]
+OnCalendar=$calendar
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+    [[ $? == 0 ]] || return 1
+  done
+}
+enable_pitr_timers() {
+  ! has_pitr_config || systemctl enable --now repaid-pitr-backup.timer repaid-pitr-check.timer
+}
+verify_active_pitr() {
+  ! has_pitr_config || systemctl start repaid-pitr-check.service
+}
 postgres_initial_recovery() {
   local release=$1 repository="$BACKUP_DIR/restic"
+  if [[ -e $PG_BACKUP_POLICY ]]; then
+    assert_root_file "$PG_BACKUP_POLICY" || return 1
+    run_pg_recovery "$release" create >> "$DEPLOY_LOG" 2>&1 && run_pg_recovery "$release" check >> "$DEPLOY_LOG" 2>&1 && run_pg_recovery "$release" rehearse >> "$DEPLOY_LOG" 2>&1
+    return $?
+  fi
   [[ ! -L $repository ]] || return 1
   if [[ ! -e $repository ]]; then
     runuser -u "$SERVICE" -- env -i PATH=/usr/bin:/bin HOME="$DATA_DIR" RESTIC_REPOSITORY_FILE=/etc/repaid/restic-repository RESTIC_PASSWORD_FILE=/etc/repaid/restic-password /usr/local/lib/repaid/restic-0.20.0 init >> "$DEPLOY_LOG" 2>&1 || return 1

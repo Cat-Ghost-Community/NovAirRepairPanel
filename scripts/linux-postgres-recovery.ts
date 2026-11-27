@@ -1,8 +1,11 @@
-import {createLinuxPostgresRecovery,checkLinuxPostgresRecovery,rehearseLinuxPostgresRecovery,scrubLinuxPostgresRepository,LinuxRecoveryError} from '../src/lib/db/postgres-linux-recovery';
+import {createLinuxPostgresRecovery,checkLinuxPostgresRecovery,rehearseLinuxPostgresRecovery,scrubLinuxPostgresRepository,retainLinuxPostgresSnapshots,LinuxRecoveryError} from '../src/lib/db/postgres-linux-recovery';
 
 async function main(){
  const [action,...args]=process.argv.slice(2);
- if(action==='--help'&&!args.length){console.log('Linux PostgreSQL recovery: create | check | scrub | rehearse [--snapshot <64hex>]\nRequires native pg_dump/pg_restore and initialized encrypted Restic repository. See deploy/postgres-backup.env.example for private configuration.\nRehearsal retains its new database and private files. It never replaces the live database, enables PostgreSQL runtime, expires snapshots or deletes uploaded objects. Restic password must also be escrowed independently.');return;}
+ if(action==='retention'&&(args.length===0||args.length===1&&['--apply','--scheduled'].includes(args[0]))){
+  console.log(JSON.stringify(await retainLinuxPostgresSnapshots(args.length===1,args[0]==='--scheduled')));return;
+ }
+ if(action==='--help'&&!args.length){console.log('Linux PostgreSQL recovery: create | check | scrub | rehearse [--snapshot <64hex>] | retention [--apply]\nRequires native pg_dump/pg_restore and an initialized encrypted Restic repository. See deploy/postgres-backup-policy.env.example for off-site and retention policy.\nA rehearsal retains its isolated database and private files. Retention defaults to a preview and requires an enabled policy to apply. Escrow the Restic password independently.');return;}
  if(!['create','check','scrub','rehearse'].includes(action)||args.length&&(action!=='rehearse'||args.length!==2||args[0]!=='--snapshot'))throw Error('Invalid recovery command');
  const result=action==='create'?await createLinuxPostgresRecovery():action==='check'?await checkLinuxPostgresRecovery():action==='scrub'?await scrubLinuxPostgresRepository():await rehearseLinuxPostgresRecovery(args[1]);
  console.log(JSON.stringify(result));

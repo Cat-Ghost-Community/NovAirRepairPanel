@@ -1,3 +1,4 @@
+import {hasAccountRole} from '@/lib/auth-roles';
 import {postgresIntegration} from '@/lib/db/pg-integration-config';
 import {postgresShellState} from '@/lib/db/pg-shell';
 import {hasPerm} from '@/lib/perms-shared';
@@ -20,7 +21,7 @@ export default async function QueuePage() {
   })();
   return (
     <div className="h-full">
-      <QueueClient native={native} allowClaim={session.user.role==='technician'} userName={session.user.name.split(" ")[0]} />
+      <QueueClient native={native} allowClaim={hasAccountRole(session.user,'technician')} userName={session.user.name.split(" ")[0]} />
     </div>
   );
 }

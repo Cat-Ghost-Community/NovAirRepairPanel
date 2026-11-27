@@ -8,6 +8,7 @@ User=repaid
 Group=repaid
 WorkingDirectory=/opt/repaid
 EnvironmentFile=/etc/repaid/postgres-backup.env
+Environment=REPAID_PG_BACKUP_POLICY=/etc/repaid/postgres-backup-policy.env
 ExecStart=/usr/bin/node /opt/repaid/.database-tools/linux-recovery.cjs scrub
 UMask=0077
 NoNewPrivileges=true

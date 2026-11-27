@@ -1,3 +1,4 @@
+import {accountRoles} from '../auth-roles';
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
 import {operationHash,operationKey} from '../operation-identity';
@@ -59,7 +60,7 @@ export async function postgresWorkspaceData(db:PostgresDatabase,schema:string,to
    appointments=(await db.query(`SELECT id,preferred_at,status FROM ${q('appointments')} WHERE ${filter} ORDER BY preferred_at,id LIMIT 15`,[scope.branchId])).rows.map(rowNumbers) as WorkspaceModel['appointments'];
   }
   const links=WORKSPACE_LINKS.filter(link=>can(link.perm));
-  return {user:{name:scope.session.user.name,role:scope.session.user.role},preferences,preferenceVersion:saved?safePostgresInteger(saved.version):0,links,pinned:preferences.pins.flatMap(pin=>links.filter(link=>link.id===pin)),repairs,repairTotal,page,pages:Math.max(1,Math.ceil(repairTotal/20)),tasks,taskCount,notifications,notificationCount,invoices,invoiceCount,stock,stockCount,purchases,purchaseCount,appointments,appointmentCount,access:{repairs:can('repairs.view'),finance:can('invoices.view'),inventory:can('inventory.view')||can('purchasing.view'),appointments:can('appointments.view')}};
+  return {user:{name:scope.session.user.name,role:scope.session.user.role,roles:accountRoles(scope.session.user)},preferences,preferenceVersion:saved?safePostgresInteger(saved.version):0,links,pinned:preferences.pins.flatMap(pin=>links.filter(link=>link.id===pin)),repairs,repairTotal,page,pages:Math.max(1,Math.ceil(repairTotal/20)),tasks,taskCount,notifications,notificationCount,invoices,invoiceCount,stock,stockCount,purchases,purchaseCount,appointments,appointmentCount,access:{repairs:can('repairs.view'),finance:can('invoices.view'),inventory:can('inventory.view')||can('purchasing.view'),appointments:can('appointments.view')}};
  },{isolation:'repeatable read'});
 }
 

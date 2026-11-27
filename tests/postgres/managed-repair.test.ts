@@ -18,6 +18,7 @@ import {createPostgresPart} from '../../src/lib/db/pg-inventory-commands';
 import {PostgresEstimates} from '../../src/lib/db/pg-estimates';
 import {PostgresRepairDelivery} from '../../src/lib/db/pg-repair-delivery';
 import {PostgresPayroll} from '../../src/lib/db/pg-payroll';
+import {PostgresTeam} from '../../src/lib/db/pg-team';
 import {managedLegacyQuoteFingerprintSql,postgresManagedFingerprintMatches} from '../../src/lib/db/pg-managed-repair-policy';
 
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';
@@ -110,4 +111,26 @@ it('reads the actual referral, approval, billing and delivery history without ex
  const result=await readPostgresRepairJourney(db,schema,owner,1,id);assert.ok(result.events.some(event=>event.kind==='accept'));assert.ok(result.events.some(event=>event.key.startsWith('handoff-')&&event.actor_name==='Repair manager'));assert.ok(result.events.some(event=>event.kind==='invoice'));assert.equal(result.events.filter(event=>event.kind==='payment').length,2);assert.equal(result.summary.status_name,'Delivered');assert.equal(result.summary.technician_name,'Repair manager');assert.ok(result.summary.delivered_at);assert.equal(result.next_cursor,null);
  const encoded=JSON.stringify(result);assert.ok(!encoded.includes(signature));assert.ok(!encoded.includes(publicToken));assert.ok(!encoded.includes('security_value_enc'));
  await assert.rejects(()=>readPostgresRepairJourney(db,schema,technician,1,id),status(403));await new PostgresSettings(db,schema).save(owner,{flag:'hide.prices',value:true},'managed-hide-prices',true);const hidden=await readPostgresRepairJourney(db,schema,reception,1,id);assert.ok(hidden.events.filter(event=>['estimate','invoice','payment'].includes(event.kind)).every(event=>event.meta?.total==null&&event.meta?.amount==null));await assert.rejects(()=>readPostgresRepairJourney(db,schema,owner,1,id,'invalid-cursor'),status(400));await assert.rejects(()=>readPostgresRepairJourney(db,schema,undefined,1,id),status(401));
+});
+
+it('lets an owner diagnose as a technician while preserving independent estimate approval',async()=>{
+ const team=new PostgresTeam(db,schema);
+ await team.patch(owner,1,{roles:['owner','technician'],expected_role_revision:0,branch_id:1},'managed-owner-technician');
+ // Assigning an operating branch refreshes the account's login session.
+ const workerToken=randomBytes(24).toString('hex');
+ await db.query(`INSERT INTO ${q('sessions')}(token,user_id,expires_at) VALUES($1,1,$2)`,[postgresSessionDigest(workerToken),new Date(Date.now()+3600000).toISOString()]);
+ const target=(await createPostgresRepairIntake(db,schema,reception,1,{customer_id:1,device_id:1,problem:'Owner-technician repair'},'managed-owner-intake')).id;
+ assert.ok((await managed.read(manager,1,target)).technicians.some(user=>user.id===1));
+ await managed.action(workerToken,1,target,{action:'assign',version:0,technician_id:1},'managed-owner-self-assign');
+ await mutatePostgresRepairWork(db,schema,workerToken,1,target,'diagnosis',{expected_work_version:0,diagnosis:'Diagnosis by the assigned owner'},'managed-owner-diagnosis');
+ await mutatePostgresRepairItems(db,schema,workerToken,1,target,{kind:'labor',name:'Owner-technician labor',unit_price:50},'managed-owner-work');
+ await estimates.create(workerToken,1,target,{},'managed-owner-draft');
+ await managed.action(workerToken,1,target,{action:'submit_estimate',version:1},'managed-owner-submit');
+ const view=await managed.read(workerToken,1,target);
+ assert.equal(view.technician,true);
+ assert.equal(view.controller,true);
+ assert.equal(view.state?.stage,'manager_review');
+ assert.ok(!view.approvers.some(user=>user.id===1));
+ await assert.rejects(()=>managed.action(workerToken,1,target,{action:'forward',version:2,approver_id:1},'managed-owner-self-approval'),status(400));
+ await assert.rejects(()=>team.patch(workerToken,1,{roles:['owner'],expected_role_revision:1},'managed-owner-remove-worker'),status(409));
 });

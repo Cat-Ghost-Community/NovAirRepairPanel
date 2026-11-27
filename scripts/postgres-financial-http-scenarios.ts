@@ -18,7 +18,13 @@ export async function postgresFinancialHttpScenarios(db:PostgresDatabase,schema:
   const response=await request('/api/accounting?event_source='+type+'&event_source_id='+id,'GET',undefined,owner);assert.equal(response.status,200);const queue=await response.json();assert.equal(queue.events.length,1);const event=queue.events[0];assert.equal(JSON.parse(event.payload_json).control_amount,amount);
   return command('/api/accounting',{action:'review_event',id:event.id,posting_date:day,reason:'Explicit review of disposable HTTP source evidence',lines},'http-finance-review-'+type+'-'+id);
  };
- await review('invoice',invoice.id,1000,[{account_code:'1100',debit:1000},{account_code:'4010',credit:1000}]);await review('payment',payment.id,400,[{account_code:'1000',debit:400},{account_code:'1100',credit:400}]);
+ const postedInvoice=await review('invoice',invoice.id,1000,[{account_code:'1100',debit:1000},{account_code:'4010',credit:1000}]);await review('payment',payment.id,400,[{account_code:'1000',debit:400},{account_code:'1100',credit:400}]);
+ const sourceUrl='/api/accounting?event_source=invoice&event_source_id='+invoice.id;
+ const queue=await(await request(sourceUrl,'GET',undefined,owner)).json();assert.equal(queue.events.length,0);
+ const history=await(await request(sourceUrl+'&event_history=1','GET',undefined,owner)).json();
+ assert.equal(history.events.length,1);assert.equal(history.events[0].journal_id,postedInvoice.journal_id);assert.equal(history.events[0].reviewable,false);
+ assert.equal((await request('/api/accounting?event_history=1','GET',undefined,owner)).status,400);
+ assert.equal((await request(sourceUrl+'&event_history=1','GET',undefined,foreignStaff)).status,403);
  const refund=await command('/api/payments/refund',{payment_id:payment.id,amount:100,reason:'Synthetic documented partial settlement refund'},'http-finance-refund');await review('refund',refund.id,100,[{account_code:'1100',debit:100},{account_code:'1000',credit:100}]);
  const replay=await command('/api/payments',{invoice_id:invoice.id,amount:400,method:'cash',reference:'Synthetic confirmed counter receipt'},'http-finance-receipt');assert.equal(replay.id,payment.id);
  const state=(await db.query(`SELECT original_total,credit_total,total,paid FROM ${t('effective_invoices')} WHERE id=$1`,[invoice.id])).rows[0];assert.deepEqual(state,{original_total:'1000',credit_total:'0',total:'1000',paid:'300'});

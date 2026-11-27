@@ -33,7 +33,7 @@ const TYPE_FA: Record<string, string> = { purchase: "فاکتور خرید", sal
 
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session=await requirePageAccess('/invoices/[id]'),cookieStore=await cookies(),{id}=await params;
-  const {inv,items,payments,checks,refunds,installments,documentSettings,shop,obligation,canRefund,canEdit,canPay,canConfirm,canManage,canViewHistory}=await loadInvoice(session,cookieStore,id);
+  const {inv,items,payments,checks,refunds,installments,documentSettings,shop,obligation,canRefund,canEdit,canPay,canConfirm,canManage,canViewHistory,canViewSale}=await loadInvoice(session,cookieStore,id);
   const type = (inv.type ?? "repair") as string;
   const isPurchase = type === "purchase";
   const refundedByPayment = new Map<number, number>();
@@ -53,6 +53,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
       </div>
       <div className="document-actions no-print mb-4 flex flex-wrap items-center gap-2">
         <Link href="/invoices" className="btn-ghost btn-sm">← فاکتورها</Link>
+        {canViewHistory&&inv.status!=='draft'&&<Link href={`/finance/accounting?section=events&event_source=invoice&event_source_id=${inv.id}`} className="btn-secondary btn-sm">رویداد حسابداری</Link>}
         {canEdit&&inv.status!=='draft'&&inv.status!=='cancelled'&&<Link href={`/returns?invoice_id=${inv.id}`} className="btn-secondary btn-sm">مرجوعی و اعتبارنامه</Link>}
         {canEdit&&inv.type!=='purchase'&&inv.status!=='draft'&&inv.status!=='cancelled'&&<Link href={`/returns/services?invoice_id=${inv.id}`} className="btn-secondary btn-sm">اصلاح مالی خدمات</Link>}
         <span className={`badge ${isPurchase ? "badge-amber" : type === "sale" ? "badge-blue" : "badge-purple"}`}>{TYPE_FA[type] ?? type}</span>
@@ -92,7 +93,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               {isPurchase && inv.external_number && <div>شماره فاکتور تأمین‌کننده: <span className="ltr-num" dir="ltr">{inv.external_number}</span></div>}
               {inv.sale_number && (
                 <div>
-                  مرجع: فروش صندوق <Link className="font-mono underline" href="/pos">{inv.sale_number}</Link>
+                  مرجع: فروش صندوق {canViewSale&&inv.sale_id?<Link className="font-mono underline" href={`/sales/${inv.sale_id}`}>{inv.sale_number}</Link>:<bdi>{inv.sale_number}</bdi>}
                 </div>
               )}
               {inv.po_number && (

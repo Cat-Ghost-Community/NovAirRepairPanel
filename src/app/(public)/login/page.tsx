@@ -17,10 +17,10 @@ async function login(formData: FormData) {
   const cookieStore = await cookies();
   let token: string;
   try {
-    token = await authenticate(email, password, cookieStore.get("repaid_session")?.value);
+    token = await authenticate(email, password, cookieStore.get("repaid_session")?.value,formData.get("code"));
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
-    redirect(`/login?error=${error.status === 429 ? "rate" : "1"}&email=${encodeURIComponent(email)}`);
+    redirect(`/login?error=${error.status === 429 ? "rate" : error.status===428?"mfa":"1"}&email=${encodeURIComponent(email)}`);
   }
   cookieStore.set(sessionCookie(token));
   redirect(('/customers'));
@@ -51,9 +51,13 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
               <label htmlFor="password" className="label">گذرواژه</label>
               <input id="password" name="password" type="password" required autoComplete="current-password" className="input" placeholder="••••••••" dir="ltr" />
             </div>
+            <div>
+              <label htmlFor="code" className="label">کد تأیید دومرحله‌ای یا کد بازیابی</label>
+              <input id="code" name="code" autoComplete="one-time-code" maxLength={20} className="input" dir="ltr" />
+            </div>
             {params.error && (
               <p className="rounded-lg bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 text-sm px-3 py-2" role="alert">
-                {params.error === "rate" ? "تلاش‌های ورود زیاد بوده است. پنج دقیقه دیگر دوباره تلاش کنید." : "ترکیب ایمیل و گذرواژه درست نیست. دوباره تلاش کنید."}
+                {params.error === "rate" ? "تلاش‌های ورود زیاد بوده است. پنج دقیقه دیگر دوباره تلاش کنید." : params.error==="mfa"?"کد تأیید معتبر وارد کنید.":"ترکیب ایمیل و گذرواژه درست نیست. دوباره تلاش کنید."}
               </p>
             )}
             <button type="submit" className="btn-primary btn-lg w-full">ورود</button>

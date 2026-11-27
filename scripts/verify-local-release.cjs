@@ -54,6 +54,7 @@ function verify() {
     PG_HTTP_DEV: '0',
     PG_HTTP_PRODUCTION: '1',
     PG_HTTP_BROWSER: '1',
+    PG_HTTP_ROUTE_AUDIT: '1',
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'safe.directory',
     GIT_CONFIG_VALUE_0: repo.replaceAll('\\', '/'),

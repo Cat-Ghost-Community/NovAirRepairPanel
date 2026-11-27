@@ -342,6 +342,7 @@ export function ChatClient({
         }>(url);
         if(!alive)return;
         cursorRef.current = data.cursor;bootstrapRef.current=false;
+        window.dispatchEvent(new CustomEvent('repaid:chat-unread',{detail:data.unread_total}));
         setConnOk(true);
         setTyping(data.typing);
         if (data.presence.length) {
@@ -372,7 +373,7 @@ export function ChatClient({
       } catch {
         setConnOk(false);
       }
-      if (alive) timer = window.setTimeout(tick, 3000);
+      if (alive) timer = window.setTimeout(tick, activeRef.current==null?8000:3000);
     };
     void tick();
     return () => {

@@ -18,6 +18,8 @@ import {DocumentBrand,DocumentFooter,DocumentPrintStyles} from '@/components/doc
 import {printPaper} from '@/lib/print-settings';
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
 import {deviceTypeLabel} from '@/lib/device-catalog';
+import {HttpError} from '@/lib/http-error';
+import {notFound} from 'next/navigation';
 
 export const dynamic = "force-dynamic";
 
@@ -30,11 +32,15 @@ export default async function ReceiptPage({
 }) {
   const session = await requirePageAccess("/repairs/[id]/receipt");
   const { id } = await params;
+  const ticketId = Number(id);
+  if (!Number.isSafeInteger(ticketId) || ticketId <= 0) notFound();
   const sp=await searchParams,store=await cookies();
-  const data=await(async()=>{
-   {const {database,schema}=await readyApplicationPostgres(),branch=await postgresCookieBranch(database,schema,session,store.get('repaid_branch')?.value);return readPostgresRepairReceipt(database,schema,store.get('repaid_session')?.value,branch,Number(id));}
-
-})();
+  const {database,schema}=await readyApplicationPostgres();
+  const branch=await postgresCookieBranch(database,schema,session,store.get('repaid_branch')?.value);
+  const data=await readPostgresRepairReceipt(database,schema,store.get('repaid_session')?.value,branch,ticketId).catch(error=>{
+   if(error instanceof HttpError && [403,404].includes(error.status)) notFound();
+   throw error;
+  });
   const {t,position,documentSettings,shop,trackingBase}=data,catalog=await currentDeviceCatalog(),paper=printPaper(sp.paper,documentSettings.print_receipt_paper),showPrice=sp.price!=='0'&&!data.hidePrices,deposit=position.review?null:position.net;
   const fmtMoney=(value:number|bigint|string|null|undefined)=>formatMoney(value,data.currencyUnit);
 

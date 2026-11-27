@@ -8,8 +8,13 @@ import {hasPerm} from './perms-shared';
 
 /** Called by each page on every navigation: shared layouts can be reused by Next.js. */
 export async function requirePageAccess(pathname: string) {
-  const store=await cookies(),state=await postgresShellState(store.get('repaid_session')?.value,store.get('repaid_branch')?.value);
+  return (await requirePageContext(pathname)).session;
+}
+
+export async function requirePageContext(pathname: string) {
+  const store=await cookies(),token=store.get('repaid_session')?.value;
+  const state=await postgresShellState(token,store.get('repaid_branch')?.value);
   if(!state.session)redirect('/login');
   if(!hasPerm(state.permissions,pagePermission(pathname)))notFound();
-  return state.session;
+  return {...state,session:state.session,token};
 }

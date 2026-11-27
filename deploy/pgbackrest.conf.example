@@ -1,0 +1,36 @@
+# Install as /etc/repaid/pgbackrest.conf, root:postgres 0640.
+# Use a dedicated off-site bucket/prefix and independently escrow its cipher passphrase.
+# For promotion, provision /etc/repaid/pgbackrest-restore.conf for the alternate cluster.
+# Use an independent repository prefix for each PostgreSQL cluster. Both configs must pass archive checks.
+# Optional /etc/repaid/pgbackrest-source.conf overrides this default for the original cluster.
+# Confirm this stanza's pg1-path and pg1-port against the active Repaid cluster.
+# In that cluster's PostgreSQL configuration set wal_level=replica, archive_mode=on,
+# archive_timeout=60s, and archive_command to:
+# /usr/bin/pgbackrest --config=/etc/repaid/pgbackrest.conf --stanza=repaid archive-push "%p"
+# Restart the reviewed cluster, then run bash deploy/repaid-pitr.sh initialize as postgres.
+# For the alternate cluster, set archive_command to use its own configuration file,
+# then initialize it with: bash deploy/repaid-pitr.sh --config /etc/repaid/pgbackrest-restore.conf initialize
+# The wizard schedules weekly full backups, daily differential backups and regular checks
+# when this configuration exists. Initialize the stanza before enabling those timers.
+# Rehearse on a separate Linux host with no live database storage mounted.
+# On that host create /var/lib/repaid-postgres-pitr as postgres:postgres mode 0700.
+# This covers PostgreSQL only. Keep the separate Restic backup for uploads and application keys.
+[global]
+repo1-type=s3
+repo1-path=/replace-with-dedicated-prefix
+repo1-s3-endpoint=replace.example.invalid
+repo1-s3-region=replace-region
+repo1-s3-bucket=replace-bucket
+repo1-s3-key=replace-access-key
+repo1-s3-key-secret=replace-secret-key
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass=replace-with-separate-strong-passphrase
+repo1-retention-full=3
+repo1-retention-diff=14
+process-max=2
+archive-async=n
+
+[repaid]
+pg1-path=/var/lib/postgresql/17/REPLACE_WITH_ACTIVE_CLUSTER
+pg1-port=REPLACE_WITH_ACTIVE_PORT
+pg1-socket-path=/var/run/postgresql

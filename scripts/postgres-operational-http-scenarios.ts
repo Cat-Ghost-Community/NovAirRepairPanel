@@ -43,7 +43,20 @@ export async function postgresOperationalHttpScenarios(db:PostgresDatabase,schem
  assert.equal((await request('/api/branches?branch_id=2','GET',undefined,one)).status,403);
  assert.equal((await request('/api/branches','PATCH',{id:2,phone:'0210000000'},owner,'ops-http-branch-edit')).status,200);
  assert.equal((await request('/api/branches','PATCH',{id:2,name:'Forbidden'},one,'ops-http-branch-denied')).status,403);
- check('operational branch HTTP exposes both to company manager, current branch only to staff and company-only mutation');
+ const branchBody={name:'شعبه آزمون',code:''};
+ const creations=await Promise.all([1,2].map(()=>request('/api/branches?branch_id=all','POST',branchBody,owner,'ops-http-branch-create')));
+ for(const response of creations)assert.equal(response.status,200,await response.clone().text());
+ const [created,replayed]=await Promise.all(creations.map(response=>response.json()));
+ assert.deepEqual(created,replayed);
+ const duplicatePrefix=await request('/api/branches?branch_id=all','POST',{name:'شعبه دیگر'},owner,'ops-http-branch-create-second');
+ assert.equal(duplicatePrefix.status,200,await duplicatePrefix.clone().text());
+ const second=await duplicatePrefix.json();
+ const createdBranches=(await db.query(`SELECT b.id,b.code,l.is_default FROM ${t('branches')} b JOIN ${t('inventory_locations')} l ON l.branch_id=b.id WHERE b.id=ANY($1::bigint[]) ORDER BY b.id`,[[created.id,second.id]])).rows;
+ assert.equal(createdBranches.length,2);
+ assert.equal(new Set(createdBranches.map(row=>row.code)).size,2);
+ assert.ok(createdBranches.every(row=>row.is_default==='1'));
+ assert.equal((await request('/api/branches?branch_id=all','POST',{name:'Duplicate',code:createdBranches[0].code},owner,'ops-http-branch-duplicate')).status,409);
+ check('operational branch HTTP scopes reads and writes, creates idempotently with unique codes and provisions a default warehouse');
 
  const note=await db.query(`INSERT INTO ${t('notifications')}(user_id,branch_id,title,body,link) VALUES(1,1,'موجودی کم','Synthetic owned alert','/parts/1'),(4,1,'موجودی کم','Private reviewer alert','/parts/1') RETURNING id,user_id`);
  const id=Number(note.rows.find(row=>row.user_id==='1')!.id);

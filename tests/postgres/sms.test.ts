@@ -18,16 +18,40 @@ before(async()=>{
  await applyPostgresMigrations(db,schema,{targetVersion:1});await db.query(`INSERT INTO ${q('branches')}(id,name,code) VALUES(1,'SMS one','S1'),(2,'SMS two','S2')`);
  await db.query(`INSERT INTO ${q('users')}(id,name,email,password_hash,role,branch_id) VALUES(1,'Owner','sms.owner@fixture.invalid','unused','owner',1),(2,'Manager','sms.manager@fixture.invalid','unused','manager',1),(3,'Foreign','sms.foreign@fixture.invalid','unused','manager',2)`);
  await db.query(`INSERT INTO ${q('customers')}(id,last_name,mobile,branch_id) VALUES(1,'Customer','09123456789',1),(2,'Foreign customer','09123456788',2)`);await db.query(`INSERT INTO ${q('devices')}(id,customer_id,type,brand,model,branch_id) VALUES(1,1,'mobile','Fixture','Phone',1)`);
+ await db.query(`INSERT INTO ${q('customers')}(id,last_name,mobile,branch_id) SELECT 500+n,'Bulk '||n,'0912'||lpad(n::text,7,'0'),1 FROM generate_series(1,501) n`);
+ await db.query(`INSERT INTO ${q('customers')}(id,last_name,mobile,branch_id) VALUES(2000,'ZZ Target','09123450987',1)`);
  await applyPostgresMigrations(db,schema);for(const [token,user]of [[owner,1],[staff,2],[foreign,3]])await db.query(`INSERT INTO ${q('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(String(token)),user,new Date(Date.now()+3600000).toISOString()]);
  await db.query(`INSERT INTO ${q('settings')}(key,value) VALUES('sms_provider','smsir'),('sms_api_key','synthetic-test-key'),('sms_sender','3000000000'),('sms_auto_send','0'),('public_base_url','https://panel.example.invalid'),('business_name','Synthetic SMS fixture') ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`);
  globalThis.fetch=async()=>{calls++;return Response.json({status:1,data:{messageId:10000+calls}});};
 });
 after(async()=>{globalThis.fetch=originalFetch;try{await db.query('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE');}finally{await peer.close();await db.close();}});
+it('finds customers beyond the former 500-row cap using current branch permissions',async()=>{
+ const named=await sms.recipients(staff,1,'ZZ Target');
+ assert.deepEqual(named.customers.map(row=>row.id),[2000]);
+ assert.deepEqual((await sms.recipients(staff,1,'۰۹۱۲۳۴۵۰۹۸۷')).customers.map(row=>row.id),[2000]);
+ assert.deepEqual((await sms.recipients(foreign,2,'ZZ Target')).customers,[]);
+});
 it('versions senior-only automation rules and applies configured templates to real status changes atomically',async()=>{
  const input={action:'create',name:'Status template',body:'{{customer_name}}: {{device}} / {{status}} / {{link}}',mode:'verify',provider_template_id:123,parameters:[{name:'NAME',value:'{{customer_name}}'},{name:'DEVICE',value:'{{device}}'}]},created=await sms.configure(owner,input,'sms-template-create');assert('id' in created&&typeof created.id==='number');template=created.id;assert.deepEqual(await sms.configure(owner,input,'sms-template-create'),created);await assert.rejects(()=>sms.configure(staff,input,'sms-template-forbidden'),status(403));
  await sms.configure(owner,{action:'rule',event:'Diagnosing',enabled:1,template_id:template,version:0},'sms-rule-create');await assert.rejects(()=>sms.configure(owner,{action:'rule',event:'Diagnosing',enabled:0,template_id:template,version:0},'sms-rule-stale'),status(409));
  ticket=(await createPostgresRepairIntake(db,schema,owner,1,{customer_id:1,device_id:1,problem:'Synthetic native SMS transition'},'sms-intake')).id;
- await mutatePostgresRepairWork(db,schema,owner,1,ticket,'status',{status:'Received',expected_work_version:0},'sms-received');await mutatePostgresRepairWork(db,schema,owner,1,ticket,'status',{status:'Diagnosing',expected_work_version:1},'sms-transition');const message=(await sms.list(owner,1)).messages[0];assert.equal(message.ticket_id,ticket);assert.equal(message.branch_id,1);assert.equal(message.recipient,'09123456789');assert.match(String(message.body),/Fixture Phone/);assert.match(String(message.body),/https:\/\/panel.example.invalid\/track\?ticket=/);assert.equal(JSON.parse(String(message.payload_json)).templateId,123);assert.equal(calls,0);
+ await mutatePostgresRepairWork(db,schema,owner,1,ticket,'status',{status:'Received',expected_work_version:0},'sms-received');
+ assert.equal(await db.transaction(()=>sms.enqueueStatus(ticket,{name:'Received',notify_customer:1},1)),null);
+ assert.equal((await sms.list(owner,1)).messages.length,0);
+ await db.query(`UPDATE ${q('settings')} SET value='1' WHERE key='sms_auto_send'`);
+ const old=await db.transaction(()=>sms.enqueueStatus(ticket,{name:'Received',notify_customer:1},1));
+ assert.ok(old);
+ await mutatePostgresRepairWork(db,schema,owner,1,ticket,'status',{status:'Diagnosing',expected_work_version:1},'sms-transition');
+ await db.query(`UPDATE ${q('settings')} SET value='0' WHERE key='sms_auto_send'`);
+ const message=(await sms.list(owner,1)).messages[0];assert.equal(message.ticket_id,ticket);assert.equal(message.branch_id,1);assert.equal(message.recipient,'09123456789');assert.match(String(message.body),/Fixture Phone/);assert.match(String(message.body),/https:\/\/panel.example.invalid\/track\?ticket=/);
+ assert.equal(message.automatic_stale,false);
+ assert.equal((await sms.list(owner,1)).messages.find(row=>row.id===old)?.automatic_stale,true);
+ await assert.rejects(()=>sms.action(owner,1,{id:old,action:'send_now'},'sms-superseded-event'),status(409));
+ const payload=(await db.query(`SELECT payload_json FROM ${q('messages')} WHERE id=$1`,[message.id])).rows[0].payload_json;
+ assert.equal(JSON.parse(String(payload)).templateId,123);assert.equal(message.payload_json,undefined);assert.equal(calls,0);
+ await db.query(`INSERT INTO ${q('user_permissions')}(user_id,perm,effect) VALUES(2,'estimates.view','deny')`);
+ try{assert.doesNotMatch(String((await sms.list(staff,1)).messages[0].body),/Fixture Phone|panel\.example/);}
+ finally{await db.query(`DELETE FROM ${q('user_permissions')} WHERE user_id=2 AND perm='estimates.view'`);}
  const foreignView=await sms.list(foreign,2);assert.equal(foreignView.messages.length,0);assert.equal((await sms.configuration(owner,1)).rules.find(row=>row.event==='Diagnosing')?.version,1);await assert.rejects(()=>sms.configure(owner,{name:'Stale template',version:1},'sms-template-stale',template),status(409));
 });
 it('queues manual messages once and enforces template context, branch access and valid recipients',async()=>{
@@ -38,6 +62,12 @@ it('makes one provider call under concurrent dispatch and never repeats it when 
  globalThis.fetch=async()=>{calls++;started();await waiting;return Response.json({status:1,data:{messageId:20001,messageIds:[20001]}});};const first=sms.action(owner,1,{id:message.id,action:'send_now'},'sms-concurrent-dispatch');await ready;
  await assert.rejects(()=>new PostgresSms(peer,schema).action(owner,1,{id:message.id,action:'send_now'},'sms-concurrent-other'),status(409));release();assert.equal((await first).sent,true);await sms.action(owner,1,{id:message.id,action:'send_now'},'sms-concurrent-dispatch');assert.equal(calls,before+1);const saved=(await db.query(`SELECT status,attempts,provider_message_id FROM ${q('messages')} WHERE id=$1`,[message.id])).rows[0];assert.equal(saved.status,'sent');assert.equal(saved.attempts,'1');assert.equal(saved.provider_message_id,'20001');
  await assert.rejects(()=>sms.action(foreign,2,{id:message.id,action:'report'},'sms-report-foreign'),status(404));globalThis.fetch=async()=>{calls++;return Response.json({status:1,data:{messageId:20001,deliveryState:5}});};await sms.action(owner,1,{id:message.id,action:'report'},'sms-report');const report=(await db.query(`SELECT status,delivery_state FROM ${q('messages')} WHERE id=$1`,[message.id])).rows[0];assert.equal(report.status,'sent');assert.equal(report.delivery_state,'5');
+ globalThis.fetch=async()=>{calls++;return Response.json({status:1,data:{messageId:20001,deliveryState:1}});};
+ await sms.action(owner,1,{id:message.id,action:'report'},'sms-report-final');
+ const finalized=calls;
+ await sms.action(owner,1,{id:message.id,action:'report'},'sms-report-keep-final');
+ assert.equal(calls,finalized);
+ assert.ok((await sms.list(owner,1,'delivered')).messages.some(row=>row.id===message.id));
 });
 it('retains uncertain delivery until documented senior reconciliation and rejects direct content or provider-evidence rewrites',async()=>{
  const message=await sms.queue(owner,1,{customer_id:1,body:'Uncertain transport'},'sms-unknown-queue');globalThis.fetch=async()=>{calls++;throw Error('Synthetic acknowledgement loss');};assert.equal((await sms.action(owner,1,{id:message.id,action:'send_now'},'sms-unknown-send')).sent,false);assert.equal((await db.query(`SELECT status FROM ${q('messages')} WHERE id=$1`,[message.id])).rows[0].status,'unknown');

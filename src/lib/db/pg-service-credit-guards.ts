@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
 
@@ -76,13 +77,14 @@ export function postgresServiceCreditStatements(schema:string){
 }
 
 export async function verifyPostgresServiceCreditGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const statements=postgresServiceCreditStatements(schema);
  const forward=Number((await db.query(`SELECT COALESCE(max(version),0) version FROM ${postgresRelation(schema,'_repaid_migrations')}`)).rows[0].version)>=39?await import('./pg-physical-return-guards'):null;
  for(const [index,name]of ['pg_service_credit_guard','pg_service_credit_proof'].entries()){
   const rows=(await db.query(`SELECT p.prosrc,p.prosecdef,p.pronargs,p.proconfig,l.lanname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname=$2`,[schema,name])).rows;
   const bankForward=index===1&&Number((await db.query(`SELECT COALESCE(max(version),0) version FROM ${postgresRelation(schema,'_repaid_migrations')}`)).rows[0].version)>=43?(await import('./pg-refund-bank-guards')).postgresRefundBankForwardBodies(schema).pg_service_credit_proof:null;
   const expected=bankForward??(forward?forward.postgresPhysicalReturnRouterBody(schema,index===0?'guard':'proof'):statements[index].split('$service$')[1]);
-  if(rows.length!==1||rows[0].prosrc!==expected||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Service credit guard missing or altered');
+  if(rows.length!==1||rows[0].prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,expected):expected)||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Service credit guard missing or altered');
  }
  for(const table of ['business_returns','credit_notes','service_credit_documents','service_credit_lines','pg_service_credit_commands']){
   const rows=(await db.query(`SELECT t.tgname,t.tgtype,t.tgenabled,t.tgdeferrable,t.tginitdeferred,t.tgnargs,t.tgqual IS NOT NULL conditional,p.proname,nf.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace nf ON nf.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname=$2 AND NOT t.tgisinternal`,[schema,table])).rows;

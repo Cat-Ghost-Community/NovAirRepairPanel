@@ -23,7 +23,7 @@ function routeRequest(req:NextRequest,nonce:string,csp:string){
     return NextResponse.json({ error: "درخواست از منبع غیرمجاز رد شد." }, { status: 403 });
   }
   const { pathname } = req.nextUrl;
-  const isPublic = isPublicFont(pathname)||PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+  const isPublic = pathname==='/notification-worker.js'||isPublicFont(pathname)||PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + "/"));
   const token = req.cookies.get("repaid_session")?.value;
 
   // مهم: پروکسی فقط presence توکن را می‌بیند (به DB دسترسی ندارد). تصمیم «توکن معتبر است یا نه»

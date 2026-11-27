@@ -8,6 +8,7 @@ import {createPostgresPart} from '../../src/lib/db/pg-inventory-commands';
 import {createPostgresSale,readPostgresPosCatalog,listPostgresSales} from '../../src/lib/db/pg-sales';
 import {createPostgresInvoice,refundPostgresCustomerReceipt,postgresInvoicePosition} from '../../src/lib/db/pg-customer-finance';
 import {PostgresSettings} from '../../src/lib/db/pg-settings';
+import {PostgresTeam} from '../../src/lib/db/pg-team';
 
 const url=process.env.REPAID_PG_TEST_URL??'',name=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(name)||new URL(url).pathname!=='/'+name)throw Error('Disposable native POS database required');
@@ -46,6 +47,21 @@ it('serializes competing POS deductions from independent actors without an overs
 });
 it('reads scoped, bounded real catalogs and sale history without replacing branch stock with company-wide quantities',async()=>{
  const local=await readPostgresPosCatalog(db,schema,staff,1,'Actual POS part'),other=await readPostgresPosCatalog(db,schema,foreign,2,'Actual POS part');assert.equal(local.parts.length,1);assert.ok(local.parts[0].stock>0);assert.equal(other.parts[0].stock,0);assert.equal(local.taxRate,10);assert.ok((await listPostgresSales(db,schema,staff,1)).sales.length>=3);assert.equal((await listPostgresSales(db,schema,foreign,2)).sales.length,0);
+});
+it('accepts sales granted by an additional role through the native checkout guards',async()=>{
+ const team=new PostgresTeam(db,schema);
+ const account=(await db.query(`INSERT INTO ${q('users')}(name,email,password_hash,role,branch_id) VALUES('Repair and sales','repair.sales@pos.fixture.invalid','unused','technician',1) RETURNING id`)).rows[0];
+ const token=randomBytes(24).toString('hex');
+ await db.query(`INSERT INTO ${q('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(token),account.id,new Date(Date.now()+3600000).toISOString()]);
+ const body={items:[{kind:'service',ref_id:1,name:'Actual catalog service',qty:1,unit_price:100}],method:'cash'};
+ await assert.rejects(()=>createPostgresSale(db,schema,token,1,body,'pos-technician-only'),status(403));
+ await team.patch(owner,Number(account.id),{roles:['technician','sales'],expected_role_revision:0},'pos-grant-sales-membership');
+ assert.ok((await readPostgresPosCatalog(db,schema,token,1,'Actual POS part')).parts.length>0);
+ const sale=await createPostgresSale(db,schema,token,1,body,'pos-multirole-sale');
+ assert.equal(sale.total,110);
+ await team.patch(owner,Number(account.id),{roles:['technician'],expected_role_revision:1},'pos-revoke-sales-membership');
+ await assert.rejects(()=>createPostgresSale(db,schema,token,1,body,'pos-revoked-sale'),status(403));
+ await assert.rejects(()=>createPostgresSale(db,schema,token,1,body,'pos-multirole-sale'),status(403));
 });
 it('enforces hidden-price access on both catalog and sale-history routes while preserving full owner access',async()=>{
  await new PostgresSettings(db,schema).save(owner,{flag:'hide.prices',value:true},'pos-hide-prices',true);await assert.rejects(()=>readPostgresPosCatalog(db,schema,staff,1),status(403));await assert.rejects(()=>listPostgresSales(db,schema,staff,1),status(403));assert.ok((await listPostgresSales(db,schema,owner,1)).sales.length>0);await verifyPostgresMigrations(db,schema);

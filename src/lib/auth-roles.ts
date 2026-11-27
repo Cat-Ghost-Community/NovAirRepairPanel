@@ -11,6 +11,21 @@ export const ROLE_LABELS: Record<string, string> = {
   sales: "فروشنده",
 };
 
+// The primary role preserves existing branch and administrative boundaries.
+// Operational memberships contribute permissions and assignment eligibility.
+export const ROLE_ORDER = ['owner','admin','manager','repair_manager','reception','accountant','technician','inventory','sales'] as const;
+export type AccountRole = typeof ROLE_ORDER[number];
+export function accountRoles(user:{role:string;roles?:readonly string[]}):readonly string[]{
+  return user.roles?.length ? user.roles : [user.role];
+}
+export function hasAccountRole(user:{role:string;roles?:readonly string[]},...roles:string[]){
+  return accountRoles(user).some(role=>roles.includes(role));
+}
+// Accounting can see branch repair records. Its technician work still requires an assignment.
+export function hasRestrictedTechnicianRole(user:{role:string;roles?:readonly string[]}){
+  return user.role==='technician'||user.role==='accountant'&&hasAccountRole(user,'technician');
+}
+
 const ALL = ["*"];
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
   owner: ALL,

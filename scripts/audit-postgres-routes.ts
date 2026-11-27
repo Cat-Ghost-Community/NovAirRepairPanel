@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -5,8 +6,7 @@ import {postgresIntegrationRoute} from '../src/lib/db/pg-integration-config';
 
 /** Static entry-point inventory only. Admission does not prove native database
  * behavior; native integration and Linux acceptance are separate requirements. */
-function main(){
- const args=process.argv.slice(2);if(args.some(arg=>!['--json','--require-complete'].includes(arg)))throw Error('Unknown PostgreSQL audit option');
+export function inventoryPostgresRoutes(){
  const root=path.resolve('src/app'),handlers:{route:string;method:string;file:string;admitted:boolean}[]=[],pages:{route:string;file:string;admitted:boolean}[]=[];
  for(const relative of fs.readdirSync(root,{recursive:true}).filter((name):name is string=>typeof name==='string').sort()){
   const file=relative.replace(/\\/g,'/');if(!/(?:^|\/)(?:route\.ts|page\.tsx)$/.test(file))continue;
@@ -21,7 +21,12 @@ function main(){
   for(const method of [...methods].filter(name=>['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'].includes(name)).sort())handlers.push({route,method,file:'src/app/'+file,admitted:postgresIntegrationRoute(actual,method)});
  }
  const counts={admitted_handlers:handlers.filter(h=>h.admitted).length,blocked_handlers:handlers.filter(h=>!h.admitted).length,admitted_pages:pages.filter(p=>p.admitted).length,blocked_pages:pages.filter(p=>!p.admitted).length};
+ return {counts,handlers,pages};
+}
+function main(){
+ const args=process.argv.slice(2);if(args.some(arg=>!['--json','--require-complete'].includes(arg)))throw Error('Unknown PostgreSQL audit option');
+ const {counts,handlers,pages}=inventoryPostgresRoutes();
  console.log(JSON.stringify(args.includes('--json')?{static_inventory_only:true,application_wide_ready:false,counts,handlers,pages}:{static_inventory_only:true,application_wide_ready:false,counts},null,2));
  if(args.includes('--require-complete')&&(counts.blocked_handlers||counts.blocked_pages))process.exitCode=1;
 }
-main();
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main();

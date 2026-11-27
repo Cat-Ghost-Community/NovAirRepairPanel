@@ -74,4 +74,10 @@ it('keeps actual POS cash and unrecognized invoices out of profit until independ
  await reviewPostgresFinancialEvent(db,schema,reviewer,Number(event.id),{posting_date:day,reason:'Independent actual source report recognition',lines:[{account_code:'1100',debit:303,customer_id:1},{account_code:'4010',credit:303}]});
  const after=await postgresIranReport(db,schema,manager,1,'pl');assert.ok(after.type==='pl');assert.equal(after.net,303);assert.equal(after.ledger.revenue,303);assert.equal(after.ledger_categories[0].profit,303);assert.equal(after.sales.revenue,77);
  const journal=await postgresIranReport(db,schema,manager,1,'journal');assert.ok(journal.type==='journal');assert.equal(journal.rows.length,2);assert.equal(journal.rows.reduce((sum,row)=>sum+BigInt(row.debit),BigInt(0)),BigInt(303));
+ const tomorrow=new Date(Date.now()+86400000).toISOString().slice(0,10);
+ await postgresCreateExpense(db,schema,owner,1,'report-future-expense',{date:tomorrow,amount:109,category:'Future fixture'});
+ const bounded=await postgresIranReport(db,schema,manager,1,'pl');
+ assert.ok(bounded.type==='pl');
+ assert.equal(bounded.operational_expenses.rows.some(row=>row.category==='Future fixture'),false);
 });
+import {postgresCreateExpense} from '../../src/lib/db/pg-expenses';

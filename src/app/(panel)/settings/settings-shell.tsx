@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {EmptyState} from '@/components/ui';
 import { Icon } from "@/components/icon";
 import { toFaDigits } from "@/lib/format";
@@ -14,12 +14,15 @@ export type ShellItem = { id: string; title: string; icon: string; group: string
 export function SettingsShell({ items, panes }: { items: ShellItem[]; panes: Record<string,ReactNode> }) {
   const [active, setActive] = useState(items[0]?.id ?? "");
   const [q, setQ] = useState("");
+  const paneRef = useRef<HTMLDivElement>(null);
 
   // همگام‌سازی با هش آدرس (ورود از لینک یا دکمه‌های خلاصهٔ بالای صفحه)
   useEffect(() => {
     const apply = () => {
       const id = window.location.hash.replace("#", "");
-      if (id && items.some((i) => i.id === id)) setActive(id);
+      const item = items.find((i) => i.id === id);
+      setActive(item?.id ?? items[0]?.id ?? "");
+      if (item) paneRef.current?.scrollIntoView({ block: "start" });
     };
     apply();
     window.addEventListener("hashchange", apply);
@@ -29,7 +32,7 @@ export function SettingsShell({ items, panes }: { items: ShellItem[]; panes: Rec
   const go = (id: string) => {
     setActive(id);
     if (window.location.hash !== `#${id}`) window.history.replaceState(null, "", `#${id}`);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    paneRef.current?.scrollIntoView({ block: "start" });
   };
 
   const filtered = useMemo(() => {
@@ -93,7 +96,7 @@ export function SettingsShell({ items, panes }: { items: ShellItem[]; panes: Rec
   return (
     <div className="mt-5 grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
       {/* موبایل و تبلت: نوار تب چسبان */}
-      <div className="sticky top-14 z-20 -mx-4 mb-1 min-w-0 border-b border-zinc-200 bg-zinc-50/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden dark:border-zinc-800 dark:bg-zinc-950/95">
+      <div className="sticky top-0 z-20 -mx-4 mb-1 min-w-0 border-b border-zinc-200 bg-zinc-50/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:hidden dark:border-zinc-800 dark:bg-zinc-950/95">
         {search('settings-search-mobile')}
         <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="بخش‌های تنظیمات">
           {filtered.map((i) => tabButton(i, true))}
@@ -102,7 +105,7 @@ export function SettingsShell({ items, panes }: { items: ShellItem[]; panes: Rec
       </div>
 
       {/* دسکتاپ: فهرست تب‌ها */}
-      <aside className="hidden self-start lg:sticky lg:top-20 lg:block">
+      <aside className="hidden self-start lg:sticky lg:top-4 lg:block lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:overscroll-contain lg:p-1">
         <div className="space-y-3">
           <div className="card card-pad">
             <label className="label" htmlFor="settings-search">جستجو در تنظیمات</label>
@@ -124,7 +127,7 @@ export function SettingsShell({ items, panes }: { items: ShellItem[]; panes: Rec
 
       {/* در هر لحظه فقط یک بخش */}
       <div className="min-w-0">
-        <div id={`pane-${current?.id}`} role="tabpanel" aria-labelledby={`tab-${current?.id}`}>
+        <div ref={paneRef} id={current && `pane-${current.id}`} role="tabpanel" aria-labelledby={currentPane && current ? `heading-${current.id}` : undefined} className="scroll-mt-28 lg:scroll-mt-4">
           {currentPane??<EmptyState title="بخش تنظیمات یافت نشد" body="صفحه را دوباره بارگذاری کنید؛ اگر مشکل ادامه داشت به مدیر سامانه اطلاع دهید."/>}
         </div>
 

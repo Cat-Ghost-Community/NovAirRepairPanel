@@ -30,7 +30,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
           <h1 className="text-xl font-bold tracking-tight">کارکنان و نقش‌ها</h1>
           <p className="text-sm text-zinc-500 mt-0.5">{toFaDigits(activeCount)} کاربر فعال{inactiveCount > 0 ? <> · {toFaDigits(inactiveCount)} غیرفعال</> : null} در {toFaDigits(branches.length)} شعبه</p>
         </div>
-        {canManageAccounts && <AddUserButton branches={branches.map((b: any) => ({ id: b.id, name: b.name }))} />}
+        {canManageAccounts && <AddUserButton canAssignOwner={session.user.role === 'owner'} branches={branches.map((b: any) => ({ id: b.id, name: b.name }))} />}
       </div>
 
       <FilterForm action="/team">
@@ -66,12 +66,12 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                     <span><span className="font-medium">{u.name}</span><span className="block text-xs text-zinc-400">{u.email}</span></span>
                   </span>
                 </td>
-                <td className="td"><span className="badge-blue">{ROLE_LABELS[u.role] ?? u.role}</span></td>
+                <td className="td"><div className="flex flex-wrap gap-1">{u.roles.map(role => <span key={role} className="badge-blue">{ROLE_LABELS[role] ?? role}</span>)}</div></td>
                 <td className="td text-zinc-500">{u.branch_name ?? "همه"}</td>
                 <td className="td hidden sm:table-cell">{u.open_repairs > 0 ? <span className="badge-amber">{toFaDigits(u.open_repairs)}</span> : "۰"}</td>
                 <td className="td hidden md:table-cell text-zinc-400">{fmtDate(u.created_at)}</td>
                 <td className="td">
-                  {canManageAccounts ? <UserActions user={{ id: u.id, name: u.name, role: u.role, branch_id: u.branch_id, is_active: u.is_active }} branches={branches.map((b: any) => ({ id: b.id, name: b.name }))} /> : "—"}
+                  {canManageAccounts && (u.role !== 'owner' || session.user.role === 'owner') ? <UserActions canAssignOwner={session.user.role === 'owner'} user={{ id: u.id, name: u.name, roles: u.roles, role_revision: u.role_revision, branch_id: u.branch_id, is_active: u.is_active }} branches={branches.map((b: any) => ({ id: b.id, name: b.name }))} /> : "—"}
                 </td>
               </tr>
             ))}
@@ -81,7 +81,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
       </div>
       <Pagination base="/team" sp={sp} page={paging.page} totalPages={paging.totalPages} total={total} perPage={paging.perPage} unit="کاربر" />
 
-      {canManagePermissions && <PermissionsEditor users={users.map((u) => ({ id: u.id, name: u.name, role: ROLE_LABELS[u.role] ?? u.role }))} currentUserRole={session.user.role} />}
+      {canManagePermissions && <PermissionsEditor users={users.map((u) => ({ id: u.id, name: u.name, role: u.roles.map(role=>ROLE_LABELS[role]??role).join('، ') }))} currentUserRole={session.user.role} />}
 
       <section className="card card-pad">
         <h2 className="section-title mb-3">دسترسی‌های نقش (پیش‌فرض)</h2>

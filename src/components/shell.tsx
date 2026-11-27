@@ -13,7 +13,9 @@ import { hasPerm } from "@/lib/perms-shared";
 import { ChangePasswordModal } from "@/app/(panel)/team/change-password";
 import * as Dialog from "@radix-ui/react-dialog";
 
-export type SessionUser = { id: number; name: string; email: string; role: string; branch_id: number | null; avatar_color: string };
+import {accountRoles, hasAccountRole} from '@/lib/auth-roles';
+
+export type SessionUser = { id: number; name: string; email: string; role: string; roles?: readonly string[]; branch_id: number | null; avatar_color: string };
 
 const ROLE_FA: Record<string, string> = {
   repair_manager: "مدیر تعمیرات",
@@ -23,6 +25,7 @@ const ROLE_FA: Record<string, string> = {
 
 type NavItem = { href: string; label: string; icon: string; perm?: string; roles?: string[] };
 type NavGroup = { section: string; items: NavItem[] };
+type NotificationSummary = {unread:number;chatUnread:number;read:number;sections:{area:string;unread:number}[]};
 
 /** منو با مجوز هر آیتم — آیتم بدون دسترسی هرگز رندر نمی‌شود */
 const NAV: NavGroup[] = [
@@ -65,6 +68,8 @@ const NAV: NavGroup[] = [
   {
     section: "امور مالی",
     items: [
+      { href: "/finance", label: "مرکز مالی", icon: "trending-up", perm: "finance.view" },
+      { href: "/finance/accounting", label: "دفتر حسابداری", icon: "list", perm: "finance.view" },
       { href: "/invoices", label: "فاکتورها", icon: "receipt", perm: "invoices.view" },
       { href: '/returns',label:'مرجوعی و اعتبارنامه',icon:'receipt',perm:'invoices.view' },
       { href: "/payments", label: "دریافت و پرداخت", icon: "banknote", perm: "payments.view" },
@@ -72,7 +77,7 @@ const NAV: NavGroup[] = [
       { href: "/checks", label: "چک‌ها", icon: "bank", perm: "finance.view" },
       { href: "/installments", label: "اقساط", icon: "calendar", perm: "finance.view" },
       { href: "/bank", label: "حساب‌های بانکی", icon: "landmark", perm: "finance.view" },
-      { href: "/finance", label: "خلاصه مالی", icon: "trending-up", perm: "finance.view" },
+      { href: "/sales", label: "سوابق فروش صندوق", icon: "cart", perm: "sales.view" },
     ],
   },
   {
@@ -130,6 +135,7 @@ export function Shell({
   }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
   const [storedNotifs, setNotifs] = useState<NotificationItem[]>([]);
   const [noticeCounts,setNoticeCounts]=useState<Record<string,number>>({});
   const [noticeRead,setNoticeRead]=useState(0);
@@ -142,14 +148,17 @@ export function Shell({
   const noticeFilter=noticeView?.scope===notificationScope?noticeView.filter:'all';
   const noticePage=noticeView?.scope===notificationScope?noticeView.page:1;
   const [notificationSnapshotScope,setNotificationSnapshotScope]=useState('');
+  const [notificationListScope,setNotificationListScope]=useState('');
   const notificationScopeRef=useRef(notificationScope);
-  const notifs=notificationSnapshotScope===notificationScope?storedNotifs:[];
+  const notifs=notificationListScope===notificationScope?storedNotifs:[];
   const unread=notificationSnapshotScope===notificationScope?storedUnread:0;
   const notifError=notificationSnapshotScope===notificationScope?storedNotifError:null;
   const notifLoading=notificationSnapshotScope!==notificationScope||storedNotifLoading;
   const [notifBusy,setNotifBusy]=useState(false);
   const notifController=useRef<AbortController|null>(null);
   const notifOperations=useRef(new Map<string,string>());
+  const summaryChannel=useRef<BroadcastChannel|null>(null);
+  const latestSummary=useRef<{scope:string;at:number}|null>(null);
   const [userMenu, setUserMenu] = useState(false);
   const [online, setOnline] = useState(true);
   const [navQuery, setNavQuery] = useState("");
@@ -166,14 +175,14 @@ export function Shell({
   // منوی دسترسی‌محور: آیتم‌های بدون مجوز حذف می‌شوند و گروه خالی نمایش داده نمی‌شود
   const navGroups = useMemo(() => {
     const q = navQuery.trim();
-    const roleOk = (i: NavItem) => !i.roles || i.roles.includes(user.role);
+    const roleOk = (i: NavItem) => !i.roles || hasAccountRole(user, ...i.roles);
     return NAV.map((g) => ({
       ...g,
       items: g.items.filter((i) => roleOk(i) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
     })).filter((g) => g.items.length > 0);
-  }, [perms, navQuery, user.role]);
+  }, [perms, navQuery, user]);
 
-  const mobileNav = MOBILE_NAV.filter((i) => (!i.roles || i.roles.includes(user.role)) && (!i.perm || hasPerm(perms, i.perm)));
+  const mobileNav = MOBILE_NAV.filter((i) => (!i.roles || hasAccountRole(user, ...i.roles)) && (!i.perm || hasPerm(perms, i.perm)));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -220,33 +229,57 @@ export function Shell({
     };
   }, []);
 
-  const loadNotifs = useCallback(async () => {
+  const applyNotificationSummary=useCallback((data:NotificationSummary)=>{
+    latestSummary.current={scope:notificationScope,at:Date.now()};
+    setNotificationSnapshotScope(notificationScope);
+    setUnread(data.unread);
+    setChatUnread(data.chatUnread);
+    setNoticeRead(data.read);
+    setNoticeCounts(Object.fromEntries(data.sections.map(section=>[section.area,section.unread])));
+  },[notificationScope]);
+  const loadNotifs = useCallback(async (summaryOnly=false) => {
     // تب مخفی است → درخواست بی‌مورد به سرور (و در dev، رقابت با کامپایل) نزنیم
     if (typeof document !== "undefined" && document.hidden) return;
     notifController.current?.abort();const controller=new AbortController();notifController.current=controller;
     try {
-      const res = await fetch("/api/notifications?"+new URLSearchParams({page:String(noticePage),filter:noticeFilter}),{signal:controller.signal,cache:"no-store"});
+      const res = await fetch("/api/notifications?"+new URLSearchParams({page:String(noticePage),filter:noticeFilter,summary:summaryOnly?'1':'0'}),{signal:controller.signal,cache:"no-store"});
       const data = await res.json();
       if(!res.ok)throw new Error(data.error??'دریافت اعلان‌ها ناموفق بود.');
       if(controller.signal.aborted)return;
-      setNotificationSnapshotScope(notificationScope);
-      setNotifs(data.notifications ?? []);
-      setUnread(data.unread ?? 0);
-      setNoticeRead(data.read ?? 0);
-      setNoticeMore(Boolean(data.hasMore));
-      setNoticeCounts(Object.fromEntries((data.sections??[]).map((section:{area:string;unread:number})=>[section.area,section.unread])));
+      if(!summaryOnly){setNotificationListScope(notificationScope);setNotifs(data.notifications ?? []);setNoticeMore(Boolean(data.hasMore));}
+      const summary:NotificationSummary={unread:data.unread??0,chatUnread:data.chatUnread??0,read:data.read??0,sections:data.sections??[]};
+      applyNotificationSummary(summary);
+      summaryChannel.current?.postMessage(summary);
       setNotifError(null);
     } catch(error) {if(!controller.signal.aborted){setNotificationSnapshotScope(notificationScope);setNotifs([]);setUnread(0);setNoticeCounts({});setNoticeRead(0);setNoticeMore(false);setNotifError(error instanceof Error?error.message:'دریافت اعلان‌ها ناموفق بود.');}}
     finally{if(!controller.signal.aborted)setNotifLoading(false);}
-  },[notificationScope,noticeFilter,noticePage]);
+  },[notificationScope,noticeFilter,noticePage,applyNotificationSummary]);
   useEffect(() => {
     notificationScopeRef.current=notificationScope;
-    const initial=setTimeout(loadNotifs,0);
-    const iv = setInterval(loadNotifs, 30000);
+    const name='repaid.notification.summary.'+notificationScope;
+    const channel=typeof BroadcastChannel==='function'&&navigator.locks?new BroadcastChannel(name):null;
+    if(channel){
+      summaryChannel.current=channel;
+      channel.onmessage=event=>applyNotificationSummary(event.data as NotificationSummary);
+    }
+    let closed=false;
+    const refresh=()=>void loadNotifs(!notifOpen);
+    const scheduled=()=>{
+      if(document.hidden)return;
+      if(!channel||notifOpen){refresh();return;}
+      void navigator.locks.request(name,{ifAvailable:true},lock=>{
+        if(!lock||closed)return;
+        const shared=latestSummary.current;
+        if(shared?.scope===notificationScope&&Date.now()-shared.at<25000)return;
+        return loadNotifs(true);
+      });
+    };
+    const initial=setTimeout(scheduled,0);
+    const iv = setInterval(scheduled, 30000);
+    const chatCount=(event:Event)=>{const count=(event as CustomEvent<number>).detail;if(Number.isSafeInteger(count)&&count>=0)setChatUnread(count);};
     const openInbox=()=>{
       setNotifOpen(true);
-      if(noticeFilter==='all'&&noticePage===1)void loadNotifs();
-      else{
+      if(noticeFilter!=='all'||noticePage!==1){
         notifController.current?.abort();
         setNotifLoading(true);
         setNotifs([]);
@@ -255,10 +288,11 @@ export function Shell({
       notifButton.current?.focus();
     };
     window.addEventListener('repaid:open-notifications',openInbox);
-    document.addEventListener('visibilitychange',loadNotifs);
-    window.addEventListener('repaid:notifications',loadNotifs);
-    return () => {clearTimeout(initial);clearInterval(iv);notifController.current?.abort();window.removeEventListener('repaid:notifications',loadNotifs);window.removeEventListener('repaid:open-notifications',openInbox);document.removeEventListener('visibilitychange',loadNotifs);};
-  }, [loadNotifs,notificationScope,noticeFilter,noticePage]);
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('repaid:notifications',refresh);
+    window.addEventListener('repaid:chat-unread',chatCount);
+    return () => {closed=true;channel?.close();summaryChannel.current=null;clearTimeout(initial);clearInterval(iv);notifController.current?.abort();window.removeEventListener('repaid:chat-unread',chatCount);window.removeEventListener('repaid:notifications',refresh);window.removeEventListener('repaid:open-notifications',openInbox);document.removeEventListener('visibilitychange',refresh);};
+  }, [loadNotifs,notificationScope,noticeFilter,noticePage,notifOpen,applyNotificationSummary]);
   const markNotification=async(body:{action:'mark_read'|'mark_all_read'|'clear_read';id?:number})=>{
     if(notifBusy)return false;setNotifBusy(true);
     if(!globalThis.crypto?.randomUUID){setNotifError('برای تغییر اعلان‌ها از اتصال امن استفاده کنید.');setNotifBusy(false);return false;}
@@ -275,30 +309,7 @@ export function Shell({
     finally{setNotifBusy(false);}
   };
 
-  // نشان ناخواندهٔ چت روی منو — فقط برای دارندگان دسترسی
-  const [chatUnread, setChatUnread] = useState(0);
-  useEffect(() => {
-    if (!hasPerm(perms, "chat.view")) return;
-    let alive = true;
-    const load = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      try {
-        const res = await fetch("/api/chat/summary");
-        if (!res.ok) return;
-        const data = await res.json();
-        if (alive) setChatUnread(Number(data.unread_total ?? 0));
-      } catch {}
-    };
-    load();
-    const iv = setInterval(load, 30000);
-    window.addEventListener('repaid:notifications',load);
-    return () => {
-      alive = false;
-      clearInterval(iv);window.removeEventListener('repaid:notifications',load);
-    };
-  }, [perms]);
-
-  const active = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const active = (href: string) => pathname===href||!["/","/finance"].includes(href)&&pathname.startsWith(href+"/");
 
   function selectBranch(value:string){setBranchSel(value);document.cookie=`repaid_branch=${value}; path=/; max-age=31536000; samesite=lax`;setSidebarOpen(false);startBranchTransition(()=>router.refresh());}
 
@@ -423,7 +434,7 @@ export function Shell({
 
             <div className="sm:relative" ref={notifRef}>
               <button ref={notifButton} type="button" className="btn-ghost btn-sm btn-icon relative" aria-label="اعلان‌ها"
-                aria-expanded={notifOpen} aria-controls={notifOpen?'panel-notification-inbox':undefined} onClick={()=>{setNotifOpen(v=>!v);if(!notifOpen)void loadNotifs();}}>
+                aria-expanded={notifOpen} aria-controls={notifOpen?'panel-notification-inbox':undefined} onClick={()=>setNotifOpen(v=>!v)}>
                 <Icon name="bell" size={17} />
                 <span className="absolute -end-1 -top-1"><NotificationBadge count={unread}/></span>
               </button>
@@ -457,7 +468,7 @@ export function Shell({
                     <div className="text-[13px] font-semibold">{user.name}</div>
                     <div className="text-xs text-zinc-500">{user.email}</div>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <span className="badge-blue">{ROLE_FA[user.role] ?? user.role}</span>
+                      <div className="flex flex-wrap gap-1">{accountRoles(user).map(role => <span key={role} className="badge-blue">{ROLE_FA[role] ?? role}</span>)}</div>
                       {myBranchName && <span className="badge-gray">{myBranchName}</span>}
                     </div>
                   </div>

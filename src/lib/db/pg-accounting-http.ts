@@ -81,7 +81,23 @@ export async function postgresAccountingHttp(req:NextRequest){
    const before=Number(q.get('before')??0),after=Number(q.get('events_after')??0),source=q.get('event_source')??'',sourceId=q.has('event_source_id')?String(validateId(q.get('event_source_id'))):null;
    if(!Number.isSafeInteger(before)||before<0||!Number.isSafeInteger(after)||after<0||source.length>30||source.includes('\0'))throw new HttpError(400,'فیلتر یا صفحه‌بندی معتبر نیست.');
    const journals=(await db.query(`SELECT j.*,EXISTS(SELECT 1 FROM ${t('accounting_journal_voids')} v WHERE v.journal_id=j.id) voided,(SELECT SUM(debit) FROM ${t('accounting_lines')} WHERE journal_id=j.id) amount FROM ${t('accounting_journals')} j WHERE ($1::bigint=0 OR j.id<$1) AND ($2::bigint IS NULL OR j.branch_id=$2) ORDER BY j.id DESC LIMIT 51`,[before,branchId])).rows;
-   const events=(await db.query(`SELECT e.*,r.journal_id,EXISTS(SELECT 1 FROM ${t('return_settlements')} s JOIN ${t('business_returns')} h ON h.id=s.return_id WHERE e.source_type='refund' AND s.refund_id::text=e.source_id AND NOT EXISTS(SELECT 1 FROM ${t('service_credit_documents')} d WHERE d.return_id=h.id)) physical_return_refund FROM ${t('accounting_events')} e LEFT JOIN ${t('effective_accounting_event_reviews')} r ON r.event_id=e.id WHERE r.event_id IS NULL AND e.id>$1 AND ($2::bigint IS NULL OR e.branch_id=$2) AND ($3::text='' OR e.source_type=$3) AND ($4::text IS NULL OR e.source_id=$4) AND (e.payload_json::jsonb->>'control_amount')::numeric>0 AND NOT EXISTS(SELECT 1 FROM ${t('accounting_opening_event_links')} ol WHERE ol.event_id=e.id) ORDER BY e.id LIMIT 51`,[after,branchId,source,sourceId])).rows;
+   const history=q.get('event_history')==='1';
+   if(history&&(!source||!sourceId))throw new HttpError(400,'نمایش سابقه به نوع و شناسهٔ سند مبدأ نیاز دارد.');
+   const control=`CASE WHEN jsonb_typeof(e.payload_json::jsonb->'control_amount')='number'
+    THEN (e.payload_json::jsonb->>'control_amount')::numeric>0 ELSE false END`;
+   const events=(await db.query(`SELECT e.*,COALESCE(r.journal_id,o.journal_id) journal_id,
+    ol.opening_id IS NOT NULL included_in_opening,(r.event_id IS NULL AND ol.event_id IS NULL AND (${control})) reviewable,
+    EXISTS(SELECT 1 FROM ${t('return_settlements')} s JOIN ${t('business_returns')} h ON h.id=s.return_id
+     WHERE e.source_type='refund' AND s.refund_id::text=e.source_id
+     AND NOT EXISTS(SELECT 1 FROM ${t('service_credit_documents')} d WHERE d.return_id=h.id)) physical_return_refund
+    FROM ${t('accounting_events')} e
+    LEFT JOIN ${t('effective_accounting_event_reviews')} r ON r.event_id=e.id
+    LEFT JOIN ${t('accounting_opening_event_links')} ol ON ol.event_id=e.id
+    LEFT JOIN ${t('accounting_opening_documents')} o ON o.id=ol.opening_id AND o.branch_id=e.branch_id
+    WHERE e.id>$1 AND ($2::bigint IS NULL OR e.branch_id=$2) AND ($3::text='' OR e.source_type=$3)
+    AND ($4::text IS NULL OR e.source_id=$4)
+    AND ($5::boolean OR (r.event_id IS NULL AND ol.event_id IS NULL AND (${control})))
+    ORDER BY e.id LIMIT 51`,[after,branchId,source,sourceId,history])).rows;
    return reply({native_financial_setup:true,trial:await postgresTrialBalance(db,schema,token,{branch_id:branchId,from,to}),statements:await postgresFinancialStatements(db,schema,token,{branch_id:branchId,from,to}),journals:publicRows(journals.slice(0,50)),next:journals.length>50?safePostgresInteger(journals[49].id):null,events:publicRows(events.slice(0,50)),nextEvent:events.length>50?safePostgresInteger(events[49].id):null,corrections:publicRows((await db.query(`SELECT d.id,d.invoice_id,d.branch_id,d.expected_paid,d.status,d.proposed_by,d.approved_by,d.backup_sha256,d.created_at,d.applied_at,d.reason,(SELECT j.state FROM ${t('pg_financial_rehearsals')} r JOIN ${t('pg_recovery_jobs')} j ON j.id=r.job_id WHERE r.subject_kind='correction' AND r.subject_id=d.id AND r.document_hash=d.evidence_hash ORDER BY j.id DESC LIMIT 1) rehearsal_state FROM ${t('financial_corrections')} d WHERE ($1::bigint IS NULL OR d.branch_id=$1) ORDER BY d.id DESC LIMIT 50`,[branchId])).rows),lines:[],periods:publicRows((await db.query(`SELECT * FROM ${t('accounting_periods')} ORDER BY start_date DESC LIMIT 100`)).rows),mode:'review_required',canManage:hasPerm(context.permissions,'finance.manage'),canAdmin:hasPerm(context.permissions,'finance.manage')&&['owner','admin'].includes(scope.session.user.role),recordBranch:branchId??scope.session.user.branch_id,actorId:scope.session.user.id});
   },{isolation:'repeatable read',readOnly:true});
  }catch(error){return postgresFailure(error);}

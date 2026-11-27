@@ -3,7 +3,7 @@
 import { SearchableSelect } from "@/components/searchable-select";
 
 import { Check, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/ui";
 import { toFaDigits } from "@/lib/format";
 import {postFinancial} from '@/lib/financial-client';
@@ -20,25 +20,42 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
   const [perms, setPerms] = useState<Map<string, "allow" | "deny">>(new Map());
   const [loading, setLoading] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [loadedUser,setLoadedUser]=useState(0),[loadError,setLoadError]=useState('');
+  const request=useRef<AbortController|null>(null);
+
+  async function permissionData(url:string,signal?:AbortSignal){
+    const response=await fetch(url,{signal,cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error??'دسترسی‌ها خوانده نشد.');
+    return data;
+  }
 
   useEffect(() => {
-    fetch("/api/team/permissions").then((r) => r.json()).then((d) => {
+    const controller=new AbortController();
+    permissionData("/api/team/permissions",controller.signal).then((d) => {
       setCatalog(d.catalog ?? []);
       setTemplates(d.templates ?? {});
-    }).catch(() => {});
+    }).catch(error=>{if(!controller.signal.aborted)setLoadError(error.message);});
+    return ()=>controller.abort();
   }, []);
 
   const load = (uid: number) => {
+    request.current?.abort();
+    const controller=new AbortController();request.current=controller;
     setLoading(true);
+    setLoadError('');
+    setLoadedUser(0);
     setDirty(false);
-    fetch(`/api/team/permissions?user_id=${uid}`).then((r) => r.json()).then((d) => {
+    permissionData(`/api/team/permissions?user_id=${uid}`,controller.signal).then((d) => {
+      if(controller.signal.aborted)return;
       const m = new Map<string, "allow" | "deny">();
       for (const p of d.userPerms ?? []) m.set(p.perm, p.effect);
       setPerms(m);
-    }).catch(() => {}).finally(() => setLoading(false));
+      setLoadedUser(uid);
+    }).catch(error=>{if(!controller.signal.aborted)setLoadError(error.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   };
 
-  useEffect(() => { if (userId) load(userId); }, [userId]);
+  useEffect(() => {if(userId)load(userId);return ()=>request.current?.abort();}, [userId]);
 
   const toggle = (key: string, effect: "allow" | "deny") => {
     setPerms((prev) => {
@@ -62,18 +79,22 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
 
   const copyFrom = (sourceId: number) => {
     const source = users.find((u) => u.id === sourceId);
-    if (!source) return;
+    if (!source||loadedUser!==userId||loading) return;
+    request.current?.abort();
+    const controller=new AbortController();request.current=controller;
     setLoading(true);
-    fetch(`/api/team/permissions?user_id=${sourceId}`).then((r) => r.json()).then((d) => {
+    permissionData(`/api/team/permissions?user_id=${sourceId}`,controller.signal).then((d) => {
+      if(controller.signal.aborted)return;
       const m = new Map<string, "allow" | "deny">();
       for (const p of d.userPerms ?? []) m.set(p.perm, p.effect);
       setPerms(m);
       setDirty(true);
       toast(`دسترسی از «${source.name}» کپی شد — برای ثبت، ذخیره کنید`);
-    }).catch(() => {}).finally(() => setLoading(false));
+    }).catch(error=>{if(!controller.signal.aborted)toast(error.message,'error');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   };
 
   const save = async () => {
+    if(loadedUser!==userId||loading||!dirty)return;
     try{await postFinancial('/api/team/permissions',{user_id:userId,perms:[...perms.entries()].map(([perm,effect])=>({perm,effect}))},'PUT');toast('دسترسی‌ها ذخیره شد');setDirty(false);}
     catch(error){toast(error instanceof Error?error.message:'خطا در ذخیره دسترسی‌ها','error');}
   };
@@ -90,6 +111,7 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
       <p className="text-xs text-zinc-400 mb-3">
         دسترسی شخصی بر نقش اولویت دارد. بدون هیچ تنظیم شخصی، دسترسی‌های نقش اعمال می‌شود. «ممنوع» همیشه برنده است.
       </p>
+      {loadError&&<p role="alert" className="mb-3 text-sm text-red-600">{loadError} <button type="button" className="btn-secondary btn-sm" onClick={()=>load(userId)}>تلاش دوباره</button></p>}
 
       <div className="flex flex-wrap items-end gap-2 mb-4">
         <div>
@@ -100,21 +122,21 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
         </div>
         <div>
           <label className="label" htmlFor="perm-tpl">قالب آماده</label>
-          <SearchableSelect id="perm-tpl" className="input w-44" value="" onChange={(e) => e.target.value && applyTemplate(e.target.value)}>
+          <SearchableSelect id="perm-tpl" className="input w-44" value="" disabled={loading||loadedUser!==userId} onChange={(e) => e.target.value && applyTemplate(e.target.value)}>
             <option value="">اعمال قالب…</option>
             {Object.entries(templates).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
           </SearchableSelect>
         </div>
         <div>
           <label className="label" htmlFor="perm-copy">کپی از کاربر</label>
-          <SearchableSelect id="perm-copy" className="input w-44" value="" onChange={(e) => e.target.value && copyFrom(Number(e.target.value))}>
+          <SearchableSelect id="perm-copy" className="input w-44" value="" disabled={loading||loadedUser!==userId} onChange={(e) => e.target.value && copyFrom(Number(e.target.value))}>
             <option value="">انتخاب…</option>
             {users.filter((u) => u.id !== userId).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </SearchableSelect>
         </div>
         <div className="flex gap-2 mr-auto">
-          <button className="btn-secondary btn-sm" onClick={resetToRole} disabled={loading}>حالت نقش پیش‌فرض</button>
-          <button className="btn-primary btn-sm" onClick={save} disabled={loading || !dirty}>
+          <button className="btn-secondary btn-sm" onClick={resetToRole} disabled={loading||loadedUser!==userId}>حالت نقش پیش‌فرض</button>
+          <button className="btn-primary btn-sm" onClick={save} disabled={loading||loadedUser!==userId||!dirty}>
             ذخیره {dirty ? "•" : ""} {allowedCount > 0 && `(${toFaDigits(allowedCount)})`}
           </button>
         </div>
@@ -122,7 +144,7 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
 
       {loading ? (
         <p className="text-sm text-zinc-400">در حال بارگذاری…</p>
-      ) : (
+      ) : loadedUser===userId ? (
         <div className="space-y-4">
           {catalog.map((g) => (
             <div key={g.group}>
@@ -158,7 +180,7 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
             </div>
           ))}
         </div>
-      )}
+      ) : null}
 
       {selectedUser && (
         <p className="text-xs text-zinc-400 mt-3">

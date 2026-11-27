@@ -10,6 +10,10 @@ write_nginx() {
   {
     printf '%s\n' '# Managed by Repaid wizard'
     printf 'map $http_upgrade $repaid_connection_upgrade { default upgrade; "" close; }\n'
+    printf 'map "$request_method:$uri" $repaid_login_client { default ""; ~^POST:/(api/auth/(login|totp)|login)/?$ $binary_remote_addr; }\n'
+    printf 'map $repaid_login_client $repaid_login_site { "" ""; default repaid; }\n'
+    printf 'limit_req_zone $repaid_login_client zone=repaid_login_ip:10m rate=10r/m;\n'
+    printf 'limit_req_zone $repaid_login_site zone=repaid_login_global:1m rate=3r/s;\n'
     printf 'server {\n listen 80;\n listen [::]:80;\n server_name %s;\n' "$host"
     printf ' location ^~ /.well-known/acme-challenge/ { root /var/lib/repaid-acme; default_type text/plain; }\n'
     if [[ $mode == tls ]]; then printf ' location / { return 308 https://$host$request_uri; }\n}\nserver {\n listen 443 ssl;\n listen [::]:443 ssl;\n server_name %s;\n' "$host"
@@ -21,8 +25,16 @@ write_nginx() {
  add_header X-Content-Type-Options nosniff always;
  add_header Referrer-Policy strict-origin-when-cross-origin always;
  add_header X-Repaid-Managed "1" always;
+ location = /api/health {
+   proxy_pass http://127.0.0.1:$APP_PORT;
+   proxy_set_header Host \$host;
+   proxy_set_header X-Forwarded-Proto \$scheme;
+ }
  location / {
    if (-f $MAINTENANCE_FILE) { return 503; }
+   limit_req zone=repaid_login_ip burst=10 nodelay;
+   limit_req zone=repaid_login_global burst=15 nodelay;
+   limit_req_status 429;
    proxy_pass http://127.0.0.1:$APP_PORT;
    proxy_http_version 1.1;
    proxy_set_header Host \$host;
@@ -97,7 +109,7 @@ setup_tls() {
 write_services() {
   local unit dependencies=network-online.target required=''
   dependencies+=" postgresql@17-$(pg_install_value cluster).service postgresql@17-$(pg_install_value restore_cluster).service"; required="Requires=postgresql@17-$(pg_install_value cluster).service postgresql@17-$(pg_install_value restore_cluster).service"
-  for unit in /etc/systemd/system/repaid.service /etc/systemd/system/repaid-backup.service /etc/systemd/system/repaid-backup-check.service /etc/systemd/system/repaid-backup.timer /etc/systemd/system/repaid-backup-check.timer; do
+  for unit in /etc/systemd/system/repaid.service /etc/systemd/system/repaid-backup.service /etc/systemd/system/repaid-backup-check.service /etc/systemd/system/repaid-backup.timer /etc/systemd/system/repaid-backup-check.timer /etc/systemd/system/repaid-sms-worker.service /etc/systemd/system/repaid-backup-alert@.service /etc/systemd/system/repaid-backup-retention.service /etc/systemd/system/repaid-backup-retention.timer; do
     [[ ! -L $unit ]] || return 1
     if [[ -f $unit ]] && ! grep -q '^# Managed by Repaid wizard$' "$unit"; then fail "Unmanaged service unit: $unit"; return 1; fi
   done
@@ -117,6 +129,7 @@ WorkingDirectory=$APP_DIR/current
 EnvironmentFile=$APP_ENV
 Environment=PORT=$APP_PORT
 Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=REPAID_EXTERNAL_SMS_WORKER=1
 ExecStartPre=$NODE_BIN $APP_DIR/current/.database-tools/deployment.cjs inspect --require-existing
 ExecStart=$NODE_BIN $APP_DIR/current/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port $APP_PORT
 Restart=on-failure
@@ -136,12 +149,17 @@ EOF
       paths="$DATA_DIR/postgres-recovery $BACKUP_DIR"
       extra_environment='EnvironmentFile=/etc/repaid/postgres-backup.env'
       extra_status='SuccessExitStatus=75'
-      command="/usr/bin/flock --nonblock --conflict-exit-code 75 $DATA_DIR/postgres-recovery/admission.lock $NODE_BIN $command"
+      if [[ $name == backup ]]; then
+        command="/usr/bin/flock --nonblock --conflict-exit-code 75 $DATA_DIR/postgres-recovery/admission.lock $NODE_BIN $command"
+      else
+        command="$NODE_BIN $command"; extra_status=''
+      fi
     cat > "/etc/systemd/system/repaid-$name.service" <<EOF
 # Managed by Repaid wizard
 [Unit]
 Description=Repaid $name
 After=network-online.target
+OnFailure=repaid-backup-alert@%n.service
 [Service]
 Type=oneshot
 User=$SERVICE
@@ -151,6 +169,7 @@ WorkingDirectory=$APP_DIR/current
 EnvironmentFile=$APP_ENV
 EnvironmentFile=$BACKUP_ENV
 $extra_environment
+Environment=REPAID_PG_BACKUP_POLICY=$PG_BACKUP_POLICY
 ExecStart=$command
 $extra_status
 NoNewPrivileges=true
@@ -165,6 +184,84 @@ EOF
     { printf '%s\n' '# Managed by Repaid wizard'; cat "$WIZARD_ROOT/deploy/repaid-$name.timer"; } > "/etc/systemd/system/repaid-$name.timer" || return 1
     chmod 0644 "/etc/systemd/system/repaid-$name.timer" || return 1
   done
+  cat > /etc/systemd/system/repaid-backup-alert@.service <<EOF
+# Managed by Repaid wizard
+[Unit]
+Description=Notify the operator of a failed Repaid backup operation
+After=network-online.target
+[Service]
+Type=oneshot
+User=$SERVICE
+Group=$SERVICE
+EnvironmentFile=-/etc/repaid/backup-alert.env
+ExecStart=$NODE_BIN $APP_DIR/current/scripts/backup-alert.cjs %i
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+TimeoutStartSec=20
+EOF
+  [[ $? == 0 ]] || return 1
+  cat > /etc/systemd/system/repaid-backup-retention.service <<EOF
+# Managed by Repaid wizard
+[Unit]
+Description=Apply configured retention to verified Repaid PostgreSQL recovery points
+ConditionPathExists=$PG_BACKUP_POLICY
+After=network-online.target
+OnFailure=repaid-backup-alert@%n.service
+[Service]
+Type=oneshot
+User=$SERVICE
+Group=$SERVICE
+UMask=0077
+WorkingDirectory=$APP_DIR/current
+EnvironmentFile=$APP_ENV
+EnvironmentFile=$BACKUP_ENV
+EnvironmentFile=/etc/repaid/postgres-backup.env
+Environment=REPAID_PG_BACKUP_POLICY=$PG_BACKUP_POLICY
+ExecStart=/usr/bin/flock --nonblock --conflict-exit-code 75 $DATA_DIR/postgres-recovery/admission.lock $NODE_BIN $APP_DIR/current/.database-tools/linux-recovery.cjs retention --scheduled
+SuccessExitStatus=75
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=$DATA_DIR/postgres-recovery $BACKUP_DIR
+TimeoutStartSec=2h
+EOF
+  [[ $? == 0 ]] || return 1
+  cat > /etc/systemd/system/repaid-backup-retention.timer <<EOF
+# Managed by Repaid wizard
+[Unit]
+Description=Apply the configured weekly recovery retention policy
+[Timer]
+OnCalendar=Sun *-*-* 05:30:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+  [[ $? == 0 ]] || return 1
   write_postgres_worker || return 1
-  systemctl daemon-reload
+  cat > /etc/systemd/system/repaid-sms-worker.service <<EOF
+# Managed by Repaid wizard
+[Unit]
+Description=Repaid PostgreSQL SMS and browser push delivery
+After=$dependencies
+ConditionPathExists=$APP_DIR/current/.database-tools/postgres-sms-worker.cjs
+[Service]
+Type=exec
+User=$SERVICE
+Group=$SERVICE
+UMask=0077
+WorkingDirectory=$APP_DIR/current
+EnvironmentFile=$APP_ENV
+ExecStart=$NODE_BIN $APP_DIR/current/.database-tools/postgres-sms-worker.cjs
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=240
+[Install]
+WantedBy=multi-user.target
+EOF
+  [[ $? == 0 ]] || return 1
+  write_pitr_services && systemctl daemon-reload
 }

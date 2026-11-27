@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 // Frozen role defaults are part of this migration, independent of future role edits.
 const ROLE_DEFAULTS:Record<string,string[]>={"repairs.deliver":["owner","admin","manager","reception"],"repairs.status":["owner","admin","manager","repair_manager","reception","technician"],"payroll.manage":["owner","admin","manager"],"team.manage":["owner","admin"],"finance.manage":["owner","admin","accountant"],"payments.create":["owner","admin","manager","reception","accountant","sales"],"finance.view":["owner","admin","manager","accountant"]};
 import {postgresRelation} from './postgres-auth';
@@ -73,10 +74,11 @@ export function postgresPayrollStatements(schema:string){
  ];
 }
 export async function verifyPostgresPayrollGuards(db:PostgresDatabase,schema:string){
+ const multiRoles=await postgresMultiRoleSchema(db,schema);
  const statements=postgresPayrollStatements(schema);
  for(const [index,name]of ['repaid_payroll_guard','repaid_payroll_audit','repaid_payroll_commit'].entries()){
   const rows=(await db.query(`SELECT p.prosrc,p.prosecdef,p.pronargs,p.provolatile,p.proconfig,p.prorettype::regtype::text result,l.lanname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname=$2`,[schema,name])).rows;
-  if(rows.length!==1||rows[0].prosrc!==statements[index].split('$payroll$')[1]||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].provolatile!=='v'||rows[0].result!=='trigger'||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native payroll source guard missing or altered');
+  if(rows.length!==1||rows[0].prosrc!==(multiRoles?postgresMultiRoleGuardBody(name,statements[index].split('$payroll$')[1]):statements[index].split('$payroll$')[1])||rows[0].prosecdef||rows[0].pronargs!==0||rows[0].provolatile!=='v'||rows[0].result!=='trigger'||rows[0].lanname!=='plpgsql'||JSON.stringify(rows[0].proconfig)!==JSON.stringify(['search_path=pg_catalog']))throw Error('Native payroll source guard missing or altered');
  }
  for(const table of POSTGRES_PAYROLL_TABLES){const rows=(await db.query(`SELECT t.tgname,t.tgenabled,t.tgtype,t.tgnargs,t.tgqual IS NOT NULL conditional,t.tgdeferrable,t.tginitdeferred,p.proname,nf.nspname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid JOIN pg_namespace nf ON nf.oid=p.pronamespace WHERE n.nspname=$1 AND c.relname=$2 AND NOT t.tgisinternal`,[schema,table])).rows;
   for(const [name,mask,deferred]of [['repaid_payroll_guard',31,false],['repaid_payroll_truncate',34,false],['repaid_payroll_audit',21,false],['repaid_payroll_commit',21,true]]){const row=rows.find(r=>r.tgname===name),fn=name==='repaid_payroll_truncate'?'repaid_payroll_guard':name;if(!row||row.tgenabled!=='O'||row.tgtype!==mask||row.tgnargs!==0||row.conditional||row.tgdeferrable!==deferred||row.tginitdeferred!==deferred||row.proname!==fn||row.nspname!==schema)throw Error('Native payroll source trigger missing or altered');}if(rows.some(row=>row.tgname==='repaid_unported_write'))throw Error('Native payroll source remains fenced');

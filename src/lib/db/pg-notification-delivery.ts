@@ -1,9 +1,10 @@
-import {requirePostgresIdentity} from './pg-app-auth';
+import {requirePostgresIdentity,type PostgresIdentity} from './pg-app-auth';
 import {postgresCompanyChatPredicate} from './pg-chat';
 import {postgresRelation} from './postgres-auth';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {hasPerm} from '../perms-shared';
 import {ROUTE_PERMISSIONS} from '../page-permissions';
+import {HttpError} from '../http-error';
 
 export const postgresNotificationArea = "COALESCE(substring(n.link FROM '^/([a-z-]+)(?:[/?#]|$)'), '')";
 
@@ -31,14 +32,32 @@ export function postgresNotificationVisibility(schema:string,user:string,branch:
   OR ((n.link IS NULL OR n.link='' OR ${accessible}) AND (${branch}::bigint IS NULL OR n.branch_id=${branch}) ${repairScope})
  )`;
 }
-export async function claimPostgresNotifications(db:PostgresDatabase,schema:string,token:string,branch:number|null){return db.transaction(async()=>{
- const scope=await requirePostgresIdentity(db,schema,token,undefined,branch),user=scope.session.user.id,q=(name:string)=>postgresRelation(schema,name);
+export function validateNotificationDelivery(client:string,acknowledged:number[]){
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(client)||acknowledged.length>100||acknowledged.some(id=>!Number.isSafeInteger(id)||id<=0))throw new HttpError(400,'شناسهٔ دریافت اعلان معتبر نیست.');
+}
+export async function acknowledgeNotificationDelivery(db:PostgresDatabase,schema:string,user:number,client:string,acknowledged:number[]){
+ const q=(name:string)=>postgresRelation(schema,name);
+ if(acknowledged.length)await db.query(`WITH accepted AS (
+   DELETE FROM ${q('notification_delivery_leases')} WHERE user_id=$1 AND client_id=$2 AND notification_id=ANY($3::bigint[]) RETURNING user_id,notification_id
+ ) INSERT INTO ${q('notification_deliveries')}(user_id,notification_id) SELECT user_id,notification_id FROM accepted ON CONFLICT DO NOTHING`,[user,client,acknowledged]);
+}
+export async function claimPostgresNotifications(db:PostgresDatabase,schema:string,token:string,branch:number|null,client:string,acknowledged:number[]=[]){
+ validateNotificationDelivery(client,acknowledged);
+ return db.transaction(async()=>claimScopedNotifications(db,schema,await requirePostgresIdentity(db,schema,token,undefined,branch),client,acknowledged));
+}
+export async function claimScopedNotifications(db:PostgresDatabase,schema:string,scope:PostgresIdentity&{branchId:number|null},client:string,acknowledged:number[]=[]){
+ if(!db.isTransaction())throw Error('Notification claims require a transaction');
+ const user=scope.session.user.id,q=(name:string)=>postgresRelation(schema,name);
  await db.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[schema,'notification-delivery:'+user]);
- const start=await db.query(`INSERT INTO ${q('notification_delivery_state')}(user_id,baseline_id) SELECT $1,COALESCE(MAX(id),0) FROM ${q('notifications')} WHERE user_id=$1 ON CONFLICT(user_id) DO NOTHING RETURNING user_id`,[user]);
- if(start.rowCount)return [];
+ await db.query(`INSERT INTO ${q('notification_delivery_state')}(user_id,baseline_id) VALUES($1,0) ON CONFLICT(user_id) DO NOTHING`,[user]);
+ await acknowledgeNotificationDelivery(db,schema,user,client,acknowledged);
  const rows=(await db.query(`SELECT n.id,n.title,n.body,n.link FROM ${q('notifications')} n WHERE ${postgresNotificationVisibility(schema,'$1','$2','n',scope.permissions,scope.session.user.role==='technician')} AND COALESCE(n.read,0)=0
  AND n.id>(SELECT baseline_id FROM ${q('notification_delivery_state')} WHERE user_id=$1)
- AND NOT EXISTS(SELECT 1 FROM ${q('notification_deliveries')} d WHERE d.user_id=n.user_id AND d.notification_id=n.id) ORDER BY n.id LIMIT 100`,[user,scope.branchId])).rows;
- for(const row of rows)await db.query(`INSERT INTO ${q('notification_deliveries')}(user_id,notification_id) VALUES($1,$2)`,[user,row.id]);
+ AND NOT EXISTS(SELECT 1 FROM ${q('notification_deliveries')} d WHERE d.user_id=n.user_id AND d.notification_id=n.id)
+ AND NOT EXISTS(SELECT 1 FROM ${q('notification_delivery_leases')} l WHERE l.user_id=n.user_id AND l.notification_id=n.id AND l.expires_at>CURRENT_TIMESTAMP AND l.client_id<>$3)
+ ORDER BY n.id LIMIT 100`,[user,scope.branchId,client])).rows;
+ if(rows.length)await db.query(`INSERT INTO ${q('notification_delivery_leases')}(user_id,notification_id,client_id,expires_at)
+ SELECT $1,id,$2,CURRENT_TIMESTAMP+interval '45 seconds' FROM unnest($3::bigint[]) id
+ ON CONFLICT(user_id,notification_id) DO UPDATE SET client_id=EXCLUDED.client_id,expires_at=EXCLUDED.expires_at`,[user,client,rows.map(row=>row.id)]);
  return rows.map(row=>({...row,id:safePostgresInteger(row.id)}));
-});}
+}

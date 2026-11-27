@@ -1,3 +1,4 @@
+import {postgresMultiRoleGuardBody,postgresMultiRoleSchema} from './pg-multi-role-guards';
 import {createHash} from 'node:crypto';
 import {postgresCustomerFinanceOriginalGuardBody} from './postgres-customer-finance-guards';
 import {postgresRelation} from './postgres-auth';
@@ -16,6 +17,6 @@ export function postgresInvoiceMetadataStatements(schema:string){const source=bo
 export async function verifyPostgresInvoiceMetadataGuard(db:PostgresDatabase,schema:string){
  const result=await db.query(`SELECT p.prosrc,p.prosecdef,p.pronargs,p.proconfig,p.provolatile,p.prorettype::regtype::text result,l.lanname,obj_description(p.oid,'pg_proc') evidence FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang WHERE n.nspname=$1 AND p.proname='repaid_customer_finance_guard'`,[schema]),row=result.rows[0];let source=body(schema);
  if((await db.query(`SELECT 1 FROM ${postgresRelation(schema,'_repaid_migrations')} WHERE version>=35`)).rowCount)source=(await import('./pg-sales-guards')).postgresPosFinancialGuardBody(schema);
- if(result.rowCount!==1||row.prosrc!==source||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog'])||row.evidence!==createHash('sha256').update(source).digest('hex'))throw Error('Invoice due-date guard missing or altered');
+ if(result.rowCount!==1||row.prosrc!==(await postgresMultiRoleSchema(db,schema)?postgresMultiRoleGuardBody('repaid_customer_finance_guard',source):source)||row.prosecdef||row.pronargs!==0||row.provolatile!=='v'||row.result!=='trigger'||row.lanname!=='plpgsql'||JSON.stringify(row.proconfig)!==JSON.stringify(['search_path=pg_catalog'])||row.evidence!==createHash('sha256').update(source).digest('hex'))throw Error('Invoice due-date guard missing or altered');
  return {verified:true};
 }

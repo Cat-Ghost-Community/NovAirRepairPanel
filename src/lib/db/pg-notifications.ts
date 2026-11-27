@@ -7,6 +7,8 @@ import {operationHash,operationKey} from '../operation-identity';
 import {requirePostgresIdentity} from './pg-app-auth';
 import {postgresRelation} from './postgres-auth';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
+import {PostgresChat} from './pg-chat';
+import {hasPerm} from '../perms-shared';
 
 /** Migration-owned extension: v4's manager-only INSERT guard stays installed. */
 export function postgresNotificationStatements(schema:string){
@@ -26,7 +28,7 @@ export function postgresNotificationChecksum(){return createHash('sha256').updat
 function pagination(page:unknown,limit:unknown){const p=Number(page??1),n=Number(limit??30);if(!Number.isSafeInteger(p)||p<1||p>100000||!Number.isSafeInteger(n)||n<1||n>100)throw new HttpError(400,'صفحه یا تعداد اعلان‌ها معتبر نیست.');return {page:p,limit:n};}
 type PostgresNotificationRow = Omit<NotificationItem,'id'|'read'> & {id:string;user_id:string;branch_id:string|null;read:string|null};
 
-export async function listPostgresNotifications(db:PostgresDatabase,schema:string,token:string,branchId:number|null,page:unknown=1,limit:unknown=30,filter='all',area=''){
+export async function listPostgresNotifications(db:PostgresDatabase,schema:string,token:string,branchId:number|null,page:unknown=1,limit:unknown=30,filter='all',area='',summaryOnly=false){
  const paging=pagination(page,limit),t=postgresRelation(schema,'notifications');
  if(!['all','unread','read'].includes(filter)||(area&&!Object.hasOwn(ROUTE_PERMISSIONS,area)))throw new HttpError(400,'فیلتر اعلان معتبر نیست.');
  return db.transaction(async()=>{
@@ -35,12 +37,13 @@ export async function listPostgresNotifications(db:PostgresDatabase,schema:strin
   const values=[user,scope.branchId];
   if((await db.query(`SELECT 1 FROM ${t} n WHERE ${visibility} AND read IS NOT NULL AND read NOT IN (0,1) LIMIT 1`,values)).rowCount)throw new HttpError(409,'وضعیت اعلان‌های قدیمی نیازمند بررسی است.');
   const state=filter==='read'?'n.read=1':filter==='unread'?'COALESCE(n.read,0)=0':'TRUE';
-  const rows=(await db.query<PostgresNotificationRow>(`SELECT n.id,n.user_id,n.branch_id,n.title,n.body,n.link,n.read,n.priority,n.created_at FROM ${t} n WHERE ${visibility}
+  const rows=summaryOnly?[]:(await db.query<PostgresNotificationRow>(`SELECT n.id,n.user_id,n.branch_id,n.title,n.body,n.link,n.read,n.priority,n.created_at FROM ${t} n WHERE ${visibility}
     AND ($3='' OR ${postgresNotificationArea}=$3) AND ${state}
     ORDER BY n.created_at DESC NULLS LAST,n.id DESC LIMIT $4 OFFSET $5`,[...values,area,paging.limit+1,(paging.page-1)*paging.limit])).rows;
   const counts=(await db.query(`SELECT ${postgresNotificationArea} area,COUNT(*) FILTER(WHERE COALESCE(n.read,0)=0) unread,COUNT(*) FILTER(WHERE n.read=1) read FROM ${t} n WHERE ${visibility} GROUP BY 1`,values)).rows;
   const sections=counts.map(row=>({area:String(row.area),unread:safePostgresInteger(row.unread),read:safePostgresInteger(row.read)}));
-  return {...paging,notifications:rows.slice(0,paging.limit).map(row=>({...row,id:safePostgresInteger(row.id),user_id:safePostgresInteger(row.user_id),branch_id:row.branch_id==null?null:safePostgresInteger(row.branch_id),read:row.read==null?0:safePostgresInteger(row.read)})),hasMore:rows.length>paging.limit,unread:sections.reduce((sum,s)=>sum+s.unread,0),read:sections.reduce((sum,s)=>sum+s.read,0),sections};
+  const chatUnread=hasPerm(scope.permissions,'chat.view')?(await new PostgresChat(db,schema).summaryIn(scope)).unread_total:0;
+  return {...paging,notifications:rows.slice(0,paging.limit).map(row=>({...row,id:safePostgresInteger(row.id),user_id:safePostgresInteger(row.user_id),branch_id:row.branch_id==null?null:safePostgresInteger(row.branch_id),read:row.read==null?0:safePostgresInteger(row.read)})),hasMore:rows.length>paging.limit,unread:sections.reduce((sum,s)=>sum+s.unread,0),read:sections.reduce((sum,s)=>sum+s.read,0),sections,chatUnread};
  },{isolation:'repeatable read'});
 }
 

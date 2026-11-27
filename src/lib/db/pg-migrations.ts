@@ -1,5 +1,10 @@
 import {postgresRefundBankStatements,verifyPostgresRefundBankGuards} from './pg-refund-bank-guards';
 import {postgresNotificationInboxStatements} from './pg-notification-inbox-migration';
+import {postgresReliabilityStatements} from './pg-reliability-migration';
+import {applyPostgresMultiRoles,postgresMultiRoleMigrationIdentity} from './pg-multi-role-guards';
+import {postgresAuditFixStatements} from './pg-audit-fixes-migration';
+import {postgresBooksStatements} from './pg-books-migration';
+import {postgresBookPostingStatements} from './pg-book-posting-migration';
 import {postgresRepairCancellationStatements,verifyPostgresRepairCancellationGuards} from './pg-repair-cancellation-guards';
 import {postgresFinancialSetupStatements,verifyPostgresFinancialSetupGuards} from './pg-financial-setup-guards';
 import {postgresDeploymentStateStatements,verifyPostgresDeploymentStateGuards} from './pg-deployment-state';
@@ -141,7 +146,17 @@ names.push('noncash_return_refunds_link_actual_bank_movements_without_duplicate_
 checksums.push(sha(postgresRefundBankStatements('repaid').join('\n')));
 names.push('notification_inbox_retained_read_history');
 checksums.push(sha(postgresNotificationInboxStatements('repaid').join('\n')));
-export const POSTGRES_SCHEMA_VERSION=44;
+names.push('notification_delivery_leases_and_indexed_search');
+checksums.push(sha(postgresReliabilityStatements('repaid').join('\n')));
+names.push('account_role_memberships');
+checksums.push(sha(postgresMultiRoleMigrationIdentity()));
+names.push('multi_device_push_unicode_search_and_factor_rotation');
+checksums.push(sha(postgresAuditFixStatements('repaid').join('\n')));
+names.push('parallel_immutable_financial_books_and_historical_reconciliation');
+checksums.push(sha(postgresBooksStatements('repaid').join('\n')));
+names.push('authoritative_posting_and_sealed_journal_projection');
+checksums.push(sha(postgresBookPostingStatements('repaid').join('\n')));
+export const POSTGRES_SCHEMA_VERSION=49;
 type Applied={version:number;name:string;checksum:string;schema_sha256:string};
 
 export async function postgresSchemaEvidence(db:PostgresDatabase,schema:string){
@@ -279,6 +294,14 @@ export async function applyPostgresMigrations(db:PostgresDatabase,schema:string,
    if(version===42)for(const statement of postgresRepairCancellationStatements(schema))await db.query(statement);
    if(version===43)for(const statement of postgresRefundBankStatements(schema))await db.query(statement);
    if(version===44)for(const statement of postgresNotificationInboxStatements(schema))await db.query(statement);
+   if(version===45)for(const statement of postgresReliabilityStatements(schema))await db.query(statement);
+   if(version===46)await applyPostgresMultiRoles(db,schema);
+   if(version===47)for(const statement of postgresAuditFixStatements(schema))await db.query(statement);
+   if(version===48){
+    for(const statement of postgresBooksStatements(schema))await db.query(statement);
+    if((await db.query(`SELECT 1 FROM ${q}.book_import_differences LIMIT 1`)).rowCount)throw Error('New financial books differ from posted legacy journals');
+   }
+   if(version===49)for(const statement of postgresBookPostingStatements(schema))await db.query(statement);
    const digest=await schemaFingerprint(db,schema);
    await db.query(`INSERT INTO ${q}._repaid_migrations(version,name,checksum,schema_sha256,execution_ms) VALUES($1,$2,$3,$4,$5)`,[version,names[version-1],checksums[version-1],digest,Date.now()-started]);applied.push(version);
   }

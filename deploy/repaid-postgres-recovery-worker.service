@@ -14,6 +14,7 @@ EnvironmentFile=-/etc/repaid/backup.env
 EnvironmentFile=/etc/repaid/postgres-backup.env
 EnvironmentFile=-/etc/repaid/postgres-restore.env
 EnvironmentFile=/etc/repaid/postgres-recovery-worker.env
+Environment=REPAID_PG_BACKUP_POLICY=/etc/repaid/postgres-backup-policy.env
 ExecStart=/usr/bin/node /opt/repaid/.database-tools/postgres-recovery-worker.cjs --once
 UMask=0077
 NoNewPrivileges=true

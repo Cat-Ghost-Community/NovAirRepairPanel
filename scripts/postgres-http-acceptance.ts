@@ -21,6 +21,7 @@ import {applyPostgresMigrations} from '../src/lib/db/pg-migrations';
 import {postgresRelation} from '../src/lib/db/postgres-auth';
 import {hashLoginPassword} from '../src/lib/credential-verification';
 import {postgresFinancialHttpScenarios} from './postgres-financial-http-scenarios';
+import {auditPostgresHttpRoutes,trackPostgresHttpScenarios} from './postgres-route-http-audit';
 import {postgresOperationalHttpScenarios,postgresOperationalBrowserScenario,deviceSupportHttpAcceptance} from './postgres-operational-http-scenarios';
 import {postgresChatHttpAcceptance,postgresChatBrowserAcceptance} from './postgres-chat-http-scenarios';
 import {postgresMergeHttpAcceptance,postgresMergeBrowserAcceptance} from './postgres-merge-http-scenarios';
@@ -68,10 +69,22 @@ async function main(){
   }
   const args=process.env.PG_HTTP_DEV==='1'?['dev','--webpack']:['start'];child=spawn(process.execPath,[path.join(app,'node_modules/next/dist/bin/next'),...args,'--hostname','127.0.0.1','--port','3044'],{cwd:app,env:{...environment,NODE_ENV:process.env.PG_HTTP_DEV==='1'?'development':'production'},windowsHide:true,stdio:['ignore',log,log]});
   let healthy=false;for(let i=0;i<120;i++){if(child.exitCode!=null||child.signalCode!=null)throw Error('Isolated Next process exited');try{const response=await fetch(origin+'/api/health',{signal:AbortSignal.timeout(2000)});const body=await response.json();if(response.ok&&body.engine==='postgres'&&body.integration_only===true){healthy=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,500));}assert.ok(healthy,'PostgreSQL application never became healthy');check('actual PostgreSQL website health');
-  const request=(route:string,method='GET',body?:unknown,cookie?:string,key?:string)=>fetch(origin+route,{method,redirect:'manual',headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),...(body?{'Content-Type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined});
+  const scenarioCoverage=process.env.PG_HTTP_ROUTE_AUDIT==='1'?trackPostgresHttpScenarios():undefined;
+  const request=async(route:string,method='GET',body?:unknown,cookie?:string,key?:string)=>{
+   const response=await fetch(origin+route,{method,redirect:'manual',headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),...(body?{'Content-Type':'application/json'}:{}),...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined});
+   scenarioCoverage?.record(route,method,response.status);
+   return response;
+  };
   const login=async(email:string)=>{const response=await request('/api/auth/login','POST',{email,password});assert.equal(response.status,200);const raw=response.headers.get('set-cookie')??'';assert.match(raw,/HttpOnly/i);assert.match(raw,/SameSite=lax/i);return raw.split(';')[0];};
   assert.equal((await request('/api/customers')).status,401);assert.equal((await request('/api/customers','GET',undefined,'repaid_session='+'a'.repeat(48))).status,401);check('unauthorized and forged sessions denied');
   const owner=await login('owner@pg.invalid'),one=await login('one@pg.invalid'),two=await login('two@pg.invalid'),reviewer=await login('reviewer@pg.invalid');
+  const routeAudit=process.env.PG_HTTP_ROUTE_AUDIT==='1'?await auditPostgresHttpRoutes(origin,owner):undefined;
+  if(routeAudit){
+   fs.writeFileSync(path.join(work,'route-audit.json'),JSON.stringify(routeAudit,null,2));
+   const summary=`HTTP inventory exercised ${routeAudit.handlers} handlers and ${routeAudit.pages} pages across ${routeAudit.probes.length} probes`;
+   if(routeAudit.failures.length)console.error(`${summary}, with ${routeAudit.failures.length} unexpected responses`);
+   else check(summary);
+  }
   // Authenticated server-component redirects may be streamed with status 200.
   // The browser scenario below verifies the actual final destination.
   const home=await request('/','GET',undefined,owner);assert.ok([200,307].includes(home.status));
@@ -103,7 +116,7 @@ async function main(){
   const workTicket=await postgresRepairWorkHttpAcceptance({db,schema,request,owner,one,two,techOne,techTwo,customerId:saved.id,deviceId:operations.deviceId,check});
   await postgresManagedHttpAcceptance({db,schema,request,owner,reception:one,technician:techOne,manager:await login('repair-manager@pg.invalid'),customerId:saved.id,deviceId:operations.deviceId,origin,check});
   await postgresDomainHttpAcceptance({db,schema,request,owner,staff:one,check});
-  const pos=await postgresSalesHttpAcceptance({db,schema,request,owner,staff:one,customerId:saved.id,check});
+  const pos=await postgresSalesHttpAcceptance({db,schema,request,owner,staff:one,foreignStaff:two,customerId:saved.id,check});
   const legacyTransfer=await postgresTransferHttpAcceptance({db,schema,request,owner,sender:techOne,recipient:techTwo,reception:one,customerId:saved.id,deviceId:operations.deviceId,check});
   const serviceCredit=await postgresServiceCreditHttpAcceptance({db,schema,request,owner,reviewer,foreign:two,customerId:saved.id,check});
   const physicalReturn=await postgresReturnsHttpAcceptance({db,schema,request,owner,reviewer,foreign:two,customerId:saved.id,check});
@@ -116,6 +129,36 @@ async function main(){
    const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--no-sandbox']});try{const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors:string[]=[];page.setDefaultTimeout(60000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',error=>errors.push(error.name));
     await page.goto(origin+'/login');await page.locator('input[name=email]').fill('owner@pg.invalid');await page.locator('input[name=password]').fill(password);await page.locator('button[type=submit]').click();await page.waitForURL('**/customers');assert.match(await page.locator('html').getAttribute('dir')??'',/rtl/);assert.equal(/\bnull\b/.test(await page.locator('tbody').innerText()),false);await page.screenshot({path:path.join(work,'customers-desktop.png'),fullPage:true});
     await page.goto(origin+'/');await page.waitForURL('**/workspace');check('native home browser follows the server redirect to the real personal workspace');
+    await page.setViewportSize({width:375,height:900});
+    await page.goto(origin+'/team');
+    await page.getByRole('button',{name:'+ افزودن کاربر',exact:true}).click();
+    const createUser=page.getByRole('dialog');
+    await createUser.locator('#add-user-name').fill('000 Multi-role fixture');
+    await createUser.locator('#add-user-email').fill('multi-role@pg.invalid');
+    await createUser.locator('#add-user-password').fill(password);
+    await createUser.getByRole('checkbox',{name:'حسابدار',exact:true}).check();
+    await createUser.getByRole('combobox',{name:'شعبه',exact:true}).click();
+    await page.getByRole('option',{name:'شعبهٔ یک',exact:true}).click();
+    const createdUser=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/users'&&response.request().method()==='POST');
+    await createUser.getByRole('button',{name:'ثبت کاربر',exact:true}).click();
+    assert.equal((await createdUser).status(),201);
+    const member=page.getByRole('row').filter({hasText:'000 Multi-role fixture'});
+    await member.getByText('حسابدار',{exact:true}).waitFor();
+    await member.getByText('تعمیرکار',{exact:true}).waitFor();
+    await member.getByRole('button',{name:'ویرایش',exact:true}).click();
+    const editUser=page.getByRole('dialog');
+    await editUser.getByRole('checkbox',{name:'تعمیرکار',exact:true}).uncheck();
+    await editUser.getByRole('checkbox',{name:'مسئول انبار',exact:true}).check();
+    const updatedUser=page.waitForResponse(response=>new URL(response.url()).pathname.startsWith('/api/users/')&&response.request().method()==='PATCH');
+    await editUser.getByRole('button',{name:'ذخیره',exact:true}).click();
+    assert.equal((await updatedUser).status(),200);
+    await member.getByText('مسئول انبار',{exact:true}).waitFor();
+    assert.equal(await member.getByText('تعمیرکار',{exact:true}).count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+    const membership=(await db.query(`SELECT role,additional_roles,role_revision FROM ${table('users')} WHERE email='multi-role@pg.invalid'`)).rows[0];
+    assert.deepEqual(membership,{role:'accountant',additional_roles:['inventory'],role_revision:'1'});
+    check('Team browser creates and edits multiple roles on a narrow screen and persists exact PostgreSQL memberships');
+    await page.setViewportSize({width:1440,height:1000});
     await page.goto(origin+'/dashboard');await page.getByText('پول امروز',{exact:true}).waitFor();await page.getByText('آمار کلی تعمیرگاه',{exact:true}).waitFor();
     for(const width of [320,375,768,1440])for(const dark of [false,true]){await page.setViewportSize({width,height:900});await page.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'Dashboard overflow '+width);}
     check('native management dashboard renders actual scoped financial and repair summaries at four viewport widths in both themes');
@@ -126,7 +169,7 @@ async function main(){
     await page.goto(origin+'/customers/new');await page.locator('#fn').fill('مشتری مرورگر');await page.locator('#ln').fill('Fixture');await page.locator('#mob').fill('09120010005');await page.getByRole('button',{name:'ذخیره مشتری',exact:true}).click();await page.waitForURL(/\/customers\/[0-9]+$/);await page.getByRole('heading',{name:'مشتری مرورگر Fixture',exact:true}).waitFor();
     for(const width of [320,375,768,1440])for(const dark of [false,true]){await page.setViewportSize({width,height:width<768?812:1000});await page.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);await page.screenshot({path:path.join(work,'customer-'+width+'-'+(dark?'dark':'light')+'.png'),fullPage:true});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);}
     await postgresIntakeBrowserAcceptance({page,db,schema,origin,check});
-    await postgresSalesBrowserAcceptance({page,db,schema,origin,...pos,check});
+    await postgresSalesBrowserAcceptance({page,db,schema,origin,...pos,work,check});
     await page.goto(origin+'/reports/vat');await page.getByRole('heading',{name:'گزارش ارزش افزوده',exact:true}).waitFor();
     await page.getByRole('heading',{name:'اعتبارهای مرجوعی ثبت‌شده — جدا از مبالغ اصلی فاکتورها',exact:true}).waitFor();
     for(const width of [320,375,768,1440])for(const dark of [false,true]){await page.setViewportSize({width,height:900});await page.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'VAT report overflow '+width);}
@@ -146,6 +189,14 @@ async function main(){
     await postgresRepairWorkBrowserAcceptance({page,db,schema,origin,techOne,ticket:workTicket,check});
     const {deviceCatalogBrowserAcceptance}=createRequire(import.meta.url)('./device-catalog-browser.cjs') as {deviceCatalogBrowserAcceptance:(options:{page:typeof page;origin:string;customerId:number;check:typeof check;includeReception:boolean})=>Promise<void>};await deviceCatalogBrowserAcceptance({page,origin,customerId:saved.id,check,includeReception:false});
     await postgresQuickIntakeBrowserAcceptance({page,db,schema,origin,check});
+    await db.query(`INSERT INTO ${table('branches')}(name,code) SELECT 'Pagination fixture '||n,'PAGE-'||n FROM generate_series(1,101) n`);
+    await context.addCookies([{name:'repaid_session',value:owner.split('=')[1],url:origin}]);
+    await page.goto(origin+'/settings');
+    await page.getByRole('tab',{name:'شعبه‌ها',exact:true}).click();
+    const branchList=page.getByRole('tabpanel',{name:'شعبه‌ها'});
+    await branchList.getByRole('button',{name:'صفحهٔ بعد',exact:true}).click();
+    await branchList.getByText('Pagination fixture 101',{exact:true}).waitFor();
+    check('branch settings reaches and renders branches beyond the first 100 through the real API');
     assert.equal(errors.length,0,'Browser runtime errors');const real=(await db.query(`SELECT id FROM ${table('customers')} WHERE mobile='09120010005'`)).rows[0];assert.ok(real);check('real server-action login, browser form/create/profile, RTL, 320/375/768/1440 and both themes');await context.close();
    }finally{await browser.close();}
   }
@@ -156,6 +207,8 @@ async function main(){
    await stopAcceptanceProcess(child);child=undefined;
    await postgresProductionHttpAcceptance({app,work,source,check,browser:process.env.PG_HTTP_BROWSER!=='0'});
   }
+  if(scenarioCoverage)fs.writeFileSync(path.join(work,'scenario-coverage.json'),JSON.stringify(scenarioCoverage.results(),null,2));
+  if(routeAudit?.failures.length)throw Error(`Unexpected responses in HTTP route audit: ${routeAudit.failures.length}. See route-audit.json.`);
   fs.writeFileSync(path.join(work,'results.json'),JSON.stringify({passed:true,checks,assertions,engine:'postgres',production_cutover:false,original_data_used:false},null,2));console.log('Evidence: '+path.relative(root,work));
  }catch(error){const message=error instanceof Error?error.message:'Unknown failure';const diagnostic=message.replaceAll(password,'[REDACTED]').replaceAll(source,'[REDACTED]').replaceAll(url.toString(),'[REDACTED]').replace(/\b[a-f0-9]{48}\b/gi,'[REDACTED_TOKEN]');console.error('Isolated acceptance failure: '+diagnostic.slice(0,1600));fs.writeFileSync(path.join(work,'failure.json'),JSON.stringify({name:error instanceof Error?error.name:'Error',stack:error instanceof Error?String(error.stack??'').replaceAll(password,'[REDACTED]').replaceAll(source,'[REDACTED]').replaceAll(url.toString(),'[REDACTED]').replace(/\b[a-f0-9]{48,64}\b/gi,'[REDACTED_TOKEN]').slice(0,8000):undefined,message:message.replaceAll(password,'[REDACTED]').replaceAll(source,'[REDACTED]').replaceAll(url.toString(),'[REDACTED]'),checks},null,2));throw error;}finally{
   await stopAcceptanceProcess(child);

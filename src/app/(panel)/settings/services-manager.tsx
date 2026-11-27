@@ -111,8 +111,8 @@ export function ServicesManager({ canEdit }: { canEdit: boolean }) {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-4 py-3 sm:px-5 dark:border-zinc-800/70">
         <span className="chip">{toFaDigits(services.length)} خدمت در فهرست</span>
-        <div className="flex items-center gap-1.5">
-          <input className="input !py-1.5 !text-[13px] w-40" value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجو…" aria-label="جستجوی خدمت" />
+        <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
+          <input className="input min-w-0 !py-1.5 !text-[13px] sm:w-40" value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجو…" aria-label="جستجوی خدمت" />
           {canEdit && !open && (
             <button className="btn-primary btn-sm" onClick={() => { setForm({ ...EMPTY }); setOpen(true); }}>
               + خدمت جدید
@@ -122,9 +122,9 @@ export function ServicesManager({ canEdit }: { canEdit: boolean }) {
       </div>
 
       {open && (
-        <div className="mb-3 space-y-2 rounded-lg border border-brand-300 bg-brand-50/40 p-3 dark:border-brand-700 dark:bg-brand-500/5">
-          <div className="text-[13px] font-semibold">{form.id ? `ویرایش «${form.name}»` : "خدمت جدید"}</div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="m-4 space-y-2 rounded-lg border border-brand-300 bg-brand-50/40 p-3 dark:border-brand-700 dark:bg-brand-500/5">
+          <div className="wrap-anywhere text-[13px] font-semibold">{form.id ? `ویرایش «${form.name}»` : "خدمت جدید"}</div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
             <label className="block">
               <span className="label">نام خدمت *</span>
               <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
@@ -149,7 +149,7 @@ export function ServicesManager({ canEdit }: { canEdit: boolean }) {
               <span className="label">گارانتی (روز)</span>
               <input className="input num" dir="ltr" value={form.warranty_days} onChange={(e) => setForm({ ...form, warranty_days: e.target.value })} />
             </label>
-            <label className="block sm:col-span-2 lg:col-span-3">
+            <label className="block sm:col-span-2 xl:col-span-3">
               <span className="label">توضیح</span>
               <input className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="اختیاری" />
             </label>
@@ -162,26 +162,26 @@ export function ServicesManager({ canEdit }: { canEdit: boolean }) {
       )}
 
       {loading ? (
-        <p className="text-sm text-zinc-400">در حال بارگذاری…</p>
+        <p className="p-4 text-sm text-zinc-400">در حال بارگذاری…</p>
       ) : services.length === 0 ? (
         <EmptyState icon="clipboard" title="خدمتی ثبت نشده" body="با افزودن خدمت، هنگام ثبت قطعه و اجرت در پذیرش قابل انتخاب می‌شود." />
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3 p-4 sm:px-5">
           {grouped.map(([category, list]) => (
             <div key={category}>
               <div className="mb-1.5 text-xs font-semibold text-zinc-400">{category} · {toFaDigits(list.length)} خدمت</div>
               <div className="grid gap-2 sm:grid-cols-2">
                 {list.map((s) => (
-                  <div key={s.id} className="flex items-start justify-between gap-2 rounded-lg border border-zinc-200 px-3 py-2 dark:border-zinc-800">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{s.name}</div>
+                  <div key={s.id} className="flex min-w-0 flex-wrap items-start justify-between gap-2 rounded-lg border border-zinc-200 px-3 py-2 dark:border-zinc-800">
+                    <div className="min-w-0 grow basis-32 wrap-anywhere">
+                      <div className="text-sm font-medium">{s.name}</div>
                       <div className="mt-0.5 text-xs text-zinc-400">
                         {s.duration_min ? `${toFaDigits(s.duration_min)} دقیقه` : "بدون زمان تقریبی"}
                         {s.warranty_days ? ` · گارانتی ${toFaDigits(s.warranty_days)} روز` : ""}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="text-[13px] font-medium">{fmtMoney(s.price)}</span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="min-w-0 wrap-anywhere text-[13px] font-medium">{fmtMoney(s.price)}</span>
                       {canEdit && (
                         <>
                           <button className="btn-ghost btn-sm" onClick={() => startEdit(s)} aria-label={`ویرایش ${s.name}`}>

@@ -11,6 +11,7 @@ WorkingDirectory=/opt/repaid
 Environment=NODE_ENV=production
 EnvironmentFile=/etc/repaid/postgres-backup.env
 EnvironmentFile=/etc/repaid/postgres-restore.env
+Environment=REPAID_PG_BACKUP_POLICY=/etc/repaid/postgres-backup-policy.env
 ExecStart=/usr/bin/node /opt/repaid/.database-tools/linux-recovery.cjs rehearse --snapshot %i
 UMask=0077
 NoNewPrivileges=true

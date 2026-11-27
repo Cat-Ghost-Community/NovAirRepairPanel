@@ -9,6 +9,7 @@ import {deviceTypeLabel} from '@/lib/device-catalog';
 import { requirePageAccess } from "@/lib/page-access";
 
 import { notFound } from "next/navigation";
+import { HttpError } from '@/lib/http-error';
 import { cookies } from "next/headers";
 
 import { fmtMoney as formatMoney, fmtDate, toFaDigits } from "@/lib/format";
@@ -26,9 +27,16 @@ export const dynamic = "force-dynamic";
 /** قبض پذیرش گروهی — همه دستگاه‌های یک پذیرش گروهی از یک مشتری روی یک برگه */
 export default async function GroupReceiptPage({ params,searchParams }: { params: Promise<{ gid: string }>;searchParams:Promise<Record<string,string|undefined>> }) {
   const session = await requirePageAccess("/repairs/group-receipt/[gid]");
-  const deviceCatalog=await currentDeviceCatalog();
   const { gid } = await params;
-  const store=await cookies();const nativeData=await(async()=>{const {database,schema}=await readyApplicationPostgres(),branch=await postgresCookieBranch(database,schema,session,store.get('repaid_branch')?.value);return readPostgresRepairGroupReceipt(database,schema,store.get('repaid_session')?.value,branch,gid);})();
+  if(!/^[A-Za-z0-9_-]{1,80}$/.test(gid)) notFound();
+  const deviceCatalog=await currentDeviceCatalog();
+  const store=await cookies();
+  const {database,schema}=await readyApplicationPostgres();
+  const branch=await postgresCookieBranch(database,schema,session,store.get('repaid_branch')?.value);
+  const nativeData=await readPostgresRepairGroupReceipt(database,schema,store.get('repaid_session')?.value,branch,gid).catch(error=>{
+   if(error instanceof HttpError && [403,404].includes(error.status)) notFound();
+   throw error;
+  });
   const fmtMoney=(value:number|bigint|string|null|undefined)=>formatMoney(value,nativeData?.currencyUnit);
   const tickets = nativeData.tickets;
   if (tickets.length === 0) notFound();

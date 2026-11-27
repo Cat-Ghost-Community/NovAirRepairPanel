@@ -4,6 +4,7 @@ export type Session = {
     name: string;
     email: string;
     role: string;
+    roles?: readonly string[];
     branch_id: number | null;
     avatar_color: string;
   };

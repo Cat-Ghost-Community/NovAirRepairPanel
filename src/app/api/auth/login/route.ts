@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     const body = (await readRequestJson(req));
-    const token = await authenticate(body?.email, body?.password, req.cookies.get("repaid_session")?.value);
+    const token = await authenticate(body?.email, body?.password, req.cookies.get("repaid_session")?.value,body.code);
     const response = NextResponse.json({ ok: true });
     response.cookies.set(sessionCookie(token));
     response.headers.set("Cache-Control", "no-store");

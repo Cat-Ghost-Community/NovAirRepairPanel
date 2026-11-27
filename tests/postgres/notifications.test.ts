@@ -1,16 +1,20 @@
 import {before,after,it} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createECDH,randomBytes,randomUUID} from 'node:crypto';
 import {createPostgresDatabase} from '../../src/lib/db/postgres';
 import {applyPostgresMigrations,verifyPostgresMigrations} from '../../src/lib/db/pg-migrations';
 import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
 import {listPostgresNotifications,markPostgresNotifications} from '../../src/lib/db/pg-notifications';
 import {claimPostgresNotifications} from '../../src/lib/db/pg-notification-delivery';
+import {configureNotificationPush,notificationPushKeys} from '../../src/lib/db/pg-notification-push';
+import {PostgresTeam} from '../../src/lib/db/pg-team';
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database)throw Error('Disposable PostgreSQL runner required');
 const db=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),other=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),schema='repaid_integration_'+randomBytes(12).toString('hex'),t=(name:string)=>'"'+schema+'"."'+name+'"';
 const owner=randomBytes(24).toString('hex'),peer=randomBytes(24).toString('hex'),staff=randomBytes(24).toString('hex'),invalid=randomBytes(24).toString('hex'),status=(n:number)=>(error:unknown)=>(error as {status?:number}).status===n;
+const originalEncryptionKey=process.env.REPAID_ENCRYPTION_KEY;
 before(async()=>{
+ process.env.REPAID_ENCRYPTION_KEY=randomBytes(32).toString('hex');
  await applyPostgresMigrations(db,schema,{targetVersion:1});
  await db.query(`INSERT INTO ${t('branches')}(id,name,code) VALUES(1,'One','ONE'),(2,'Two','TWO')`);
  await db.query(`INSERT INTO ${t('users')}(id,name,email,password_hash,role,branch_id) VALUES(1,'Owner','owner@notification.invalid','not-used','owner',1),(2,'Peer','peer@notification.invalid','not-used','admin',2),(3,'Staff','staff@notification.invalid','not-used','technician',1)`);
@@ -26,7 +30,10 @@ before(async()=>{
  assert(retained.every(row=>row.chat_message_id===null),'Upgrade must not invent historical chat-message links');
  for(const [token,id]of [[owner,1],[peer,2],[staff,3],[invalid,4]] as const)await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(token),id,new Date(Date.now()+3600000).toISOString()]);
 });
-after(async()=>{try{await db.query('DROP SCHEMA "'+schema+'" CASCADE');}finally{await other.close();await db.close();}});
+after(async()=>{try{await db.query('DROP SCHEMA "'+schema+'" CASCADE');}finally{
+ await other.close();await db.close();
+ if(originalEncryptionKey===undefined)delete process.env.REPAID_ENCRYPTION_KEY;else process.env.REPAID_ENCRYPTION_KEY=originalEncryptionKey;
+}});
 it('paginates own notifications in a consistent scoped snapshot; manager sees no peer data',async()=>{
  const first=await listPostgresNotifications(db,schema,owner,null,1,2),second=await listPostgresNotifications(db,schema,owner,null,2,2);
  assert.deepEqual(first.notifications.map(row=>row.id),[103,102]);assert.equal(first.hasMore,true);assert.equal(first.unread,3);assert.deepEqual(second.notifications.map(row=>row.id),[101]);assert.equal(second.hasMore,false);
@@ -84,7 +91,8 @@ it('routes area events to permitted users, claims once across tabs and clears on
  await db.query(`INSERT INTO ${t('users')}(id,name,email,password_hash,role,branch_id)
    VALUES(5,'Reception','desk@notification.invalid','not-used','reception',1),(6,'Remote','remote@notification.invalid','not-used','reception',2)`);
  for(const [token,id] of [[reception,5],[foreign,6]] as const)await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(token),id,new Date(Date.now()+3600000).toISOString()]);
- assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1),[]);
+ const client=randomUUID(),parallelClient=randomUUID();
+ assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1,client),[]);
  const record=async(id:number)=> (await db.query(`INSERT INTO ${t('audit_logs')}(user_id,branch_id,action,entity,entity_id) VALUES(1,1,'create','appointment',$1) RETURNING id`,[id])).rows[0].id;
  const first=await record(11),second=await record(12);
  const items=(await listPostgresNotifications(db,schema,reception,1,1,30,'unread','appointments'));
@@ -93,9 +101,13 @@ it('routes area events to permitted users, claims once across tabs and clears on
  assert.deepEqual(items.sections,[{area:'appointments',unread:2,read:0}]);
  assert.equal((await listPostgresNotifications(db,schema,foreign,2)).unread,0);
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('notifications')} WHERE source_audit_id IN ($1,$2) AND user_id IN(1,3,6)`,[first,second])).rows[0].n,'0');
- const claims=await Promise.all([claimPostgresNotifications(db,schema,reception,1),claimPostgresNotifications(other,schema,reception,1)]);
+ const claims=await Promise.all([claimPostgresNotifications(db,schema,reception,1,client),claimPostgresNotifications(other,schema,reception,1,parallelClient)]);
  assert.deepEqual(claims.flat().map(row=>row.id).sort(),items.notifications.map(row=>row.id).sort());
- assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1),[]);
+ const winner=claims[0].length?client:parallelClient,loser=winner===client?parallelClient:client;
+ assert.equal((await claimPostgresNotifications(db,schema,reception,1,winner)).length,2);
+ assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1,loser,items.notifications.map(item=>item.id)),[]);
+ assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1,winner,items.notifications.map(item=>item.id)),[]);
+ assert.deepEqual(await claimPostgresNotifications(db,schema,reception,1,loser),[]);
  const id=items.notifications[0].id;
  await markPostgresNotifications(db,schema,reception,1,'notification-area-read',{action:'mark_read',id});
  assert.equal((await listPostgresNotifications(db,schema,reception,1,1,30,'read','appointments')).notifications[0].id,id);
@@ -106,6 +118,24 @@ it('routes area events to permitted users, claims once across tabs and clears on
  const denied=await record(13);
  assert.equal((await listPostgresNotifications(db,schema,reception,1)).unread,0);
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('notifications')} WHERE source_audit_id=$1 AND user_id=5`,[denied])).rows[0].n,'0');
+});
+it('routes an additional role notification once and respects current visibility after revocation',async()=>{
+ const team=new PostgresTeam(db,schema),token=randomBytes(24).toString('hex'),id=7;
+ await db.query(`INSERT INTO ${t('users')}(id,name,email,password_hash,role,branch_id)
+  VALUES($1,'Inventory technician','inventory.tech@notification.invalid','not-used','technician',1)`,[id]);
+ await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(token),id,new Date(Date.now()+3600000).toISOString()]);
+ const record=async()=> (await db.query(`INSERT INTO ${t('audit_logs')}(user_id,branch_id,action,entity,entity_id)
+  VALUES(1,1,'send','purchase_order',71) RETURNING id`)).rows[0].id;
+ const count=async(source:string)=> (await db.query(`SELECT count(*) n FROM ${t('notifications')} WHERE source_audit_id=$1 AND user_id=$2`,[source,id])).rows[0].n;
+ assert.equal(await count(await record()),'0');
+ await team.patch(owner,id,{roles:['technician','inventory'],expected_role_revision:0},'notice-grant-inventory-role');
+ const source=await record();
+ assert.equal(await count(source),'1');
+ assert.equal((await listPostgresNotifications(db,schema,token,1,1,30,'unread','purchase-orders')).notifications.length,1);
+ await team.patch(owner,id,{roles:['technician'],expected_role_revision:1},'notice-revoke-inventory-role');
+ assert.equal(await count(await record()),'0');
+ assert.equal(await count(source),'1');
+ assert.equal((await listPostgresNotifications(db,schema,token,1,1,30,'unread','purchase-orders')).notifications.length,0);
 });
 it('uses the scoped chronological index on a larger measured collection without forcing the planner',async()=>{
  await db.query(`INSERT INTO ${t('notifications')}(user_id,branch_id,title,body,link) SELECT CASE WHEN n%100=0 THEN 1 ELSE 2 END,CASE WHEN n%100=0 THEN 1 ELSE 2 END,'موجودی کم','Synthetic query-plan alert','/parts/1' FROM generate_series(1,10000) n`);
@@ -122,4 +152,28 @@ it('uses the scoped chronological index on a larger measured collection without 
  assert.equal(usesIndex(history),true);
  const page=await listPostgresNotifications(db,schema,owner,1,1,30);assert.equal(page.notifications.length,30);assert.equal(page.hasMore,true);assert.equal(page.notifications.every(row=>row.user_id===1&&row.branch_id===1),true);
 
+});
+it('delivers the first unread notice and keeps two browser subscriptions independently',async()=>{
+ const token=randomBytes(24).toString('hex'),otherToken=randomBytes(24).toString('hex'),session=postgresSessionDigest(token),client=randomUUID(),deviceUser=8;
+ await db.query(`INSERT INTO ${t('users')}(id,name,email,password_hash,role,branch_id) VALUES($1,'Push reviewer','push@notification.invalid','unused','admin',2)`,[deviceUser]);
+ for(const digest of [session,postgresSessionDigest(otherToken)])await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[digest,deviceUser,new Date(Date.now()+3600000).toISOString()]);
+ const keys=notificationPushKeys();
+ assert.deepEqual(keys,notificationPushKeys());
+ const browser=createECDH('prime256v1');
+ const subscription={endpoint:'https://fcm.googleapis.com/fcm/send/synthetic-test-subscription',keys:{p256dh:browser.generateKeys().toString('base64url'),auth:randomBytes(16).toString('base64url')}};
+ await assert.rejects(()=>configureNotificationPush(db,schema,token,{action:'subscribe',subscription:{...subscription,endpoint:'http://127.0.0.1:55433'}}),status(400));
+ const id=Number((await db.query(`INSERT INTO ${t('notifications')}(user_id,branch_id,title,link) VALUES($1,2,'موجودی کم','/parts/1') RETURNING id`,[deviceUser])).rows[0].id);
+ assert.deepEqual((await claimPostgresNotifications(db,schema,token,2,client)).map(row=>row.id),[id]);
+ assert.deepEqual(await configureNotificationPush(db,schema,token,{action:'subscribe',subscription}),{ok:true});
+ const second={...subscription,endpoint:subscription.endpoint+'-second'};
+ await configureNotificationPush(db,schema,otherToken,{action:'subscribe',subscription:second});
+ assert.equal((await db.query(`SELECT count(*) n FROM ${t('notification_push_subscriptions')} WHERE user_id=$1`,[deviceUser])).rows[0].n,'2');
+ assert.deepEqual(await configureNotificationPush(db,schema,peer,{action:'verify',client_id:client,ids:[id]}),{ids:[]});
+ assert.deepEqual(await configureNotificationPush(db,schema,token,{action:'verify',client_id:client,ids:[id]}),{ids:[id]});
+ assert.deepEqual(await configureNotificationPush(db,schema,token,{action:'shown',client_id:client,ids:[id]}),{ok:true});
+ assert.deepEqual(await claimPostgresNotifications(db,schema,token,2,client),[]);
+ await configureNotificationPush(db,schema,otherToken,{action:'unsubscribe',endpoint:second.endpoint});
+ assert.equal((await db.query(`SELECT count(*) n FROM ${t('notification_push_subscriptions')} WHERE user_id=$1`,[deviceUser])).rows[0].n,'1');
+ await db.query(`DELETE FROM ${t('sessions')} WHERE token=$1`,[session]);
+ assert.equal((await db.query(`SELECT 1 FROM ${t('notification_push_subscriptions')} WHERE user_id=$1`,[deviceUser])).rowCount,0);
 });

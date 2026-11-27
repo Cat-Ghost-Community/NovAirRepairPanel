@@ -20,6 +20,7 @@ import { BlacklistManager } from "./blacklist-manager";
 
 import { AccessFlagsSection } from "./access-flags";
 import { BranchManager } from "./branch-manager";
+import { AccountTotp } from "./account-totp";
 import { ServicesManager } from "./services-manager";
 import { ChatSettings } from "./chat-settings";
 
@@ -54,17 +55,17 @@ export default async function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
-      <div className="page-head">
+      <div className="page-head static">
         <div>
           <h1 className="page-title">تنظیمات</h1>
           <p className="page-sub">
             هر بخش را از فهرست کنار (در موبایل: نوار بالای صفحه) باز کنید — تغییرها بلافاصله در همهٔ اسناد و روندهای کار اعمال می‌شوند.
           </p>
         </div>
-        {!canEdit && <span className="badge-amber">دسترسی ویرایش تنظیمات برای شما فعال نیست — فقط مشاهده</span>}
+        {!canEdit && <span className="badge-amber max-w-full whitespace-normal">دسترسی ویرایش تنظیمات برای شما فعال نیست — فقط مشاهده</span>}
       </div>
 
-      <div className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="mt-4 grid grid-cols-1 gap-2.5 min-[375px]:grid-cols-2 md:grid-cols-3 2xl:grid-cols-6">
         <SettingsStat href="#biz" icon="settings" tone="brand" label="کسب‌وکار" value={values.business_name?.trim() || "تنظیم نشده"} />
         <SettingsStat href="#biz" icon="banknote" tone="emerald" label="واحد پول و مالیات" value={`${currencyFa} · ${toFaDigits(values.tax_rate || "0")}٪`} />
         <SettingsStat href="#branches" icon="landmark" tone="zinc" label="شعبهٔ فعال" value={toFaDigits(branchCount)} />
@@ -76,9 +77,13 @@ export default async function SettingsPage() {
       <SettingsShell
         items={SECTIONS}
         panes={Object.fromEntries([
-          <SettingsSection key="sms" id="sms" index={13} icon="chat" title="درگاه و ارسال خودکار پیامک" desc="اتصال sms.ir، کلید امن و ارسال خودکار صف پیامک.">{['owner','admin'].includes(session.user.role)?<SmsSettings canEdit={canEdit} keyConfigured={sms.keyConfigured} values={sms.values}/>:<p className="text-sm text-zinc-500">تنظیم درگاه سراسری توسط مالک یا مدیر سیستم انجام می‌شود.</p>}</SettingsSection>,
+          <SettingsSection key="sms" id="sms" index={13} icon="chat" title="درگاه و ارسال خودکار پیامک" desc="اتصال sms.ir، کلید امن و ارسال خودکار صف پیامک.">
+            <div className="px-4 py-4 sm:px-5">
+              {['owner','admin'].includes(session.user.role)?<SmsSettings canEdit={canEdit} keyConfigured={sms.keyConfigured} values={sms.values}/>:<p className="text-sm text-zinc-500">تنظیم درگاه سراسری توسط مالک یا مدیر سیستم انجام می‌شود.</p>}
+            </div>
+          </SettingsSection>,
           <SettingsSection key="print" id="print" index={12} icon="settings" title="چاپ و ظاهر اسناد" desc="سربرگ، کاغذ، حاشیه، قلم و متن پایانی فاکتور، رسید و برآورد.">
-            <fieldset disabled={!canEdit}><PrintSettingsForm key={JSON.stringify(printValues)} values={{...printValues}} name={values.business_name??''}/></fieldset>
+            <fieldset disabled={!canEdit} className="min-w-0"><PrintSettingsForm key={JSON.stringify(printValues)} values={{...printValues}} name={values.business_name??''}/></fieldset>
           </SettingsSection>,
           <SettingsSection
             key="biz"
@@ -100,7 +105,8 @@ export default async function SettingsPage() {
             title="شعبه‌ها"
             desc="پذیرش‌ها، انبار و گزارش‌ها به شعبه گره می‌خورند؛ کاربران هر شعبه فقط دادهٔ شعبهٔ خودشان را می‌بینند."
           >
-            <BranchManager canEdit={canEdit} />
+            <BranchManager canEdit={canEdit&&['owner','admin'].includes(session.user.role)} />
+            {['owner','admin'].includes(session.user.role)&&<details className="border-t border-zinc-200 dark:border-zinc-800"><summary className="cursor-pointer p-4 font-medium">امنیت حساب و تأیید دومرحله‌ای</summary><AccountTotp/></details>}
           </SettingsSection>,
 
           <SettingsSection key="repair-routing" id="repair-routing" index={3} icon="clipboard" title="مسیر پذیرش و ارجاع" desc="روش کار فعلی، ارجاع مدیریتی یا صف آزاد را برای هر شعبه انتخاب کنید.">

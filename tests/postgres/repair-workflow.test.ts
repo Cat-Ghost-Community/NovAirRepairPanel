@@ -5,11 +5,13 @@ import type {QueryResultRow} from 'pg';
 import {createPostgresDatabase,type PostgresDatabase} from '../../src/lib/db/postgres';
 import {applyPostgresMigrations,verifyPostgresMigrations} from '../../src/lib/db/pg-migrations';
 import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
-import {savePostgresWorkflow,postgresWorkflowSettings} from '../../src/lib/db/pg-repair-workflow';
+import {savePostgresWorkflow,postgresWorkflowSettings,postgresRepairAccess} from '../../src/lib/db/pg-repair-workflow';
 import {assignPostgresRepairs,claimPostgresRepair,postgresRepairQueues} from '../../src/lib/db/pg-repair-assignment';
 import {verifyPostgresRepairWorkflowGuards} from '../../src/lib/db/pg-repair-workflow-guards';
 import {createPostgresRepairIntake,verifyPostgresRepairIntakeGuards} from '../../src/lib/db/pg-repair-intake';
 import {verifyChatNotificationProducerGuards} from '../../src/lib/db/pg-chat-notifications';
+import {PostgresTeam} from '../../src/lib/db/pg-team';
+import {mutatePostgresRepairWork} from '../../src/lib/db/pg-repair-work';
 const url=process.env.REPAID_PG_TEST_URL??'',name=process.env.REPAID_PG_TEST_DATABASE??'';if(!/^repaid_test_[a-f0-9]{24}$/.test(name)||new URL(url).pathname!=='/'+name)throw Error('Disposable PostgreSQL workflow fixture required');
 const db=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),peer=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),schema='repaid_integration_'+randomBytes(12).toString('hex'),t=(n:string)=>'"'+schema+'"."'+n+'"',tokens=Array.from({length:8},()=>randomBytes(24).toString('hex')),owner=tokens[1],manager=tokens[3],reception=tokens[4],techOne=tokens[5],techTwo=tokens[6],foreign=tokens[7],status=(n:number)=>(e:unknown)=>(e as {status?:number}).status===n;
 let revision=1;
@@ -41,3 +43,29 @@ it('assignment failure after history/audit/notices rolls back all effects and pe
 it('settings acquires affected employee locks before workflow and fails busy promptly without partial grants',async()=>{const current=revision,input={branch_id:1,mode:'managed' as const,revision:current,supervisors:[4,5]};let unlock!:()=>void,entered!:()=>void;const held=new Promise<void>(resolve=>{entered=resolve;}),release=new Promise<void>(resolve=>{unlock=resolve;});const holder=peer.transaction(async()=>{await peer.query(`SELECT id FROM ${t('users')} WHERE id=5 FOR UPDATE`);entered();await release;});await held;const started=Date.now();try{await assert.rejects(()=>savePostgresWorkflow(db,schema,owner,input,'wf-settings-contention'),(error:unknown)=>(error as {code?:string}).code==='55P03');assert.ok(Date.now()-started<2000);assert.equal((await postgresWorkflowSettings(db,schema,owner,1)).revision,current);}finally{unlock();await holder;}const retry=await savePostgresWorkflow(db,schema,owner,input,'wf-settings-contention');revision=retry.revision;assert.deepEqual(retry.supervisors,[4,5]);});
 it('native guards reject source tampering, forged notifications and disabled deferred proof with safe restoration',async()=>{await assert.rejects(()=>db.query(`UPDATE ${t('repair_tickets')} SET status_id=2 WHERE id=100`));await assert.rejects(()=>db.query(`UPDATE ${t('repair_assignments')} SET reason='rewritten' WHERE ticket_id=100`));await assert.rejects(()=>db.query(`INSERT INTO ${t('notifications')}(user_id,title,body,link,branch_id) VALUES(5,'تغییر ارجاع دستگاه','forged','/repairs/100',1)`));await db.query(`ALTER TABLE ${t('repair_tickets')} DISABLE TRIGGER pg_repair_assignment_commit`);try{await assert.rejects(()=>verifyPostgresRepairWorkflowGuards(db,schema),/trigger missing or altered/);await assert.rejects(()=>verifyPostgresRepairIntakeGuards(db,schema),/trigger missing or altered/);}finally{await db.query(`ALTER TABLE ${t('repair_tickets')} ENABLE TRIGGER pg_repair_assignment_commit`);}await assert.rejects(()=>db.transaction(async()=>{await db.query(`CREATE OR REPLACE FUNCTION ${t('pg_repair_assignment_notification_router')}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $changed$ BEGIN RETURN NEW; END $changed$`);await assert.rejects(()=>verifyChatNotificationProducerGuards(db,schema),/function missing or altered/);throw Error('rollback workflow router rehearsal');}),/rollback workflow router rehearsal/);assert.equal((await verifyPostgresMigrations(db,schema)).verified,true);});
 it('M7-only schema retains original intake/chat verification and frozen functions before M8 dispatch',async()=>{const oldSchema='repaid_integration_'+randomBytes(12).toString('hex');try{await applyPostgresMigrations(db,oldSchema,{targetVersion:7});assert.equal((await verifyPostgresRepairIntakeGuards(db,oldSchema)).verified,true);assert.equal((await verifyChatNotificationProducerGuards(db,oldSchema)).verified,true);assert.equal((await db.query(`SELECT COUNT(*) n FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='pg_repair_assignment_update'`,[oldSchema])).rows[0].n,'0');}finally{await db.query('DROP SCHEMA "'+oldSchema+'" CASCADE');}});
+it('uses additional technician membership for the shared queue within the working branch',async()=>{
+ const team=new PostgresTeam(db,schema);
+ await team.patch(owner,1,{roles:['owner','technician'],expected_role_revision:0},'workflow-owner-technician');
+ await configure('shared');
+ const ticket=await intake('workflow-owner-claim-intake');
+ const queue=await postgresRepairQueues(db,schema,owner,null,'available');
+ assert.ok(queue.tickets?.some(row=>row.id===ticket.id));
+ await assert.rejects(()=>postgresRepairQueues(db,schema,owner,2,'available'),status(403));
+ const result=await claimPostgresRepair(db,schema,owner,null,{ticket_id:ticket.id,version:0,workflow_revision:revision},'workflow-owner-claim');
+ assert.equal(result.ok,true);
+ const assignment=(await db.query(`SELECT user_id,to_user_id,action FROM ${t('repair_assignments')} WHERE ticket_id=$1`,[ticket.id])).rows[0];
+ assert.deepEqual(assignment,{user_id:'1',to_user_id:'1',action:'claim'});
+});
+it('keeps accountant repair visibility while restricting technician work to assigned records',async()=>{
+ const account=(await db.query(`INSERT INTO ${t('users')}(name,email,password_hash,role,branch_id)
+  VALUES('Repair accountant','repair.accountant@workflow.invalid','unused','accountant',1) RETURNING id`)).rows[0];
+ const token=randomBytes(24).toString('hex');
+ await new PostgresTeam(db,schema).patch(owner,Number(account.id),{roles:['accountant','technician'],expected_role_revision:0},'workflow-accountant-technician');
+ await db.query(`INSERT INTO ${t('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(token),account.id,new Date(Date.now()+3600000).toISOString()]);
+ const ticket=await intake('workflow-accountant-intake');
+ assert.ok(await postgresRepairAccess(db,schema,token,1,ticket.id));
+ const diagnosis={expected_work_version:0,diagnosis:'Technician work must follow assignment'};
+ await assert.rejects(()=>mutatePostgresRepairWork(db,schema,token,1,ticket.id,'diagnosis',diagnosis,'workflow-foreign-diagnosis'),status(403));
+ await claimPostgresRepair(db,schema,token,1,{ticket_id:ticket.id,version:0,workflow_revision:revision},'workflow-accountant-claim');
+ assert.equal((await mutatePostgresRepairWork(db,schema,token,1,ticket.id,'diagnosis',diagnosis,'workflow-assigned-diagnosis')).ok,true);
+});
