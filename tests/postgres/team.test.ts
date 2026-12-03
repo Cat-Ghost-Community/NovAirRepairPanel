@@ -47,6 +47,13 @@ it('scopes staff reads and revokes current sessions when permissions change',asy
  await assert.rejects(()=>team.setPermissions(owner,{user_id:5,perms:[{perm:'settings.edit',effect:'allow'},{perm:'settings.edit',effect:'deny'}]},'team-duplicate-denied'),status(400));
  const body={user_id:6,perms:[{perm:'chat.view',effect:'deny'}]};await team.setPermissions(owner,body,'team-permissions-once');assert.equal(await loadPostgresIdentity(db,schema,foreign),null);assert.deepEqual(await team.setPermissions(owner,body,'team-permissions-once'),{done:true,count:1});assert.equal((await db.query(`SELECT count(*) n FROM ${q('user_permissions')} WHERE user_id=6`)).rows[0].n,'1');
 });
+it('keeps company-wide reassignment choices separate from the scoped staff list',async()=>{
+ const scoped=await team.page(owner,1,{status:'inactive'});
+ assert.deepEqual(scoped.branches.map(row=>row.id),[1]);
+ assert.deepEqual(scoped.assignableBranches.map(row=>row.id).sort(),[1,2]);
+ assert.equal(scoped.branchStaff.get(1),scoped.activeCount);
+ assert.deepEqual((await team.page(manager,1,{})).assignableBranches,[]);
+});
 it('revokes employment sessions and blocks unauthorized owner edits',async()=>{
  await assert.rejects(()=>team.patch(admin,1,{name:'Unauthorized owner change'},'team-edit-owner-denied'),status(403));await team.patch(owner,5,{branch_id:2,role:'repair_manager'},'team-employment-change');assert.equal(await loadPostgresIdentity(db,schema,technician),null);
  const row=(await db.query(`SELECT branch_id,role FROM ${q('users')} WHERE id=5`)).rows[0];assert.equal(row.branch_id,'2');assert.equal(row.role,'repair_manager');

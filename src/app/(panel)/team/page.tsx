@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 export default async function TeamPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requirePageAccess("/team");
   const sp=await searchParams;
-  const {session,status,users,branches,branchStaff,total,paging,activeCount,inactiveCount,canManageAccounts,canManagePermissions}=await loadTeam(await cookies(),sp);
+  const {session,status,users,branches,assignableBranches,branchStaff,total,paging,activeCount,inactiveCount,canManageAccounts,canManagePermissions}=await loadTeam(await cookies(),sp);
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6 space-y-5">
@@ -30,7 +30,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
           <h1 className="text-xl font-bold tracking-tight">کارکنان و نقش‌ها</h1>
           <p className="text-sm text-zinc-500 mt-0.5">{toFaDigits(activeCount)} کاربر فعال{inactiveCount > 0 ? <> · {toFaDigits(inactiveCount)} غیرفعال</> : null} در {toFaDigits(branches.length)} شعبه</p>
         </div>
-        {canManageAccounts && <AddUserButton canAssignOwner={session.user.role === 'owner'} branches={branches.map((b: any) => ({ id: b.id, name: b.name }))} />}
+        {canManageAccounts && <AddUserButton canAssignOwner={session.user.role === 'owner'} branches={assignableBranches} />}
       </div>
 
       <FilterForm action="/team">
@@ -71,7 +71,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
                 <td className="td hidden sm:table-cell">{u.open_repairs > 0 ? <span className="badge-amber">{toFaDigits(u.open_repairs)}</span> : "۰"}</td>
                 <td className="td hidden md:table-cell text-zinc-400">{fmtDate(u.created_at)}</td>
                 <td className="td">
-                  {canManageAccounts && (u.role !== 'owner' || session.user.role === 'owner') ? <UserActions canAssignOwner={session.user.role === 'owner'} user={{ id: u.id, name: u.name, roles: u.roles, role_revision: u.role_revision, branch_id: u.branch_id, is_active: u.is_active }} branches={branches.map((b: any) => ({ id: b.id, name: b.name }))} /> : "—"}
+                  {canManageAccounts && (u.role !== 'owner' || session.user.role === 'owner') ? <UserActions canAssignOwner={session.user.role === 'owner'} user={u} branches={assignableBranches} /> : "—"}
                 </td>
               </tr>
             ))}

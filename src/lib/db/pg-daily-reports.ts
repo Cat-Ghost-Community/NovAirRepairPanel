@@ -1,4 +1,5 @@
 import {HttpError} from '../http-error';
+import {resolvePaging} from '../pagination';
 import {hasPerm} from '../perms-shared';
 import {signatureValidationError} from '../signature-validation';
 import {autoSummary,type DailyReport,type DayActivity} from '../daily-report-shared';
@@ -10,6 +11,16 @@ import {safePostgresInteger,type PostgresDatabase} from './postgres';
 
 function number(value:unknown){return safePostgresInteger(value as string|number|bigint);}
 function nullableText(value:unknown){return value==null?null:String(value);}
+function reviewTickets(value:unknown){
+ let tickets:unknown;
+ try{tickets=JSON.parse(String(value??'[]'));}catch{return [];}
+ if(!Array.isArray(tickets))return [];
+ return tickets.flatMap((ticket:unknown)=>{
+  if(!ticket||typeof ticket!=='object')return [];
+  const {number,device,status}=ticket as Record<string,unknown>;
+  return typeof number==='string'&&typeof device==='string'&&typeof status==='string'?[{number,device,status}]:[];
+ });
+}
 export function presentDailyReport(row:Record<string,unknown>):DailyReport&{branch_id:number|null;reviewed_by:number|null;review_note:string;created_at:string}{return {id:pgId(row.id),user_id:pgId(row.user_id),report_date:String(row.report_date),summary:String(row.summary??''),achievements:String(row.achievements??''),blockers:String(row.blockers??''),tomorrow:String(row.tomorrow??''),mood:number(row.mood),worked_minutes:number(row.worked_minutes),ticket_count:number(row.ticket_count),tickets_json:String(row.tickets_json??'[]'),shift_start:String(row.shift_start??''),shift_end:String(row.shift_end??''),signature_data:nullableText(row.signature_data),status:String(row.status),submitted_at:nullableText(row.submitted_at),updated_at:String(row.updated_at),revision:number(row.revision??0),branch_id:row.branch_id==null?null:pgId(row.branch_id),reviewed_by:row.reviewed_by==null?null:pgId(row.reviewed_by),review_note:String(row.review_note??''),created_at:String(row.created_at)};}
 export function dailyReportContent(payload:unknown){
  const body=pgRecord(payload),date=pgDay(body.report_date),status=body.status??'draft',mood=Number(body.mood??3);if(!['draft','submitted'].includes(String(status))||!Number.isSafeInteger(mood)||mood<1||mood>5)throw new HttpError(400,'وضعیت و حال‌وهوای گزارش معتبر نیست.');
@@ -23,9 +34,24 @@ export class PostgresDailyReports{
  private q=(name:string)=>postgresRelation(this.schema,name);
  private read<T>(work:()=>Promise<T>){return this.db.isTransaction()?work():this.db.transaction(work,{isolation:'repeatable read',readOnly:true});}
  private async access(token:string|undefined,branch:number|null,target?:number){
-  const actor=await requirePostgresIdentity(this.db,this.schema,token,undefined,branch),id=target??actor.session.user.id;if(id!==actor.session.user.id&&!hasPerm(actor.permissions,'team.view'))throw new HttpError(403,'مشاهدهٔ گزارش همکار به مجوز مشاهدهٔ تیم نیاز دارد.');
+  const actor=await requirePostgresIdentity(this.db,this.schema,token,undefined,branch),id=target??actor.session.user.id;if(id!==actor.session.user.id&&!hasPerm(actor.permissions,'daily_reports.review'))throw new HttpError(403,'مجوز بررسی گزارش کارکنان لازم است.');
   const senior=['owner','admin'].includes(actor.session.user.role),user=(await this.db.query(`SELECT id,name,role,avatar_color,branch_id FROM ${this.q('users')} WHERE id=$1 AND ($2::bigint IS NULL OR branch_id=$2 OR $3::boolean AND role IN ('owner','admin'))`,[pgId(id),actor.branchId,senior])).rows[0];if(!user||!senior&&['owner','admin'].includes(String(user.role)))throw new HttpError(404,'کاربر در شعبهٔ مجاز یافت نشد.');return {...actor,targetId:id,user:{id,name:String(user.name),role:String(user.role),avatar_color:String(user.avatar_color??'')},privileged:['owner','admin','manager'].includes(actor.session.user.role)};
  }
+ async reviews(token:string|undefined,branch:number|null,query:Record<string,string|undefined>){return this.read(async()=>{
+  const actor=await requirePostgresIdentity(this.db,this.schema,token,'daily_reports.review',branch);
+  const search=pgText(query.q??'',100)??'',from=query.from?pgDay(query.from):null,to=query.to?pgDay(query.to):null;
+  if(from&&to&&from>to)throw new HttpError(400,'بازهٔ تاریخ معتبر نیست.');
+  const senior=['owner','admin'].includes(actor.session.user.role);
+  const args=[actor.branchId,senior,search,from,to];
+  const source=`FROM ${this.q('daily_reports')} r JOIN ${this.q('users')} u ON u.id=r.user_id LEFT JOIN ${this.q('branches')} b ON b.id=r.branch_id`;
+  const scope=`r.status='submitted' AND ($1::bigint IS NULL OR r.branch_id=$1) AND ($2::boolean OR u.role NOT IN ('owner','admin'))`;
+  const filter=`${scope} AND ($3='' OR strpos(lower(u.name),lower($3))>0 OR strpos(lower(COALESCE(b.name,'')),lower($3))>0) AND ($4::text IS NULL OR r.report_date>=$4) AND ($5::text IS NULL OR r.report_date<=$5)`;
+  const total=number((await this.db.query(`SELECT count(*) n ${source} WHERE ${filter}`,args)).rows[0].n),paging=resolvePaging({...query,perPage:undefined},total,20);
+  const rows=(await this.db.query(`SELECT r.id,r.report_date,r.worked_minutes,r.ticket_count,u.name employee,b.name branch ${source} WHERE ${filter} ORDER BY r.report_date DESC,r.id DESC LIMIT $6 OFFSET $7`,[...args,paging.perPage,paging.offset])).rows.map(row=>({id:pgId(row.id),date:String(row.report_date),minutes:number(row.worked_minutes),tickets:number(row.ticket_count),employee:String(row.employee),branch:nullableText(row.branch)}));
+  const selected=query.report?(await this.db.query(`SELECT r.*,u.name employee,b.name branch ${source} WHERE ${scope} AND r.id=$3`,[actor.branchId,senior,pgId(query.report)])).rows[0]:undefined;
+  if(query.report&&!selected)throw new HttpError(404,'گزارش در شعبهٔ مجاز یافت نشد.');
+  return {rows,paging,selected:selected?{report:{...presentDailyReport(selected),tickets:reviewTickets(selected.tickets_json)},employee:String(selected.employee),branch:nullableText(selected.branch)}:null};
+ });}
  async activity(token:string|undefined,branch:number|null,target:number,date:string):Promise<DayActivity>{
   pgDay(date);return this.read(async()=>{
    const actor=await this.access(token,branch,target),until=new Date(Date.parse(date)+86400000).toISOString().slice(0,10),args=[target,actor.branchId,date,until],bounded=(count:number,max:number)=>{if(count>max)throw new HttpError(409,'فعالیت این روز بیش از ظرفیت یک گزارش است؛ خروجی تفکیک‌شده لازم است.');};
@@ -46,11 +72,21 @@ export class PostgresDailyReports{
   });
  }
  async get(token:string|undefined,branch:number|null,sp:URLSearchParams){return this.read(async()=>{
-  const actor=await this.access(token,branch,sp.has('user_id')?pgId(sp.get('user_id')):undefined),args=[actor.targetId,actor.branchId],history=sp.get('history'),activity=sp.get('activity');
-  if(history){pgDay(history);const before=Number(sp.get('before_revision')??Number.MAX_SAFE_INTEGER);if(!Number.isSafeInteger(before)||before<0)throw new HttpError(400,'صفحهٔ سابقه معتبر نیست.');const report=(await this.db.query(`SELECT id FROM ${this.q('daily_reports')} WHERE user_id=$1 AND ($2::bigint IS NULL OR branch_id=$2) AND report_date=$3`,[...args,history])).rows[0];if(!report)throw new HttpError(404,'گزارش در شعبهٔ مجاز یافت نشد.');const versions=(await this.db.query(`SELECT revision,snapshot_json,reason,created_at FROM ${this.q('daily_report_versions')} WHERE report_id=$1 AND revision<$2 ORDER BY revision DESC LIMIT 6`,[report.id,before])).rows;return {versions:versions.slice(0,5).map(row=>({revision:number(row.revision),snapshot:JSON.parse(String(row.snapshot_json)) as Record<string,unknown>,reason:String(row.reason),created_at:String(row.created_at)})),next:versions.length>5?number(versions[4].revision):null};}
-  if(activity){pgDay(activity);const act=await this.activity(token,actor.branchId,actor.targetId,activity),row=(await this.db.query(`SELECT * FROM ${this.q('daily_reports')} WHERE user_id=$1 AND ($2::bigint IS NULL OR branch_id=$2) AND report_date=$3`,[...args,activity])).rows[0];return {report:row?presentDailyReport(row):null,activity:act,autoSummary:autoSummary(act)};}
-  const from=sp.get('from')??'',to=sp.get('to')??'',days=range(from,to),rows=(await this.db.query(`SELECT * FROM ${this.q('daily_reports')} WHERE user_id=$1 AND ($2::bigint IS NULL OR branch_id=$2) AND report_date BETWEEN $3 AND $4 ORDER BY report_date`,[...args,from,to])).rows.map(presentDailyReport),today=new Date().toISOString().slice(0,10),streakRows=(await this.db.query(`SELECT report_date FROM ${this.q('daily_reports')} WHERE user_id=$1 AND ($2::bigint IS NULL OR branch_id=$2) AND status='submitted' AND report_date BETWEEN $3 AND $4`,[...args,new Date(Date.parse(today)-119*86400000).toISOString().slice(0,10),today])).rows,submittedDates=new Set(streakRows.map(row=>String(row.report_date)));let streak=0;for(let day=0;day<120;day++){const date=new Date(Date.parse(today)-day*86400000).toISOString().slice(0,10);if(submittedDates.has(date))streak++;else if(day>0)break;}
-  const submitted=rows.filter(row=>row.status==='submitted'),totalMinutes=rows.reduce((sum,row)=>sum+BigInt(row.worked_minutes),BigInt(0));return {reports:rows,stats:{submitted:submitted.length,drafts:rows.length-submitted.length,streak,avgMood:submitted.length?submitted.reduce((sum,row)=>sum+row.mood,0)/submitted.length:0,totalMinutes:number(totalMinutes)},days,today,user:actor.user,canWrite:actor.targetId===actor.session.user.id,canReview:actor.targetId!==actor.session.user.id&&hasPerm(actor.permissions,'team.view')};
+  const target=sp.has('user_id')?pgId(sp.get('user_id')):undefined,history=sp.get('history'),activity=sp.get('activity');
+  if(history){
+   pgDay(history);
+   const actor=await requirePostgresIdentity(this.db,this.schema,token,undefined,branch),id=target??actor.session.user.id,own=id===actor.session.user.id,senior=['owner','admin'].includes(actor.session.user.role);
+   if(!own&&!hasPerm(actor.permissions,'daily_reports.review'))throw new HttpError(403,'مجوز بررسی گزارش کارکنان لازم است.');
+   const before=Number(sp.get('before_revision')??Number.MAX_SAFE_INTEGER);if(!Number.isSafeInteger(before)||before<0)throw new HttpError(400,'صفحهٔ سابقه معتبر نیست.');
+   const report=(await this.db.query(`SELECT r.id FROM ${this.q('daily_reports')} r JOIN ${this.q('users')} u ON u.id=r.user_id WHERE r.user_id=$1 AND ($2::bigint IS NULL OR r.branch_id=$2) AND r.report_date=$3 AND ($4::boolean OR r.status='submitted' AND ($5::boolean OR u.role NOT IN ('owner','admin')))`,[id,actor.branchId,history,own,senior])).rows[0];
+   if(!report)throw new HttpError(404,'گزارش در شعبهٔ مجاز یافت نشد.');
+   const versions=(await this.db.query(`SELECT revision,snapshot_json,reason,created_at FROM ${this.q('daily_report_versions')} WHERE report_id=$1 AND revision<$2 AND ($3::boolean OR snapshot_json::jsonb->>'status'='submitted') ORDER BY revision DESC LIMIT 6`,[report.id,before,own])).rows;
+   return {versions:versions.slice(0,5).map(row=>({revision:number(row.revision),snapshot:JSON.parse(String(row.snapshot_json)) as Record<string,unknown>,reason:String(row.reason),created_at:String(row.created_at)})),next:versions.length>5?number(versions[4].revision):null};
+  }
+  const actor=await this.access(token,branch,target),args=[actor.targetId,actor.branchId],own=actor.targetId===actor.session.user.id;
+  if(activity){pgDay(activity);const act=await this.activity(token,actor.branchId,actor.targetId,activity),row=(await this.db.query(`SELECT * FROM ${this.q('daily_reports')} WHERE user_id=$1 AND ($2::bigint IS NULL OR branch_id=$2) AND report_date=$3 AND ($4::boolean OR status='submitted')`,[...args,activity,own])).rows[0];return {report:row?presentDailyReport(row):null,activity:act,autoSummary:autoSummary(act)};}
+  const from=sp.get('from')??'',to=sp.get('to')??'',days=range(from,to),rows=(await this.db.query(`SELECT * FROM ${this.q('daily_reports')} WHERE user_id=$1 AND ($2::bigint IS NULL OR branch_id=$2) AND report_date BETWEEN $3 AND $4 AND ($5::boolean OR status='submitted') ORDER BY report_date`,[...args,from,to,own])).rows.map(presentDailyReport),today=new Date().toISOString().slice(0,10),streakRows=(await this.db.query(`SELECT report_date FROM ${this.q('daily_reports')} WHERE user_id=$1 AND ($2::bigint IS NULL OR branch_id=$2) AND status='submitted' AND report_date BETWEEN $3 AND $4`,[...args,new Date(Date.parse(today)-119*86400000).toISOString().slice(0,10),today])).rows,submittedDates=new Set(streakRows.map(row=>String(row.report_date)));let streak=0;for(let day=0;day<120;day++){const date=new Date(Date.parse(today)-day*86400000).toISOString().slice(0,10);if(submittedDates.has(date))streak++;else if(day>0)break;}
+  const submitted=rows.filter(row=>row.status==='submitted'),totalMinutes=rows.reduce((sum,row)=>sum+BigInt(row.worked_minutes),BigInt(0));return {reports:rows,stats:{submitted:submitted.length,drafts:rows.length-submitted.length,streak,avgMood:submitted.length?submitted.reduce((sum,row)=>sum+row.mood,0)/submitted.length:0,totalMinutes:number(totalMinutes)},days,today,user:actor.user,canWrite:own,canReview:!own};
  });}
  async save(token:string|undefined,branch:number|null,payload:unknown,key:string|null){
   const body=pgRecord(payload),fields=dailyReportContent(body),identity=await requirePostgresIdentity(this.db,this.schema,token,undefined,branch);if(body.user_id!=null&&pgId(body.user_id)!==identity.session.user.id)throw new HttpError(403,'گزارش و امضا فقط توسط نویسنده ثبت می‌شود.');const target=identity.branchId??identity.session.user.branch_id;if(!target)throw new HttpError(400,'برای ثبت گزارش، شعبه را انتخاب کنید.');

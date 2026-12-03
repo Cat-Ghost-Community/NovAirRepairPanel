@@ -27,8 +27,12 @@ export async function mutatePostgresBranch(db:PostgresDatabase,schema:string,tok
  if(fields.code)fields.code=String(fields.code).toUpperCase();
  else delete fields.code;
  const t=(name:string)=>postgresRelation(schema,name);
- const target=method==='PATCH'?pgId(body.id):branch??pgId((await db.query(`SELECT id FROM ${t('branches')} WHERE is_active=1 ORDER BY id LIMIT 1`)).rows[0]?.id);
- return postgresDurableOperation(db,schema,token??'',{permission:'settings.edit',branchId:target,scope:'business',operation:'branch.'+(method==='POST'?'create':'update'),key,payload},async scope=>{
+ const target=method==='PATCH'?pgId(body.id):null;
+ const activeBranch=branch??(await db.query(`SELECT id FROM ${t('branches')} WHERE is_active=1 ORDER BY id LIMIT 1`)).rows[0]?.id;
+ if(activeBranch==null)throw new HttpError(409,'برای مدیریت شعبه‌ها یک شعبهٔ فعال لازم است.');
+ return postgresDurableOperation(db,schema,token??'',{permission:'settings.edit',branchId:pgId(activeBranch),scope:'business',operation:'branch.'+(method==='POST'?'create':'update'),key,payload,authorizeReplay:async scope=>{
+  if(!['owner','admin'].includes(scope.session.user.role))throw new HttpError(403,'مدیریت شعبه‌ها فقط برای مدیر شرکت مجاز است.');
+ }},async scope=>{
   if(!['owner','admin'].includes(scope.session.user.role))throw new HttpError(403,'مدیریت شعبه‌ها فقط برای مدیر شرکت مجاز است.');
   await db.query('SELECT pg_advisory_xact_lock(hashtext($1),169013)',[schema]);
   if(method==='PATCH'&&!(await db.query(`SELECT id FROM ${t('branches')} WHERE id=$1 FOR UPDATE`,[target])).rowCount)throw new HttpError(404,'شعبه یافت نشد.');

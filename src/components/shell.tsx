@@ -10,6 +10,7 @@ import { Avatar, ThemeToggle, ThemeInitEffect } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { BranchSelect } from "@/components/select";
 import { hasPerm } from "@/lib/perms-shared";
+import {hasPageAccess} from '@/lib/page-permissions';
 import { ChangePasswordModal } from "@/app/(panel)/team/change-password";
 import * as Dialog from "@radix-ui/react-dialog";
 
@@ -40,10 +41,9 @@ const NAV: NavGroup[] = [
       { href: "/repairs/completed", label: "سفارش‌های تکمیل‌شده", icon: "check", perm: "repairs.view" },
       { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
       { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
-      { href: "/repairs/queue", label: "کارتابل من", icon: "timer", roles: ["technician", "repair_manager", "owner", "admin"] },
+      { href: "/repairs/queue", label: "کارتابل من", icon: "timer", perm: "repairs.view", roles: ["technician", "repair_manager", "owner", "admin"] },
       { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
       { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },
-      { href: "/appointments", label: "نوبت‌ها", icon: "calendar", perm: "appointments.view" },
       { href: "/complaints", label: "شکایت‌ها", icon: "clipboard", perm: "complaints.view" },
       { href: "/tariffs", label: "تعرفه تعمیرات", icon: "calculator", perm: "repairs.view" },
     ],
@@ -84,10 +84,11 @@ const NAV: NavGroup[] = [
     section: "سایر",
     items: [
       { href: "/warranty", label: "گارانتی", icon: "shield", perm: "warranty.view" },
-      { href: "/communication", label: "ارتباطات", icon: "chat", perm: "communication.send" },
+      { href: "/communication", label: "ارتباطات", icon: "chat", perm: "communication.view" },
       { href: "/outbox", label: "صف ارسال پیام", icon: "send", perm: "communication.send" },
       { href: "/report-builder", label: "گزارش‌ساز", icon: "calculator", perm: "reports.view" },
-      { href: "/daily-report", label: "گزارش پایان روز", icon: "notebook-pen" },
+      { href: "/daily-report", label: "گزارش پایان روز", icon: "notebook-pen", perm: "dashboard.view" },
+      { href: "/staff-reports", label: "گزارش‌های کارکنان", icon: "clipboard", perm: "daily_reports.review" },
       { href: "/calendar", label: "تقویم سررسید", icon: "calendar-days", perm: "finance.view" },
       { href: "/reports", label: "گزارش‌ها", icon: "bar-chart", perm: "reports.view" },
       { href: "/reports/iran", label: "گزارش‌های مالی", icon: "trending-up", perm: "reports.view" },
@@ -178,7 +179,7 @@ export function Shell({
     const roleOk = (i: NavItem) => !i.roles || hasAccountRole(user, ...i.roles);
     return NAV.map((g) => ({
       ...g,
-      items: g.items.filter((i) => roleOk(i) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
+      items: g.items.filter((i) => roleOk(i) && hasPageAccess(perms, i.href) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
     })).filter((g) => g.items.length > 0);
   }, [perms, navQuery, user]);
 

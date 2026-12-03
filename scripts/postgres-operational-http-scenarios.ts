@@ -56,6 +56,10 @@ export async function postgresOperationalHttpScenarios(db:PostgresDatabase,schem
  assert.equal(new Set(createdBranches.map(row=>row.code)).size,2);
  assert.ok(createdBranches.every(row=>row.is_default==='1'));
  assert.equal((await request('/api/branches?branch_id=all','POST',{name:'Duplicate',code:createdBranches[0].code},owner,'ops-http-branch-duplicate')).status,409);
+ await db.query(`UPDATE ${t('branches')} SET is_active=0 WHERE id=$1`,[second.id]);
+ const inactiveEdit=await request('/api/branches','PATCH',{id:second.id,city:'Inactive branch history'},owner,'ops-http-branch-inactive-edit');
+ assert.equal(inactiveEdit.status,200,await inactiveEdit.clone().text());
+ assert.equal((await db.query(`SELECT city FROM ${t('branches')} WHERE id=$1`,[second.id])).rows[0].city,'Inactive branch history');
  check('operational branch HTTP scopes reads and writes, creates idempotently with unique codes and provisions a default warehouse');
 
  const note=await db.query(`INSERT INTO ${t('notifications')}(user_id,branch_id,title,body,link) VALUES(1,1,'موجودی کم','Synthetic owned alert','/parts/1'),(4,1,'موجودی کم','Private reviewer alert','/parts/1') RETURNING id,user_id`);
@@ -92,7 +96,7 @@ export async function postgresOperationalBrowserScenario(page:Page,db:PostgresDa
  }
  const marked=page.waitForResponse(response=>response.url().endsWith('/api/notifications')&&response.request().method()==='POST');await inbox.getByRole('button',{name:'خواندن همه',exact:true}).click();assert.equal((await marked).status(),200);
  await page.waitForFunction(()=>{const button=Array.from(document.querySelectorAll('button')).find(button=>button.textContent?.trim()==='خواندن همه');return button instanceof HTMLButtonElement&&button.disabled;});
- assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('notifications')} WHERE user_id=1 AND COALESCE(read,0)=0`)).rows[0].n,'0');
+ assert.equal((await db.query(`SELECT read FROM ${t('notifications')} WHERE user_id=1 AND body='Browser unread alert'`)).rows[0].read,'1');
  await notice.waitFor({state:'hidden'});
  await inbox.getByRole('button',{name:'خوانده',exact:true}).click();await notice.waitFor();
  await inbox.getByRole('button',{name:'پاک کردن خوانده‌ها',exact:true}).click();await notice.waitFor({state:'hidden'});

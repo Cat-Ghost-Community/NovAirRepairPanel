@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import type {Page} from 'playwright-core';
 import type {PostgresDatabase} from '../src/lib/db/postgres';
 import {postgresRelation} from '../src/lib/db/postgres-auth';
 type Request=(route:string,method?:string,body?:unknown,cookie?:string,key?:string)=>Promise<Response>;
@@ -29,14 +28,4 @@ export async function postgresAppointmentsHttpAcceptance(context:{db:PostgresDat
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('pg_appointment_history')} WHERE appointment_id=$1`,[convertible.id])).rows[0].n,'2');
  check('appointments HTTP conversion reuses real native intake atomically, retains original source and creates one scoped ticket across concurrent retries');
  return {appointmentId:Number(saved.id),convertedAppointmentId:Number(convertible.id),ticketId:Number(ticket.id)};
-}
-export async function postgresAppointmentsBrowserAcceptance(context:{page:Page;db:PostgresDatabase;schema:string;origin:string;customerId:number;check:(message:string)=>void}){
- const {page,db,schema,origin,customerId,check}=context,t=(n:string)=>postgresRelation(schema,n);
- await page.goto(origin+'/appointments');await page.getByRole('heading',{name:'نوبت‌ها',exact:true}).waitFor();
- for(const width of [320,375,768,1440])for(const dark of [false,true]){await page.setViewportSize({width,height:width<768?812:1000});await page.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'Appointments overflow '+width);}
- await page.getByRole('button',{name:'+ ثبت نوبت جدید',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.waitFor();await dialog.locator('select').first().selectOption(String(customerId),{force:true});await dialog.locator('input[type="datetime-local"]').fill('2026-12-19T13:45');await dialog.locator('textarea').fill('نوبت واقعی از مرورگر');
- const sent=page.waitForResponse(r=>r.url().endsWith('/api/appointments')&&r.request().method()==='POST');await dialog.getByRole('button',{name:'ثبت نوبت',exact:true}).click();const response=await sent;assert.equal(response.status(),200,await response.text());assert.ok(response.request().headers()['idempotency-key']);const saved=await response.json();
- await page.getByText('نوبت واقعی از مرورگر',{exact:true}).waitFor();const card=page.locator('.card').filter({hasText:'نوبت واقعی از مرورگر'});const confirmed=page.waitForResponse(r=>r.url().endsWith('/api/appointments/'+saved.id)&&r.request().method()==='PATCH');await card.getByRole('button',{name:'تأیید نوبت',exact:true}).click();assert.equal((await confirmed).status(),200);
- const row=(await db.query(`SELECT status,preferred_at,customer_id FROM ${t('appointments')} WHERE id=$1`,[saved.id])).rows[0];assert.equal(row.status,'confirmed');assert.equal(row.preferred_at,'2026-12-19T13:45');assert.equal(row.customer_id,String(customerId));
- check('real original appointments Persian UI renders 320/375/768/1440 in both themes, creates with durable nonce and confirms persisted versioned state');
 }

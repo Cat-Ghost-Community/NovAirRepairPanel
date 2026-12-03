@@ -101,6 +101,7 @@ export const PERM_CATALOG: Array<{ group: string; perms: Array<{ key: string; la
       { key: "reports.view", label: "مشاهده گزارش‌ها" },
       { key: "dashboard.view", label: "مشاهده داشبورد" },
       { key: "team.view", label: "مشاهده کارکنان" },
+      { key: "daily_reports.review", label: "بررسی گزارش‌های کارکنان" },
       { key: "team.manage", label: "مدیریت کارکنان و دسترسی‌ها" },
       { key: "settings.edit", label: "تغییر تنظیمات سیستم" },
     ],

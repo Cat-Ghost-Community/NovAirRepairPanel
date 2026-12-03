@@ -63,9 +63,11 @@ export class PostgresTeam{
    const total=safePostgresInteger((await this.db.query(`SELECT count(*) n FROM ${this.q('users')} u WHERE ${filter}`,values)).rows[0].n),paging=resolvePaging(sp,total);
    const users=(await this.db.query(`SELECT u.id,u.name,u.email,u.role,u.additional_roles,u.role_revision,u.branch_id,u.phone,u.is_active,u.avatar_color,u.created_at,b.name branch_name,(SELECT count(*) FROM ${this.q('repair_tickets')} t JOIN ${this.q('repair_statuses')} s ON s.id=t.status_id WHERE u.id IN (t.technician_id,t.technician2_id) AND s.is_open=1 AND ($1::bigint IS NULL OR t.branch_id=$1)) open_repairs FROM ${this.q('users')} u LEFT JOIN ${this.q('branches')} b ON b.id=u.branch_id WHERE ${filter} ORDER BY u.name,u.id LIMIT $3 OFFSET $4`,[...values,paging.perPage,paging.offset])).rows.map(userRow);
    const branches=(await this.db.query(`SELECT id,name,code,address,city,phone FROM ${this.q('branches')} WHERE ($1::bigint IS NULL OR id=$1) ORDER BY name,id`,[scope.branchId])).rows.map(row=>({...row,id:safePostgresInteger(row.id)})) as {id:number;name:string;code:string;address:string|null;city:string|null;phone:string|null}[];
-   const branchStaff=new Map((await this.db.query(`SELECT u.branch_id,count(*) n FROM ${this.q('users')} u WHERE ${filter} GROUP BY u.branch_id`,values)).rows.map(row=>[Number(row.branch_id),safePostgresInteger(row.n)]));
+   const branchStaff=new Map((await this.db.query(`SELECT u.branch_id,count(*) n FROM ${this.q('users')} u WHERE ($1::bigint IS NULL OR u.branch_id=$1) AND u.is_active=1 GROUP BY u.branch_id`,[scope.branchId])).rows.map(row=>[Number(row.branch_id),safePostgresInteger(row.n)]));
+   const canManageAccounts=['owner','admin'].includes(scope.session.user.role)&&hasPerm(scope.permissions,'settings.edit');
+   const assignableBranches=canManageAccounts?(await this.db.query(`SELECT id,name FROM ${this.q('branches')} WHERE is_active=1 ORDER BY name,id`)).rows.map(row=>({id:safePostgresInteger(row.id),name:String(row.name)})):[];
    const counts=(await this.db.query(`SELECT count(*) FILTER(WHERE is_active=1) active,count(*) FILTER(WHERE is_active=0) inactive FROM ${this.q('users')} WHERE ($1::bigint IS NULL OR branch_id=$1)`,[scope.branchId])).rows[0];
-   return {session:scope.session,status,users,branches,branchStaff,total,paging,activeCount:safePostgresInteger(counts.active),inactiveCount:safePostgresInteger(counts.inactive),canManageAccounts:['owner','admin'].includes(scope.session.user.role)&&hasPerm(scope.permissions,'settings.edit'),canManagePermissions:['owner','admin'].includes(scope.session.user.role)&&hasPerm(scope.permissions,'team.manage')};
+   return {session:scope.session,status,users,branches,assignableBranches,branchStaff,total,paging,activeCount:safePostgresInteger(counts.active),inactiveCount:safePostgresInteger(counts.inactive),canManageAccounts,canManagePermissions:['owner','admin'].includes(scope.session.user.role)&&hasPerm(scope.permissions,'team.manage')};
   },{isolation:'repeatable read',readOnly:true});
  }
  private async command<T>(token:string|undefined,permission:string,operation:string,payload:unknown,key:string|null,work:(scope:Awaited<ReturnType<typeof requirePostgresIdentity>>)=>Promise<T>){
@@ -101,12 +103,14 @@ export class PostgresTeam{
    if(fields.role!==undefined&&fields.additional_roles===undefined&&prior.length>1&&fields.role!==current.role)throw new HttpError(409,'برای تغییر نقش این کاربر، فهرست کامل نقش‌ها را بفرستید.');
    const role=String(fields.role??current.role),roles=postgresRowRoles(role,fields.additional_roles??current.additional_roles);
    const branch=Object.hasOwn(fields,'branch_id')?fields.branch_id:current.branch_id,active=Number(fields.is_active??current.is_active);
-   permittedOwner(scope.session.user.role,current.role);permittedOwner(scope.session.user.role,role);await this.branch(branch,roles);
+   permittedOwner(scope.session.user.role,current.role);permittedOwner(scope.session.user.role,role);
    if(current.role==='owner'&&(role!=='owner'||active!==1)&&!(await this.db.query(`SELECT 1 FROM ${this.q('users')} WHERE role='owner' AND is_active=1 AND id<>$1 LIMIT 1`,[id])).rowCount)throw new HttpError(409,'حداقل یک مالک فعال باید باقی بماند.');
    const rolesChanged=JSON.stringify(prior)!==JSON.stringify(roles);
    const wasWorker=hasAccountRole({role:current.role,roles:prior},'technician','repair_manager');
    const remainsWorker=hasAccountRole({role,roles},'technician','repair_manager');
    const movedBranch=String(branch)!==String(current.branch_id);
+   const activeChanged=active!==Number(current.is_active);
+   if(movedBranch||rolesChanged||active===1&&activeChanged)await this.branch(branch,roles);
    const changesWorkingPlacement=movedBranch||active!==1&&Number(current.is_active)===1;
    const losesRepairs=wasWorker&&(!remainsWorker||changesWorkingPlacement);
    const losesAppointments=prior.includes('technician')&&(!roles.includes('technician')||changesWorkingPlacement);
@@ -116,7 +120,7 @@ export class PostgresTeam{
       UNION ALL SELECT 1 FROM ${this.q('appointments')} WHERE $3::boolean AND technician_id=$1 AND status IN ('requested','confirmed') LIMIT 1`,[id,losesRepairs,losesAppointments])).rowCount;
     if(pending)throw new HttpError(409,'پیش از تغییر نقش تعمیرات یا شعبه، تعمیرها و نوبت‌های باز را به کاربر دیگری واگذار کنید.');
    }
-   const updates={...fields,...(rolesChanged||movedBranch?{role_revision:safePostgresInteger(current.role_revision)+1}:{}),...(passwordHash?{password_hash:passwordHash}:{})},keys=Object.keys(updates);
+   const updates={...fields,...(rolesChanged||movedBranch||activeChanged?{role_revision:safePostgresInteger(current.role_revision)+1}:{}),...(passwordHash?{password_hash:passwordHash}:{})},keys=Object.keys(updates);
    await this.db.query(`UPDATE ${this.q('users')} SET ${keys.map((name,index)=>name+'=$'+(index+1)).join(',')} WHERE id=$${keys.length+1}`,[...Object.values(updates),id]);
    if(passwordHash||role!==current.role||active!==Number(current.is_active)||movedBranch)await this.db.query(`DELETE FROM ${this.q('sessions')} WHERE user_id=$1`,[id]);
    await postgresFinancialAudit(this.db,this.schema,{session:scope.session,branchId:branch==null?null:safePostgresInteger(branch)},'update','user',id,{fields:keys.map(name=>name==='password_hash'?'password':name),...(rolesChanged?{previous_roles:prior,roles}:{})});return {ok:true};

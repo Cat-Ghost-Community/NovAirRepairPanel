@@ -16,7 +16,7 @@ import { cookies } from "next/headers";
 import { BRANCH_COOKIE } from "@/lib/branch";
 import { StatusBadge, PriorityBadge, Avatar, EmptyState } from "@/components/ui";
 import { Icon } from "@/components/icon";
-import { fmtDate, timeAgo, faNum } from "@/lib/format";
+import { fmtDate, faNum } from "@/lib/format";
 import { statusFa } from "@/lib/repair";
 import { sourceFa } from "@/lib/status-fa";
 import { Pagination } from "@/components/pagination";
@@ -102,11 +102,12 @@ return (
                   <th className="th">شماره</th>
                   <th className="th">مشتری</th>
                   <th className="th">دستگاه</th>
+                  <th className="th">ایراد اعلام‌شده</th>
                   <th className="th">روش دریافت</th>
                   <th className="th">وضعیت</th>
                   <th className="th">{completed?"شعبه":"اولویت"}</th>
                   <th className="th">تعمیرکار</th>
-                  <th className="th">{completed?"تحویل":"ثبت"}</th>
+                  <th className="th">{completed?"تحویل":"تاریخ ثبت"}</th>
                   <th className="th">{completed?"تحویل‌دهنده":"موعد"}</th>
                 </tr>
               </thead>
@@ -119,13 +120,13 @@ return (
                       <td className="td">
                         <Link href={`/repairs/${t.id}`} className="font-mono text-[13px] font-semibold text-brand-600 hover:underline">{t.number}</Link>
                         {completed&&!postgresIntegration()&&<div><Link href={`/repairs/${t.id}/receipt`} className="text-xs text-brand-600 hover:underline">رسید پذیرش</Link></div>}
-                        <div className="max-w-[200px] truncate text-xs text-zinc-400">{t.problem}</div>
                         {t.group_receipt_id && (
                           (<span className="text-xs text-zinc-400" title="چاپ قبض گروهی در انتظار یکپارچه‌سازی است.">قبض گروهی</span>)
                         )}
                       </td>
-                      <td className="td whitespace-nowrap">{customerDisplayName(t)}{completed&&<div dir="ltr" className="text-xs text-zinc-500">{t.mobile}</div>}</td>
+                      <td className="td whitespace-nowrap"><CustomerContact name={customerDisplayName(t)} mobile={t.mobile}/></td>
                       <td className="td whitespace-nowrap">{[t.brand,t.model].filter(Boolean).join(" ")||"دستگاه"}<div className="text-xs text-zinc-400">{deviceTypeLabel(deviceCatalog,t.type)}{completed&&(t.serial||t.imei)&&<span dir="ltr" className="block font-mono">{t.serial||t.imei}</span>}</div></td>
+                      <td className="td"><p className="min-w-28 max-w-56 wrap-anywhere text-xs text-zinc-500">{t.problem||"—"}</p></td>
                       <td className="td whitespace-nowrap">
                         <span className={`${sm.cls} inline-flex items-center gap-1`}>{sm.icon && <Icon name={sm.icon} size={13} className="opacity-70" />}{sm.label}</span>
                       </td>
@@ -134,7 +135,7 @@ return (
                       <td className="td">
                         {t.tech_name ? <span className="inline-flex items-center gap-1.5"><Avatar name={t.tech_name} color={t.avatar_color} size={22} />{t.tech_name}</span> : <span className="text-zinc-400">—</span>}
                       </td>
-                      <td className="td whitespace-nowrap text-zinc-500 text-[13px]">{completed?(t.delivered_at?fmtDate(t.delivered_at):"زمان تحویل ثبت نشده"):timeAgo(t.created_at)}</td>
+                      <td className="td whitespace-nowrap text-zinc-500 text-[13px]">{completed?(t.delivered_at?fmtDate(t.delivered_at):"زمان تحویل ثبت نشده"):fmtDate(t.created_at)}</td>
                       <td className="td whitespace-nowrap">
                         {completed?(t.delivered_by_name??"ثبت نشده"):t.estimated_completion ? <span className={overdue ? "text-red-600 font-medium" : ""}>{fmtDate(t.estimated_completion)}</span> : "—"}
                       </td>
@@ -157,8 +158,12 @@ return (
                   <span className="font-mono text-[13px] font-semibold text-brand-600">{t.number}</span>
                   <StatusBadge name={t.status_name} color={t.status_color} />
                 </div>
-                <div className="text-sm font-medium">{[t.brand,t.model].filter(Boolean).join(" ")||"دستگاه"}</div>
-                <div className="text-xs text-zinc-500">{customerDisplayName(t)} · {completed?(t.delivered_at?fmtDate(t.delivered_at):"زمان تحویل ثبت نشده"):timeAgo(t.created_at)}</div>
+                <div className="text-sm"><CustomerContact name={customerDisplayName(t)} mobile={t.mobile}/></div>
+                <dl className="mt-2 grid grid-cols-2 gap-3 text-xs">
+                  <div className="min-w-0"><dt className="text-zinc-500">دستگاه</dt><dd className="mt-0.5 wrap-anywhere font-medium">{[t.brand,t.model].filter(Boolean).join(" ")||"—"}</dd></div>
+                  <div className="min-w-0"><dt className="text-zinc-500">ایراد اعلام‌شده</dt><dd className="mt-0.5 wrap-anywhere">{t.problem||"—"}</dd></div>
+                </dl>
+                <div className="mt-2 text-xs text-zinc-500">{completed?(t.delivered_at?fmtDate(t.delivered_at):"زمان تحویل ثبت نشده"):<><span>تاریخ ثبت </span><bdi>{fmtDate(t.created_at)}</bdi></>}</div>
                 {completed&&<p className="mt-1 text-xs text-zinc-500">تحویل‌دهنده: {t.delivered_by_name??"ثبت نشده"}{(t.serial||t.imei)&&<span dir="ltr" className="ms-2 inline-block break-all font-mono">{t.serial||t.imei}</span>}</p>}
                 <div className="mt-1.5 flex items-center gap-2 flex-wrap">
                   {completed?<span className="chip">{t.branch_name}</span>:<PriorityBadge p={t.priority} />}
@@ -176,4 +181,11 @@ return (
       )}
     </div>
   );
+}
+
+function CustomerContact({name,mobile}:{name:string;mobile?:string|null}) {
+  return <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+    <span className="wrap-anywhere">{name}</span>
+    {mobile&&<bdi dir="ltr" className="whitespace-nowrap text-xs text-zinc-500">{mobile}</bdi>}
+  </span>;
 }

@@ -6,9 +6,8 @@ import {PanelShell} from '@/components/panel-shell';
 import { type Session } from '@/lib/auth';
 import { BRANCH_COOKIE, canSwitchBranch } from '@/lib/branch';
 
-import {pagePermission} from '@/lib/page-permissions';
+import {hasPageAccess} from '@/lib/page-permissions';
 import {postgresShellState} from '@/lib/db/pg-shell';
-import {hasPerm} from '@/lib/perms-shared';
 
 export default async function PanelLayout({children}:{children:ReactNode}){
  const cookieStore=await cookies(),pathname=(await headers()).get('x-repaid-path')??'/';
@@ -19,7 +18,7 @@ export default async function PanelLayout({children}:{children:ReactNode}){
   ({session,branches,scope}=state);perms=state.permissions;
   currencyUnit=state.currencyUnit;
   if(!session)redirect('/login');
-  if(!hasPerm(perms,pagePermission(pathname)))notFound();
+  if(!hasPageAccess(perms,pathname))notFound();
  }
  return <PanelShell currencyUnit={currencyUnit} user={session.user} branches={branches} perms={perms} activeBranchId={scope?.branchId??null} canSwitchBranch={canSwitchBranch(session.user.role)}>{children}</PanelShell>;
 }

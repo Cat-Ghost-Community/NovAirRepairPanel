@@ -3,6 +3,25 @@ import assert from 'node:assert/strict';
 import {NextRequest} from 'next/server';
 import {postgresIntegration,postgresIntegrationRoute} from '../src/lib/db/pg-integration-config';
 import {readRequestJson} from '../src/lib/request-json';
+import {ROLE_PERMISSIONS} from '../src/lib/auth-roles';
+import {hasPageAccess} from '../src/lib/page-permissions';
+it('matches page permissions to the finance, staff review and intake boundaries',()=>{
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.accountant,'/calendar'),true);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/calendar'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.repair_manager,'/payroll'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.manager,'/payroll'),true);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.manager,'/staff-reports'),true);
+ assert.equal(hasPageAccess([...ROLE_PERMISSIONS.manager,'!daily_reports.review'],'/staff-reports'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.repair_manager,'/staff-reports'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/repairs/new'),true);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/repairs/new'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.inventory,'/labels'),true);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.inventory,'/reports/iran'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.accountant,'/reports/iran'),true);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/outbox'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/outbox'),true);
+ assert.equal(postgresIntegrationRoute('/appointments'),false);
+});
 it('admits native staff administration and financial pages with exact supported methods',()=>{
  for(const path of ['/team','/bank','/checks','/expenses','/expenses/new','/payments','/payments/new','/suppliers/new']){for(const method of ['GET','HEAD'])assert.equal(postgresIntegrationRoute(path,method),true);for(const method of ['POST','PATCH','DELETE'])assert.equal(postgresIntegrationRoute(path,method),false);}
  assert.equal(postgresIntegrationRoute('/api/users','POST'),true);assert.equal(postgresIntegrationRoute('/api/users/1','PATCH'),true);assert.equal(postgresIntegrationRoute('/api/users/0','PATCH'),false);assert.equal(postgresIntegrationRoute('/api/team/permissions','PUT'),true);assert.equal(postgresIntegrationRoute('/api/team/permissions','DELETE'),false);
@@ -21,7 +40,7 @@ it('requires native configuration in both runtime boundaries',()=>{assert.throws
 it('rejects production/shared databases, remote hosts and mismatched namespaces in the integration gate',()=>{for(const changed of [{REPAID_PG_URL:'postgresql://test:private@127.0.0.1/production'},{REPAID_PG_URL:'postgresql://test:private@example.invalid/repaid_phase01_'+suffix},{REPAID_PG_SCHEMA:'repaid'},{REPAID_PG_SCHEMA:'repaid_integration_'+'b'.repeat(24)},{APP_ORIGIN:'https://customer.example.com'}])assert.throws(()=>postgresIntegration({...configuration,...changed}),/isolated|Isolated/);});
 it('does not disclose credentials from invalid integration URL errors',()=>{const secret='not-a-valid-url-private-password';assert.throws(()=>postgresIntegration({...configuration,REPAID_PG_URL:secret}),error=>error instanceof Error&&!error.message.includes(secret));});
 it('exposes native appointment/complaint workflows and repair intake/read without enabling unfinished financial mutations',()=>{
- for(const route of ['/appointments','/complaints','/repairs','/repairs/12','/api/appointments','/api/complaints','/api/repairs'])assert.equal(postgresIntegrationRoute(route),true,route);
+ for(const route of ['/staff-reports','/complaints','/repairs','/repairs/12','/api/appointments','/api/complaints','/api/repairs'])assert.equal(postgresIntegrationRoute(route),true,route);
  for(const route of ['/api/appointments','/api/complaints','/api/repairs','/api/appointments/12/convert'])assert.equal(postgresIntegrationRoute(route,'POST'),true,route);
  for(const route of ['/api/appointments/12','/api/complaints/12'])assert.equal(postgresIntegrationRoute(route,'PATCH'),true,route);
  for(const route of ['/api/repairs/12/parts','/api/repairs/12/cancel','/repairs/new'])assert.equal(postgresIntegrationRoute(route,'POST'),false,route);

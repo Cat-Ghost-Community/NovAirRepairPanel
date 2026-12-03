@@ -9,6 +9,7 @@ import {DEFAULT_WORKSPACE} from '../../src/lib/workspace-shared';
 import {verifyPostgresWorkspaceGuards} from '../../src/lib/db/pg-workspace-guards';
 import {createPostgresInvoice,createPostgresCustomerReceipt} from '../../src/lib/db/pg-customer-finance';
 import {PostgresAppointments} from '../../src/lib/db/pg-appointments';
+import {createPostgresRepairIntake} from '../../src/lib/db/pg-repair-intake';
 
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database)throw Error('Disposable native workspace database required');
@@ -21,8 +22,8 @@ before(async()=>{
  await db.query(`INSERT INTO ${q('branches')}(id,name,code) VALUES(1,'Workspace one','S1'),(2,'Workspace two','S2')`);
  await db.query(`INSERT INTO ${q('users')}(id,name,email,password_hash,role,branch_id) VALUES(1,'Owner','owner@workspace.invalid','unused','owner',1),(2,'Manager','manager@workspace.invalid','unused','manager',1),(3,'Technician','technician@workspace.invalid','unused','technician',1),(4,'Foreign','foreign@workspace.invalid','unused','technician',2)`);
  await db.query(`INSERT INTO ${q('customers')}(id,last_name,branch_id) VALUES(1,'One',1),(2,'Two',2)`);
- await db.query(`INSERT INTO ${q('devices')}(id,customer_id,type,model,branch_id) VALUES(1,1,'mobile','Workspace device',1),(2,2,'mobile','Foreign device',2)`);
- await db.query(`INSERT INTO ${q('repair_statuses')}(id,name,category) VALUES(1,'New Intake','open')`);
+ await db.query(`INSERT INTO ${q('devices')}(id,customer_id,type,model,branch_id) VALUES(1,1,'mobile','Workspace device',1),(2,2,'mobile','Foreign device',2),(3,1,'mobile','Workspace page device',1)`);
+ await db.query(`INSERT INTO ${q('repair_statuses')}(id,name,category) VALUES(1,'New','open')`);
  await db.query(`INSERT INTO ${q('repair_tickets')}(id,number,branch_id,customer_id,device_id,status_id,technician_id,estimated_completion) VALUES(1,'WS1',1,1,1,1,3,'Historical invalid date'),(2,'WS2',2,2,2,1,4,NULL),(3,'WS3',1,1,1,1,NULL,NULL)`);
  await db.query(`INSERT INTO ${q('notifications')}(user_id,title,body,branch_id) VALUES(3,'Own notice','Visible',1),(3,'Other branch','Hidden',2),(4,'Other account','Hidden',2)`);
  await applyPostgresMigrations(db,schema,{targetVersion:13});
@@ -43,7 +44,7 @@ it('shows only assigned branch work and current-account notifications without fi
  const management=await postgresWorkspaceData(db,schema,manager,1);assert(management.repairs.some(r=>r.id===3));assert(!management.repairs.some(r=>r.id===2));
  assert.equal((await postgresWorkspaceData(db,schema,owner,null)).user.role,'owner');
 });
-it('counts genuine outstanding invoices and appointments in the authorized branch only',async()=>{
+it('counts branch invoices and omits retained appointment records from the workspace',async()=>{
  const first=await createPostgresInvoice(db,schema,owner,1,{type:'sale',customer_id:1,items:[{kind:'other',name:'Workspace documented service',qty:1,unit_price:1000}],confirm:true},'workspace-real-invoice-one');
  const second=await createPostgresInvoice(db,schema,owner,2,{type:'sale',customer_id:2,items:[{kind:'other',name:'Other branch documented service',qty:1,unit_price:500}],confirm:true},'workspace-real-invoice-two');
  await createPostgresCustomerReceipt(db,schema,owner,1,{invoice_id:first.id,amount:200,method:'cash'},'workspace-partial-payment');
@@ -51,10 +52,17 @@ it('counts genuine outstanding invoices and appointments in the authorized branc
  await createPostgresInvoice(db,schema,owner,1,{type:'sale',customer_id:1,items:[{kind:'other',name:'Draft excluded from obligations',qty:1,unit_price:1500}],confirm:false},'workspace-draft-invoice');
  const appointments=new PostgresAppointments(db,schema),preferred_at=new Date(Date.now()+86400000).toISOString().slice(0,16);
  await appointments.create(owner,1,{customer_id:1,preferred_at},'workspace-appointment-one');await appointments.create(owner,2,{customer_id:2,preferred_at},'workspace-appointment-two');
- const one=await postgresWorkspaceData(db,schema,manager,1);assert.equal(one.invoiceCount,1);assert.deepEqual(one.invoices.map(i=>i.id),[first.id]);assert.equal(one.appointmentCount,1);
- const two=await postgresWorkspaceData(db,schema,owner,2);assert.equal(two.invoiceCount,0);assert.equal(two.appointmentCount,1);
- const all=await postgresWorkspaceData(db,schema,owner,null);assert.equal(all.invoiceCount,1);assert.equal(all.appointmentCount,2);
+ const one=await postgresWorkspaceData(db,schema,manager,1);assert.equal(one.invoiceCount,1);assert.deepEqual(one.invoices.map(i=>i.id),[first.id]);assert(!one.links.some(link=>link.href==='/appointments'));
+ const two=await postgresWorkspaceData(db,schema,owner,2);assert.equal(two.invoiceCount,0);
+ const all=await postgresWorkspaceData(db,schema,owner,null);assert.equal(all.invoiceCount,1);assert(!Object.hasOwn(all,'appointments'));
  assert.equal((await postgresWorkspaceData(db,schema,technician,1)).invoiceCount,0);
+});
+it('returns exactly five repairs per full page and clamps a stale page',async()=>{
+ const cases=[];
+ for(let i=0;i<6;i++)cases.push(await createPostgresRepairIntake(db,schema,owner,1,{customer_id:1,device_id:3,problem:'Fixture for pagination'},'workspace-pagination-'+i));
+ const first=await postgresWorkspaceData(db,schema,manager,1,{q:'Workspace page'}),last=await postgresWorkspaceData(db,schema,manager,1,{q:'Workspace page',page:'999'});
+ assert.equal(first.repairs.length,5);assert.equal(first.repairTotal,6);assert.equal(last.page,2);assert.equal(last.pages,2);assert.equal(last.repairs.length,1);
+ assert.deepEqual(new Set([...first.repairs,...last.repairs].map(row=>row.id)),new Set(cases.map(row=>row.id)));
 });
 it('keeps personal tasks private even from the owner and replays duplicate commands once',async()=>{
  const payload={action:'create_task',title:'پیگیری شخصی',due_date:'2027-01-01',priority:'urgent'};

@@ -119,7 +119,7 @@ export function AddUserButton({ branches,canAssignOwner }: { branches: Branch[];
 }
 
 /** ویرایش کاربر — نقش/شعبه/فعال‌سازی/ریست رمز */
-export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name:string;roles:string[];role_revision:number;branch_id:number|null;is_active:number};branches:Branch[];canAssignOwner:boolean}) {
+export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name:string;phone:string|null;roles:string[];role_revision:number;branch_id:number|null;branch_name:string|null;is_active:number};branches:Branch[];canAssignOwner:boolean}) {
   const toast = useToast();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -128,6 +128,7 @@ export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name
   const [revision,setRevision]=useState(user.role_revision);
   const [branchId, setBranchId] = useState(String(user.branch_id ?? ""));
   const [newPw, setNewPw] = useState("");
+  const [name,setName]=useState(user.name),[phone,setPhone]=useState(user.phone??'');
   const operation=useRef<{payload:string;key:string}|null>(null);
 
   const patch = async (body: Record<string, unknown>, msg: string) => {
@@ -155,9 +156,13 @@ export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name
 
   return (
     <>
-      <button className="btn-ghost btn-sm" onClick={()=>{setRoles(user.roles);setRevision(user.role_revision);setBranchId(String(user.branch_id??''));setNewPw('');operation.current=null;setOpen(true);}} title="ویرایش"><Pencil size={13} /></button>
+      <button className="btn-ghost btn-sm" onClick={()=>{setRoles(user.roles);setRevision(user.role_revision);setBranchId(String(user.branch_id??''));setName(user.name);setPhone(user.phone??'');setNewPw('');operation.current=null;setOpen(true);}} title="ویرایش"><Pencil size={13} /></button>
       <Modal open={open} onClose={() => setOpen(false)} title={`ویرایش «${user.name}»`}>
         <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label><span className="label">نام کارمند</span><input className="input" value={name} onChange={event=>setName(event.target.value)} maxLength={180} disabled={busy}/></label>
+            <label><span className="label">شماره موبایل</span><input className="input" value={phone} onChange={event=>setPhone(event.target.value)} type="tel" dir="ltr" disabled={busy}/></label>
+          </div>
           <RolePicker roles={roles} onChange={setRoles} canAssignOwner={canAssignOwner} disabled={busy}/>
           <div>
             <div>
@@ -165,6 +170,7 @@ export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name
               <SearchableSelect className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
                 <option value="">{needsBranch(roles) ? "انتخاب شعبه" : "بدون شعبهٔ کاری"}</option>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                {user.branch_id!=null&&!branches.some(b=>b.id===user.branch_id)&&<option value={user.branch_id} disabled>{user.branch_name??'شعبهٔ قبلی'} (غیرفعال)</option>}
               </SearchableSelect>
             </div>
           </div>
@@ -172,13 +178,13 @@ export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name
             <label className="label">ریست گذرواژه (خالی = بدون تغییر)</label>
             <input className="input" type="password" autoComplete="new-password" dir="ltr" value={newPw} onChange={(e) => setNewPw(e.target.value)} placeholder="گذرواژه جدید…" />
           </div>
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
             <button className="btn-secondary btn-sm" onClick={() => setOpen(false)}>انصراف</button>
             <button
               className="btn-primary btn-sm"
-              disabled={busy||!roles.length||(!branchId&&needsBranch(roles))}
+              disabled={busy||!name.trim()||!roles.length||(!branchId&&needsBranch(roles)&&user.branch_id!==null)}
               onClick={() => {
-                const body: Record<string, unknown> = {roles,expected_role_revision:revision,branch_id:branchId||null};
+                const body: Record<string, unknown> = {name,phone,roles,expected_role_revision:revision,branch_id:branchId||null};
                 if (newPw) body.password = newPw;
                 patch(body, "کاربر به‌روزرسانی شد");
               }}
@@ -186,9 +192,9 @@ export function UserActions({user,branches,canAssignOwner}:{user:{id:number;name
               ذخیره
             </button>
             {user.is_active ? (
-              <button className="btn-ghost btn-sm text-red-600" disabled={busy} onClick={() => patch({ is_active: 0 }, `«${user.name}» غیرفعال شد`)}>غیرفعال‌سازی</button>
+              <button className="btn-ghost btn-sm text-red-600" disabled={busy} onClick={() => patch({ is_active: 0, expected_role_revision:revision }, `«${user.name}» غیرفعال شد`)}>غیرفعال‌سازی</button>
             ) : (
-              <button className="btn-ghost btn-sm text-emerald-600" disabled={busy} onClick={() => patch({ is_active: 1 }, `«${user.name}» فعال شد`)}>فعال‌سازی</button>
+              <button className="btn-ghost btn-sm text-emerald-600" disabled={busy} onClick={() => patch({ is_active: 1, expected_role_revision:revision }, `«${user.name}» فعال شد`)}>فعال‌سازی</button>
             )}
           </div>
         </div>

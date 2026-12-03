@@ -10,6 +10,7 @@ import {postgresNotificationVisibility} from './pg-notification-delivery';
 import {pgDay,pgId,pgRecord} from './pg-customer-finance';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
 
+const REPAIRS_PER_PAGE=5;
 const integerFields=new Set(['id','technician_id','technician2_id','manager_id','approver_id','version','done']);
 function rowNumbers(row:Record<string,unknown>){return Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value!=null&&integerFields.has(key)?safePostgresInteger(value as string):key==='qty'?Number(value):value]));}
 
@@ -18,8 +19,8 @@ export async function postgresWorkspaceData(db:PostgresDatabase,schema:string,to
   const scope=await requirePostgresIdentity(db,schema,token,'dashboard.view',branch),uid=scope.session.user.id,q=(name:string)=>postgresRelation(schema,name),can=(permission:string)=>hasPerm(scope.permissions,permission);
   const saved=(await db.query(`SELECT settings,version FROM ${q('workspace_preferences')} WHERE user_id=$1`,[uid])).rows[0];
   let preferences=DEFAULT_WORKSPACE;try{if(saved)preferences=workspacePreferences(JSON.parse(String(saved.settings)));}catch{throw new HttpError(409,'تنظیمات کارتابل نیازمند بازنشانی معتبر است.');}
-  const page=Number(query.page??1),search=(query.q??'').trim(),stage=query.stage??'',view=query.view??'actionable';
-  if(!Number.isSafeInteger(page)||page<1||page>100000||search.length>100||search.includes('\0')||stage&&!Object.hasOwn(MANAGED_STAGES,stage)||!['actionable','following'].includes(view))throw new HttpError(400,'فیلتر کارتابل معتبر نیست.');
+  const requestedPage=Number(query.page??1),search=(query.q??'').trim(),stage=query.stage??'',view=query.view??'actionable';
+  if(!Number.isSafeInteger(requestedPage)||requestedPage<1||requestedPage>100000||search.length>100||search.includes('\0')||stage&&!Object.hasOwn(MANAGED_STAGES,stage)||!['actionable','following'].includes(view))throw new HttpError(400,'فیلتر کارتابل معتبر نیست.');
   const from=`FROM ${q('repair_tickets')} t JOIN ${q('repair_statuses')} s ON s.id=t.status_id JOIN ${q('customers')} c ON c.id=t.customer_id JOIN ${q('devices')} d ON d.id=t.device_id LEFT JOIN ${q('managed_repair_cases')} m ON m.ticket_id=t.id`;
   const technician=view==='following'?'(t.technician_id=$2 OR t.technician2_id=$2)':"((t.technician_id=$2 OR t.technician2_id=$2) AND (m.stage IS NULL OR m.stage IN ('diagnosis','repair')))";
   const managerStage=view==='following'?'m.manager_id=$2':`(m.stage IN ('general','manager_review','approved_queue') AND (m.manager_id IS NULL OR m.manager_id=$2 OR NOT EXISTS(SELECT 1 FROM ${q('users')} old WHERE old.id=m.manager_id AND old.is_active=1 AND old.branch_id=t.branch_id)))`;
@@ -27,18 +28,20 @@ export async function postgresWorkspaceData(db:PostgresDatabase,schema:string,to
   const controller=`($3::boolean AND ($4 IN ('owner','admin') OR t.branch_id=$5 AND ($4 IN ('manager','repair_manager') OR EXISTS(SELECT 1 FROM ${q('repair_workflow_supervisors')} supervisor WHERE supervisor.user_id=$2 AND supervisor.branch_id=t.branch_id))))`;
   const where=`($1::bigint IS NULL OR t.branch_id=$1) AND s.category!='closed' AND (${technician} OR ${approver} OR (${controller} AND (${managerStage} OR m.stage IS NULL AND t.technician_id IS NULL)) OR ($6::boolean AND (m.stage='reception' OR m.stage IS NULL AND s.name='Ready for Pickup'))) AND ($7='' OR m.stage=$7) AND ($8='' OR t.number ILIKE '%'||$8||'%' OR c.last_name ILIKE '%'||$8||'%' OR COALESCE(d.model,'') ILIKE '%'||$8||'%')`;
   const values=[scope.branchId,uid,can('repairs.assign'),scope.session.user.role,scope.session.user.branch_id,can('repairs.deliver'),stage,search];
-  let repairs:WorkspaceModel['repairs']=[],repairTotal=0;
+  let repairs:WorkspaceModel['repairs']=[],repairTotal=0,pages=1,page=1;
   if(can('repairs.view')){
    repairTotal=safePostgresInteger((await db.query(`SELECT COUNT(*) n ${from} WHERE ${where}`,values)).rows[0].n);
+   pages=Math.max(1,Math.ceil(repairTotal/REPAIRS_PER_PAGE));
+   page=Math.min(requestedPage,pages);
    const order=preferences.sort==='oldest'?'t.created_at,t.id':preferences.sort==='recent'?'t.id DESC':"CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,CASE WHEN pg_input_is_valid(t.estimated_completion,'timestamp with time zone') THEN CASE WHEN t.estimated_completion::timestamptz<clock_timestamp() THEN 0 ELSE 1 END ELSE 1 END,t.created_at,t.id";
-   repairs=(await db.query(`SELECT t.id,t.number,t.priority,t.estimated_completion,t.created_at,t.technician_id,t.technician2_id,m.stage,m.version,m.manager_id,m.approver_id,s.name status,c.first_name,c.last_name,c.salutation,d.model,d.brand,b.name branch_name ${from} JOIN ${q('branches')} b ON b.id=t.branch_id WHERE ${where} ORDER BY ${order} LIMIT 20 OFFSET $9`,[...values,(page-1)*20])).rows.map(rowNumbers) as WorkspaceModel['repairs'];
+   repairs=(await db.query(`SELECT t.id,t.number,t.priority,t.estimated_completion,t.created_at,t.technician_id,t.technician2_id,m.stage,m.version,m.manager_id,m.approver_id,s.name status,c.first_name,c.last_name,c.salutation,d.model,d.brand,b.name branch_name ${from} JOIN ${q('branches')} b ON b.id=t.branch_id WHERE ${where} ORDER BY ${order} LIMIT $9 OFFSET $10`,[...values,REPAIRS_PER_PAGE,(page-1)*REPAIRS_PER_PAGE])).rows.map(rowNumbers) as WorkspaceModel['repairs'];
   }
   const visibility=postgresNotificationVisibility(schema,'$1','$2','n',scope.permissions,scope.session.user.role==='technician'),noticeValues=[uid,scope.branchId];
   const notificationCount=safePostgresInteger((await db.query(`SELECT COUNT(*) n FROM ${q('notifications')} n WHERE ${visibility} AND COALESCE(n.read,0)=0`,noticeValues)).rows[0].n);
   const notifications=(await db.query(`SELECT n.id,n.title,n.body,n.link,n.created_at FROM ${q('notifications')} n WHERE ${visibility} AND COALESCE(n.read,0)=0 ORDER BY n.id DESC LIMIT 15`,noticeValues)).rows.map(rowNumbers) as WorkspaceModel['notifications'];
   const tasks=(await db.query(`SELECT id,title,due_date,priority,done,version FROM ${q('workspace_tasks')} WHERE user_id=$1 ORDER BY done,CASE priority WHEN 'urgent' THEN 0 ELSE 1 END,COALESCE(due_date,'9999-12-31'),id DESC LIMIT 100`,[uid])).rows.map(rowNumbers) as WorkspaceModel['tasks'];
   const taskCount=safePostgresInteger((await db.query(`SELECT COUNT(*) n FROM ${q('workspace_tasks')} WHERE user_id=$1 AND done=0`,[uid])).rows[0].n);
-  let invoices:WorkspaceModel['invoices']=[],invoiceCount=0,stock:WorkspaceModel['stock']=[],stockCount=0,purchases:WorkspaceModel['purchases']=[],purchaseCount=0,appointments:WorkspaceModel['appointments']=[],appointmentCount=0;
+  let invoices:WorkspaceModel['invoices']=[],invoiceCount=0,stock:WorkspaceModel['stock']=[],stockCount=0,purchases:WorkspaceModel['purchases']=[],purchaseCount=0;
   if(can('invoices.view')){
    const filter="status NOT IN ('draft','cancelled') AND total>paid AND COALESCE(type,'repair')!='purchase' AND ($1::bigint IS NULL OR branch_id=$1)";
    invoiceCount=safePostgresInteger((await db.query(`SELECT COUNT(*) n FROM ${q('effective_invoices')} WHERE ${filter}`,[scope.branchId])).rows[0].n);
@@ -54,13 +57,8 @@ export async function postgresWorkspaceData(db:PostgresDatabase,schema:string,to
    purchaseCount=safePostgresInteger((await db.query(`SELECT COUNT(*) n FROM ${q('purchase_orders')} WHERE ${filter}`,[scope.branchId])).rows[0].n);
    purchases=(await db.query(`SELECT id,number,expected_date,status FROM ${q('purchase_orders')} WHERE ${filter} ORDER BY COALESCE(expected_date,'9999-12-31'),id LIMIT 15`,[scope.branchId])).rows.map(rowNumbers) as WorkspaceModel['purchases'];
   }
-  if(can('appointments.view')){
-   const filter="status IN ('requested','confirmed') AND ($1::bigint IS NULL OR branch_id=$1)";
-   appointmentCount=safePostgresInteger((await db.query(`SELECT COUNT(*) n FROM ${q('appointments')} WHERE ${filter}`,[scope.branchId])).rows[0].n);
-   appointments=(await db.query(`SELECT id,preferred_at,status FROM ${q('appointments')} WHERE ${filter} ORDER BY preferred_at,id LIMIT 15`,[scope.branchId])).rows.map(rowNumbers) as WorkspaceModel['appointments'];
-  }
   const links=WORKSPACE_LINKS.filter(link=>can(link.perm));
-  return {user:{name:scope.session.user.name,role:scope.session.user.role,roles:accountRoles(scope.session.user)},preferences,preferenceVersion:saved?safePostgresInteger(saved.version):0,links,pinned:preferences.pins.flatMap(pin=>links.filter(link=>link.id===pin)),repairs,repairTotal,page,pages:Math.max(1,Math.ceil(repairTotal/20)),tasks,taskCount,notifications,notificationCount,invoices,invoiceCount,stock,stockCount,purchases,purchaseCount,appointments,appointmentCount,access:{repairs:can('repairs.view'),finance:can('invoices.view'),inventory:can('inventory.view')||can('purchasing.view'),appointments:can('appointments.view')}};
+  return {user:{name:scope.session.user.name,role:scope.session.user.role,roles:accountRoles(scope.session.user)},preferences,preferenceVersion:saved?safePostgresInteger(saved.version):0,links,pinned:preferences.pins.flatMap(pin=>links.filter(link=>link.id===pin)),repairs,repairTotal,page,pages,tasks,taskCount,notifications,notificationCount,invoices,invoiceCount,stock,stockCount,purchases,purchaseCount,access:{repairs:can('repairs.view'),finance:can('invoices.view'),inventory:can('inventory.view')||can('purchasing.view')}};
  },{isolation:'repeatable read'});
 }
 

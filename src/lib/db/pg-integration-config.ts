@@ -56,7 +56,7 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(path==='/api/messages/send')return method==='POST';
  if(path==='/api/messages/dispatch')return ['GET','HEAD','PATCH'].includes(method);
  if(path==='/api/sms/account')return ['GET','HEAD'].includes(method);
- if(path==='/daily-report')return ['GET','HEAD'].includes(method);
+ if(['/daily-report','/staff-reports'].includes(path))return ['GET','HEAD'].includes(method);
  if(path==='/api/daily-reports')return ['GET','HEAD','POST'].includes(method);
  if(/^\/customers\/[1-9][0-9]*\/statement$/.test(path))return ['GET','HEAD'].includes(method);
  if(path==='/serials')return ['GET','HEAD'].includes(method);
@@ -116,7 +116,7 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(['/api/devices','/api/suppliers'].includes(path))return ['GET','HEAD','POST'].includes(method);
  if(path==='/api/notifications')return ['GET','HEAD','POST'].includes(method);
  if(path==='/api/branches')return ['GET','HEAD','POST','PATCH'].includes(method);
- if(['/appointments','/complaints'].includes(path))return ['GET','HEAD'].includes(method);
+ if(path==='/complaints')return ['GET','HEAD'].includes(method);
  if(['/api/appointments','/api/complaints'].includes(path))return ['GET','HEAD','POST'].includes(method);
  if(/^\/api\/(?:appointments|complaints)\/[1-9][0-9]*$/.test(path))return method==='PATCH';
  if(/^\/api\/appointments\/[1-9][0-9]*\/convert$/.test(path))return method==='POST';

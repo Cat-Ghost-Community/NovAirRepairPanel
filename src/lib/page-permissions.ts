@@ -1,3 +1,5 @@
+import {hasPerm} from './perms-shared';
+
 /** Route authorization is enforced by the server layout, separately from navigation visibility. */
 export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
   workspace:'dashboard.view',dashboard:'dashboard.view',
@@ -9,12 +11,22 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
   installments: "finance.view", checks: "finance.view", bank: "finance.view", payroll: "finance.view",
   reports: "reports.view", "report-builder": "reports.view", team: "team.view",
   settings: "settings.view", audit: "audit.view", tariffs: "repairs.view",
-  appointments: "appointments.view", calendar: "appointments.view", warranty: "warranty.view",
+  calendar: "finance.view", warranty: "warranty.view",
   complaints: "complaints.view", communication: "communication.view", outbox: "communication.view",
-  chat: "chat.view", labels: "repairs.view", "daily-report": "dashboard.view",
+  chat: "chat.view", labels: "inventory.view", "daily-report": "dashboard.view", "staff-reports": "daily_reports.review",
+};
+
+const PAGE_PERMISSIONS: Readonly<Record<string, string>> = {
+  '/repairs/new': 'repairs.create', '/repairs/quick': 'repairs.create', '/repairs/bulk': 'repairs.create',
+  '/repairs/assignment': 'repairs.assign',
 };
 
 export function pagePermission(pathname: string): string {
   if (pathname === "/") return "dashboard.view";
-  return ROUTE_PERMISSIONS[pathname.split("/")[1]] ?? "settings.view";
+  return PAGE_PERMISSIONS[pathname] ?? ROUTE_PERMISSIONS[pathname.split("/")[1]] ?? "settings.view";
+}
+
+export function hasPageAccess(permissions:string[], pathname:string) {
+  const additional=pathname==='/payroll'?'team.view':pathname==='/reports/iran'?'finance.view':pathname==='/outbox'?'communication.send':null;
+  return hasPerm(permissions,pagePermission(pathname)) && (!additional || hasPerm(permissions,additional));
 }
