@@ -31,6 +31,7 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(path==='/api/service-credits')return ['GET','HEAD','POST'].includes(method);
  if(path==='/returns/services')return ['GET','HEAD'].includes(method);
  if(path==='/api/repairs/transfers')return ['GET','HEAD','POST','PATCH'].includes(method);
+ if(path==='/api/repairs/branch-referrals')return ['POST','PATCH'].includes(method);
  if(path==='/'||path==='/dashboard')return ['GET','HEAD'].includes(method);
  if(path==='/api/sales')return ['GET','HEAD','POST'].includes(method);
  if(path==='/pos')return ['GET','HEAD'].includes(method);
@@ -126,7 +127,7 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(['/api/repairs/workflow','/api/repairs/assignment','/api/repairs/queue','/api/repairs/available','/api/repairs/technicians'].includes(path))return ['GET','HEAD'].includes(method);
  if(['/api/repairs/assign','/api/repairs/claim'].includes(path))return method==='POST';
  if(path==='/api/settings/repair-workflow'||/^\/api\/repairs\/[1-9][0-9]*\/notes$/.test(path))return ['GET','HEAD','POST'].includes(method);
- if(['/repairs/assignment','/repairs/queue','/settings/repair-workflow'].includes(path))return ['GET','HEAD'].includes(method);
+ if(['/repairs/assignment','/repairs/branch-referrals','/repairs/queue','/settings/repair-workflow'].includes(path))return ['GET','HEAD'].includes(method);
  if(path==='/repairs/completed'||path==='/repairs'||/^\/repairs\/[1-9][0-9]*$/.test(path))return ['GET','HEAD'].includes(method);
  if(['/api/devices/check','/api/devices/service-reminders'].includes(path))return ['GET','HEAD','POST'].includes(method);
  if(path==='/api/devices/blacklist')return ['GET','HEAD','DELETE'].includes(method);

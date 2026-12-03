@@ -79,7 +79,9 @@ export class PostgresManagedRepair{
    }else if(action==='request_revision'){
     if(!tech||state.stage!=='repair'||note.length<5)throw new HttpError(403,'بازبینی هزینه به شرح تعمیرکار مسئول نیاز دارد.');await this.pause(id,version,b.pause_timers,now);next='manager_review';
    }else{
-    if(!tech||state.stage!=='repair'||note.length<5||!['In Repair','Quality Control'].includes(String(ticket.status_name)))throw new HttpError(409,'اتمام کار به تعمیرکار مسئول، شرح و وضعیت تعمیر معتبر نیاز دارد.');await this.activate(id,version,scope);await this.pause(id,version,b.pause_timers,now);next='reception';status='Ready for Pickup';
+    if(!tech||state.stage!=='repair'||note.length<5||!['In Repair','Quality Control'].includes(String(ticket.status_name)))throw new HttpError(409,'اتمام کار به تعمیرکار مسئول، شرح و وضعیت تعمیر معتبر نیاز دارد.');
+    if(ticket.qc_status==='failed'||ticket.status_name==='Quality Control'&&ticket.qc_status!=='passed')throw new HttpError(409,'ابتدا تأیید کنترل کیفیت را ثبت کنید.');
+    await this.activate(id,version,scope);await this.pause(id,version,b.pause_timers,now);next='reception';status='Ready for Pickup';
    }
    const metadata={...patch,stage:next,version,updated_at:now,updated_by:scope.session.user.id,last_action:action,last_note:note||null,source_work_version:ticket.work_version,source_status_id:ticket.status_id,receipt_operation:'repair.handoff'},keys=Object.keys(metadata),values=Object.values(metadata);
    if(state)await this.db.query(`UPDATE ${q('managed_repair_cases')} SET ${keys.map((key,index)=>'"'+key+'"=$'+(index+2)).join(',')},native_transaction_id=pg_current_xact_id() WHERE ticket_id=$1`,[id,...values]);

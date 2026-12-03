@@ -45,7 +45,7 @@ type Props = {
   financialReview?:{notes:string[];basis:string};
 };
 
-const TABS = ["چک‌این", "ثبت زمان", "قطعات و اجرت", "یادداشت‌ها", "فایل‌ها", "مالی", "ارسال پستی", "گاه‌شمار"] as const;
+const TABS = ["چک‌این", "کنترل کیفیت", "ثبت زمان", "قطعات و اجرت", "یادداشت‌ها", "فایل‌ها", "مالی", "ارسال پستی", "گاه‌شمار"] as const;
 
 const SECURITY_TYPE_FA: Record<string, string> = {
   password: "رمز عبور", pattern: "الگوی قفل", pin: "رمز عددی (PIN)", none: "بدون قفل",
@@ -119,6 +119,14 @@ export function RepairWorkspaceClient(p: Props) {
       </div>
 
       <div role="tabpanel" id={`repair-panel-${TABS.indexOf(tab)}`} aria-labelledby={`repair-tab-${TABS.indexOf(tab)}`}>
+      {tab === "کنترل کیفیت" && (
+        <section className="card card-pad space-y-3">
+          <h3 className="section-title">کنترل کیفیت</h3>
+          <QcSection ticket={ticket} busy={busy || refreshing} call={call}
+            canEdit={(p.flags.canTechnical ?? p.flags.canEdit) && p.statusName !== "Cancelled"}
+            canQc={p.flags.canQc ?? p.flags.canEdit} />
+        </section>
+      )}
       {tab === "ثبت زمان" && (
         <section className="card card-pad space-y-3">
           <h3 className="section-title">ثبت زمان</h3>
@@ -193,10 +201,6 @@ export function RepairWorkspaceClient(p: Props) {
             <InfoRow label="ایراد اعلام‌شده" value={ticket.problem} />
             <InfoRow label="نوع تعمیر" value={ticket.repair_type} />
             <DiagnosisForm ticket={ticket} busy={busy} onSubmit={(body: any) => call(`/api/repairs/${ticket.id}/diagnosis`, body, "عیب‌یابی ذخیره شد")} canEdit={p.flags.canTechnical??p.flags.canEdit} />
-          </section>
-          <section className="card card-pad space-y-3">
-            <h3 className="section-title">کنترل کیفیت</h3>
-            <QcSection ticket={ticket} busy={busy} call={call} canEdit={(p.flags.canTechnical??p.flags.canEdit)&&p.statusName!=='Cancelled'} canQc={p.flags.canQc??p.flags.canEdit} />
           </section>
           <section className="card card-pad space-y-3">
             <h3 className="section-title">وضعیت دستگاه هنگام پذیرش</h3>
@@ -449,8 +453,13 @@ function DiagnosisForm({ ticket, busy, onSubmit, canEdit }: any) {
 }
 
 function QcSection({ ticket, busy, call, canEdit,canQc }: any) {
-  const [notes, setNotes] = useState(ticket.qc_notes ?? "");
+  const [notes, setNotes] = useState("");
   const items: any[] = ticket.checklist ?? [];
+  async function decide(result: "pass" | "fail") {
+    const saved = await call(`/api/repairs/${ticket.id}/qc`, { result, notes: notes.trim() },
+      result === "pass" ? "کنترل کیفیت قبول" : "کنترل کیفیت مردود");
+    if (saved) setNotes("");
+  }
   return (
     <div className="space-y-3">
       {items.length > 0 && (
@@ -473,16 +482,24 @@ function QcSection({ ticket, busy, call, canEdit,canQc }: any) {
         </div>
       )}
       <div>
-        <label className="label" htmlFor="qc-notes">یادداشت کنترل کیفیت</label>
-        <textarea id="qc-notes" className="input min-h-16" value={notes} onChange={(e) => setNotes(e.target.value)} disabled={!canQc} />
+        {ticket.qc_status && (
+          <div className="mb-3 text-sm">
+            <strong>{ticket.qc_status === "passed" ? "آخرین نتیجه: تأیید" : "آخرین نتیجه: رد"}</strong>
+            <p className="whitespace-pre-wrap break-words">{ticket.qc_notes}</p>
+          </div>
+        )}
+        {canQc && <>
+          <label className="label" htmlFor="qc-notes">نظر مسئول کنترل کیفیت (الزامی)</label>
+          <textarea id="qc-notes" className="input min-h-16" value={notes} maxLength={10000} required
+            onChange={(e) => setNotes(e.target.value)} disabled={busy} />
+        </>}
       </div>
       {canQc && (
         <div className="flex gap-2">
-          <button className="btn-primary btn-sm" disabled={busy} onClick={() => call(`/api/repairs/${ticket.id}/qc`, { result: "pass", notes }, "کنترل کیفیت قبول")}>قبولی کنترل کیفیت</button>
-          <button className="btn-secondary btn-sm" disabled={busy} onClick={() => call(`/api/repairs/${ticket.id}/qc`, { result: "fail", notes }, "کنترل کیفیت مردود")}><Icon name="x" size={14} /> مردود</button>
+          <button className="btn-primary btn-sm" disabled={busy || !notes.trim()} onClick={() => void decide("pass")}>تأیید</button>
+          <button className="btn-secondary btn-sm" disabled={busy || !notes.trim()} onClick={() => void decide("fail")}><Icon name="ban" size={14} /> رد</button>
         </div>
       )}
-      {ticket.qc_status && <div className="text-xs text-zinc-400">Last QC: {ticket.qc_status}</div>}
     </div>
   );
 }

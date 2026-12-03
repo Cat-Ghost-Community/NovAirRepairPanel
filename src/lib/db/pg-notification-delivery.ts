@@ -3,7 +3,7 @@ import {postgresCompanyChatPredicate} from './pg-chat';
 import {postgresRelation} from './postgres-auth';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {hasPerm} from '../perms-shared';
-import {ROUTE_PERMISSIONS} from '../page-permissions';
+import {hasPageAccess,PAGE_ACCESS_OVERRIDES,ROUTE_PERMISSIONS} from '../page-permissions';
 import {HttpError} from '../http-error';
 
 export const postgresNotificationArea = "COALESCE(substring(n.link FROM '^/([a-z-]+)(?:[/?#]|$)'), '')";
@@ -12,6 +12,9 @@ export function postgresNotificationVisibility(schema:string,user:string,branch:
  const q=(name:string)=>postgresRelation(schema,name);
  const areas=Object.entries(ROUTE_PERMISSIONS).filter(([area,perm])=>area!=='chat'&&hasPerm(permissions,perm)).map(([area])=>`'${area}'`);
  const accessible=areas.length?`${postgresNotificationArea} IN (${areas.join(',')})`:'FALSE';
+ const path = "rtrim(substring(n.link FROM '^[^?#]+'),'/')";
+ const rules = PAGE_ACCESS_OVERRIDES.map(route=>`WHEN '${route}' THEN ${hasPageAccess(permissions,route)?'TRUE':'FALSE'}`);
+ const allowedLink = `CASE ${path} ${rules.join(' ')} ELSE ${accessible} END`;
  const repairScope=technician?`AND (${postgresNotificationArea}<>'repairs' OR n.link !~ '^/repairs/[0-9]+' OR EXISTS(
   SELECT 1 FROM ${q('repair_tickets')} t
   LEFT JOIN ${q('branch_repair_workflows')} w ON w.branch_id=t.branch_id
@@ -29,7 +32,7 @@ export function postgresNotificationVisibility(schema:string,user:string,branch:
       AND ${postgresCompanyChatPredicate(schema,user)}
       AND (n.chat_message_id IS NULL OR (msg.id IS NOT NULL AND msg.deleted_at IS NULL))
       AND (c.type='direct' OR c.history_for_new_members=1 OR msg.id>mem.joined_msg_id)))
-  OR ((n.link IS NULL OR n.link='' OR ${accessible}) AND (${branch}::bigint IS NULL OR n.branch_id=${branch}) ${repairScope})
+  OR ((n.link IS NULL OR n.link='' OR ${allowedLink}) AND (${branch}::bigint IS NULL OR n.branch_id=${branch}) ${repairScope})
  )`;
 }
 export function validateNotificationDelivery(client:string,acknowledged:number[]){

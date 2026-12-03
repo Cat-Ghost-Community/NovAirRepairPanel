@@ -47,7 +47,7 @@ export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:Postgr
   await worker.getByRole('tab',{name:'چک‌این',exact:true}).click();
   assert.equal(await worker.getByRole('tab',{name:'عیب‌یابی',exact:true}).count(),0);
   const checkIn=worker.getByRole('tabpanel',{name:'چک‌این',exact:true});
-  await checkIn.getByRole('heading',{name:'کنترل کیفیت',exact:true}).waitFor();
+  assert.equal(await checkIn.getByRole('heading',{name:'کنترل کیفیت',exact:true}).count(),0);
   await checkIn.getByLabel('عیب‌یابی / یافته‌ها',{exact:true}).fill('تشخیص واقعی مرورگر');
   const diagnosis=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.id}/diagnosis`)&&r.request().method()==='POST');await worker.getByRole('button',{name:'ذخیره عیب‌یابی',exact:true}).click();const diagnosisResponse=await diagnosis;assert.equal(diagnosisResponse.status(),200,await diagnosisResponse.text());
   assert.equal(await checkIn.getByRole('button',{name:'توقف',exact:true}).count(),0);
@@ -56,9 +56,25 @@ export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:Postgr
   await stopButton.waitFor();const stop=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.id}/time`)&&r.request().method()==='POST');await stopButton.click();const stopResponse=await stop;assert.equal(stopResponse.status(),200,await stopResponse.text());
   const persisted=(await db.query(`SELECT diagnosis,work_version FROM ${t('repair_tickets')} WHERE id=$1`,[ticket.id])).rows[0];assert.equal(persisted.diagnosis,'تشخیص واقعی مرورگر');assert.equal(persisted.work_version,'3');
   const times=(await db.query(`SELECT minutes_active,ended_at FROM ${t('time_entries')} WHERE ticket_id=$1`,[ticket.id])).rows;assert.equal(times.length,1);assert.equal(times[0].minutes_active,'1');assert.ok(times[0].ended_at);
+  for (const [index,status] of ['In Repair','Quality Control'].entries()) {
+   const result=await worker.request.post(origin+`/api/repairs/${ticket.id}/status`,{headers:{'idempotency-key':'browser-qc-status-'+index,origin},data:{status,expected_work_version:index+3}});
+   assert.equal(result.status(),200,await result.text());
+  }
+  await worker.reload();
+  await worker.getByRole('tab',{name:'کنترل کیفیت',exact:true}).click();
+  const qc=worker.getByRole('tabpanel',{name:'کنترل کیفیت',exact:true});
+  const reject=qc.getByRole('button',{name:'رد',exact:true});
+  assert.equal(await reject.isDisabled(),true);
+  await qc.getByLabel('نظر مسئول کنترل کیفیت (الزامی)').fill('آزمون دستگاه نیازمند اصلاح است');
+  const decision=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.id}/qc`)&&r.request().method()==='POST');
+  await reject.click();const qcResult=await decision;assert.equal(qcResult.status(),200,await qcResult.text());
+  await qc.getByText('آزمون دستگاه نیازمند اصلاح است',{exact:true}).waitFor();
+  await page.goto(origin+'/repairs/assignment?q='+encodeURIComponent(ticket.number));
+  const rejectedCard=page.locator('.card').filter({has:page.getByRole('link',{name:ticket.number,exact:true})});
+  await rejectedCard.getByText('رد کنترل کیفیت',{exact:true}).waitFor();
   for(const width of [320,375,768,1440])for(const dark of [false,true]){await worker.setViewportSize({width,height:width<768?812:1000});await worker.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);assert.equal(await worker.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Native technical workspace overflow '+width);}
   await worker.getByRole('tab',{name:'ارسال پستی',exact:true}).click();
   await worker.getByRole('tabpanel',{name:'ارسال پستی',exact:true}).getByLabel('کد رهگیری پستی').waitFor();
-  assert.equal(await worker.locator('html').getAttribute('dir'),'rtl');assert.deepEqual(errors,[]);check('technician saves diagnosis from Check-in, stops the timer in its own tab and opens Postal Dispatch; Persian RTL at four widths and both themes');
+  assert.equal(await worker.locator('html').getAttribute('dir'),'rtl');assert.deepEqual(errors,[]);check('responsive Reception tabs support diagnosis, time, documented QC rejection with a manager dashboard badge, and Postal Dispatch');
  }finally{await context.close();}
 }

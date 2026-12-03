@@ -19,7 +19,8 @@ before(async()=>{
  await applyPostgresMigrations(db,schema,{targetVersion:1});
  await db.query(`INSERT INTO ${t('branches')}(id,name,code) VALUES(1,'One','WORK1'),(2,'Two','WORK2')`);
  await db.query(`INSERT INTO ${t('users')}(id,name,email,password_hash,role,branch_id) VALUES(1,'Owner','owner@work.invalid','unused','owner',1),(2,'Tech','tech@work.invalid','unused','technician',1),(3,'Foreign','foreign@work.invalid','unused','technician',2),(4,'Other','other@work.invalid','unused','technician',1)`);
- await db.query(`INSERT INTO ${t('customers')}(id,code,first_name,last_name,branch_id) VALUES(1,'WORK1','Customer','Fixture',1)`);
+ await db.query(`INSERT INTO ${t('customers')}(id,code,first_name,last_name,branch_id,mobile) VALUES(1,'WORK1','Customer','Fixture',1,'09123456789')`);
+ await db.query(`INSERT INTO ${t('settings')}(key,value) VALUES('sms_provider','smsir'),('sms_auto_send','1')`);
  await db.query(`INSERT INTO ${t('devices')}(id,customer_id,type,branch_id) VALUES(1,1,'mobile',1)`);
  const states=[['New','["Received"]'],['Received','["Diagnosing"]'],['Diagnosing','["In Repair","Quality Control"]'],['In Repair','["Quality Control"]'],['Quality Control','["Ready for Pickup","In Repair"]'],['Ready for Pickup','["Delivered"]'],['Delivered','[]'],['Cancelled','[]']];
  for(let i=0;i<states.length;i++)await db.query(`INSERT INTO ${t('repair_statuses')}(id,name,allowed_next,category,color,is_open,notify_customer) VALUES($1,$2,$3,$4,'blue',$5,1)`,[i+1,...states[i],i<6?'progress':'closed',i<6?1:0]);
@@ -58,9 +59,16 @@ it('diagnosis, status and QC preserve exact versioned source state and restrict 
  await assert.rejects(()=>work(id,'qc',{expected_work_version:1,result:'pass'},'work-premature-qc'),status(409));
  await work(id,'start',{expected_work_version:1,version:1,workflow_revision:revision},'work-qc-start');
  await work(id,'status',{expected_work_version:2,status:'Quality Control'},'work-to-qc');
- await work(id,'qc',{expected_work_version:3,result:'fail',notes:'Needs correction'},'work-qc-fail');
+ await assert.rejects(()=>work(id,'qc',{expected_work_version:3,result:'fail',notes:'   '},'work-blank-qc'),status(400));
+ await assert.rejects(()=>work(id,'status',{expected_work_version:3,status:'Ready for Pickup'},'work-bypass-qc'),status(409));
+ const reject={expected_work_version:3,result:'fail',notes:'Needs correction'};
+ const rejected=await work(id,'qc',reject,'work-qc-fail');
+ assert.deepEqual(await work(id,'qc',reject,'work-qc-fail'),rejected);
+ assert.equal((await db.query(`SELECT count(*) n FROM ${t('notifications')} WHERE user_id=1 AND link='/repairs/assignment'`)).rows[0].n,'1');
  assert.equal((await snapshot(id)).qc_status,'failed');assert.equal((await snapshot(id)).status_id,'4');
- await work(id,'status',{expected_work_version:4,status:'Quality Control'},'work-to-qc-again');await work(id,'qc',{expected_work_version:5,result:'pass',notes:'Verified'},'work-qc-pass');
+ await work(id,'status',{expected_work_version:4,status:'Quality Control'},'work-to-qc-again');
+ await assert.rejects(()=>work(id,'qc',{expected_work_version:5,result:'pass'},'work-no-approval-note'),status(400));
+ await work(id,'qc',{expected_work_version:5,result:'pass',notes:'Verified'},'work-qc-pass');
  assert.deepEqual(await snapshot(id),{status_id:'6',diagnosis:'Confirmed cause',qc_status:'passed',work_version:'6'});
  await assert.rejects(()=>work(id,'status',{expected_work_version:6,status:'Delivered'},'work-unsafe-delivery'),status(409));
  assert.equal((await snapshot(id)).work_version,'6');

@@ -19,7 +19,17 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
 const PAGE_PERMISSIONS: Readonly<Record<string, string>> = {
   '/repairs/new': 'repairs.create', '/repairs/quick': 'repairs.create', '/repairs/bulk': 'repairs.create',
   '/repairs/assignment': 'repairs.assign',
+  '/repairs/branch-referrals': 'repairs.assign',
 };
+
+const ADDITIONAL_PAGE_PERMISSIONS: Readonly<Record<string, string>> = {
+  '/payroll': 'team.view',
+  '/reports/iran': 'finance.view',
+  '/outbox': 'communication.send',
+  '/repairs/branch-referrals': 'repairs.view',
+};
+
+export const PAGE_ACCESS_OVERRIDES = [...new Set([...Object.keys(PAGE_PERMISSIONS), ...Object.keys(ADDITIONAL_PAGE_PERMISSIONS)])];
 
 export function pagePermission(pathname: string): string {
   if (pathname === "/") return "dashboard.view";
@@ -27,6 +37,6 @@ export function pagePermission(pathname: string): string {
 }
 
 export function hasPageAccess(permissions:string[], pathname:string) {
-  const additional=pathname==='/payroll'?'team.view':pathname==='/reports/iran'?'finance.view':pathname==='/outbox'?'communication.send':null;
+  const additional=ADDITIONAL_PAGE_PERMISSIONS[pathname];
   return hasPerm(permissions,pagePermission(pathname)) && (!additional || hasPerm(permissions,additional));
 }

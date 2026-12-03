@@ -22,7 +22,7 @@ export default async function AssignmentPage() {
   })();
   return (
     <div className="h-full">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4"><div><h1 className="font-bold">داشبورد عمومی تعمیرات</h1><p className="text-xs text-zinc-500">پذیرش‌های بدون تعمیرکار در صف عمومی‌اند؛ بررسی برآورد و تأیید هزینه از کارتابل مسئول پیگیری می‌شود.</p></div><Link className="btn-secondary btn-sm" href="/workspace">کارتابل شخصی</Link></div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4"><div><h1 className="font-bold">داشبورد عمومی تعمیرات</h1><p className="text-xs text-zinc-500">پذیرش‌های بدون تعمیرکار در صف عمومی‌اند؛ بررسی برآورد و تأیید هزینه از کارتابل مسئول پیگیری می‌شود.</p></div><div className="flex flex-wrap gap-2"><Link className="btn-secondary btn-sm" href="/repairs/branch-referrals">ارجاع بین شعب</Link><Link className="btn-secondary btn-sm" href="/workspace">کارتابل شخصی</Link></div></div>
       <AssignmentClient native={native} key={branch ?? "all"} />
     </div>
   );

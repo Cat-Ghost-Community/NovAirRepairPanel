@@ -81,6 +81,15 @@ it('lets the repair manager assign the approved repair to themselves and finishe
  await managed.action(manager,1,id,{action:'assign',version:(await state()).version,technician_id:3},'managed-self-assign-repair');assert.equal((await state()).stage,'repair');assert.equal(Number((await ticket()).technician_id),3);
  const row=await ticket();await mutatePostgresRepairWork(db,schema,manager,1,id,'start',{expected_work_version:row.work_version,version:row.assignment_version,workflow_revision:1},'managed-start-repair');assert.equal(Number((await ticket()).status_id),7);
  await assert.rejects(async()=>mutatePostgresRepairWork(db,schema,manager,1,id,'status',{expected_work_version:(await ticket()).work_version,status:'Ready for Pickup'},'managed-skip-handoff'),status(409));
+ const qc=async(token:string,kind:'status'|'qc',body:Record<string,unknown>,key:string)=>
+  mutatePostgresRepairWork(db,schema,token,1,id,kind,{...body,expected_work_version:(await ticket()).work_version},key);
+ await qc(manager,'status',{status:'Quality Control'},'managed-enter-qc');
+ await qc(reception,'qc',{result:'fail',notes:'Functional test failed'},'managed-reject-qc');
+ assert.equal((await ticket()).status_id,7);
+ await assert.rejects(async()=>managed.action(manager,1,id,{action:'finish_repair',version:(await state()).version,note:'Unapproved repair complete',pause_timers:true},'managed-finish-rejected'),status(409));
+ await qc(manager,'status',{status:'Quality Control'},'managed-enter-qc-again');
+ await qc(reception,'qc',{result:'pass',notes:'Functional test passed'},'managed-approve-qc');
+ assert.equal((await ticket()).status_id,8);
  await managed.action(manager,1,id,{action:'finish_repair',version:(await state()).version,note:'Actual synthetic repair complete',pause_timers:true},'managed-finish-repair');assert.equal((await state()).stage,'reception');assert.equal(Number((await ticket()).status_id),9);
  assert.equal(Number((await db.query(`SELECT qty FROM ${q('inventory_stock')} WHERE part_id=$1`,[part])).rows[0].qty),3.75);assert.equal((await db.query(`SELECT id FROM ${q('ticket_items')} WHERE ticket_id=$1 AND consumed=1`,[id])).rowCount,2);assert.equal((await db.query(`SELECT id FROM ${q('inventory_movements')} WHERE ref_type='ticket_item' AND type='repair_consumption'`)).rowCount,1);
 });

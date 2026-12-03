@@ -34,7 +34,7 @@ export async function assertPostgresManagedWork(db:PostgresDatabase,schema:strin
   if(['Diagnosing','Waiting for Diagnosis'].includes(nextStatus??'')&&state.stage!=='diagnosis'||nextStatus==='Estimate Prepared'&&!['manager_review','owner_review'].includes(String(state.stage))||nextStatus==='Waiting for Customer Approval'&&state.stage!=='customer_approval')throw new HttpError(409,'این انتقال باید از مسیر تحویل پرونده انجام شود.');
  }else{
   if(!['diagnosis','repair'].includes(String(state.stage)))throw new HttpError(409,'پرونده در مرحلهٔ بررسی است؛ تغییر فنی مجاز نیست.');
-  if(scope.session.user.role!=='owner'&&!assigned)throw new HttpError(403,'ثبت کار فنی فقط برای تعمیرکار مسئول مجاز است.');
+  if(kind!=='qc'&&scope.session.user.role!=='owner'&&!assigned)throw new HttpError(403,'ثبت کار فنی فقط برای تعمیرکار مسئول مجاز است.');
   if(kind==='qc'&&state.stage!=='repair')throw new HttpError(409,'کنترل کیفیت فقط پس از تأیید و شروع تعمیر مجاز است.');
   if(state.stage==='repair')await assertPostgresManagedQuote(db,schema,pgId(ticket.id),true);
  }

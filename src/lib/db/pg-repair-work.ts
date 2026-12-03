@@ -48,6 +48,7 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
    if(!from||!to)throw new HttpError(409,'وضعیت معتبر در گردش کار پیدا نشد.');
    await assertPostgresManagedWork(db,schema,scope,ticket,'status',String(to.name));
    if(from.id===to.id)return;
+   if(kind==='status'&&current==='Quality Control'&&['Ready for Pickup','In Repair'].includes(String(to.name)))throw new HttpError(409,'نتیجه را از زبانهٔ کنترل کیفیت ثبت کنید.');
    if(to.name==='Delivered')throw new HttpError(409,'تحویل نهایی باید با امضای مشتری در صفحهٔ پیگیری تأیید شود.');
    let allowed:unknown;try{allowed=JSON.parse(String(from.allowed_next??'[]'));}catch{throw new HttpError(409,'تعریف گردش کار نیازمند بررسی است.');}
    const cancellation=to.name==='Cancelled'?await preparePostgresCancellation(db,schema,scope,id,command,note,Array.isArray(allowed)&&allowed.includes(to.name)):null;
@@ -68,7 +69,13 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
    if(!Array.isArray(items)||items.length>1000||!items[Number(b.index)]||typeof items[Number(b.index)]!=='object'||Array.isArray(items[Number(b.index)]))throw new HttpError(400,'ردیف چک‌لیست وجود ندارد.');items[Number(b.index)]={...items[Number(b.index)],done:b.done};await update({checklist:JSON.stringify(items)});
   }else if(kind==='status'){await transition(pgText(b.status,160,true)!,pgText(b.note,1000));
   }else if(kind==='qc'){
-   if(!['pass','fail'].includes(String(b.result)))throw new HttpError(400,'نتیجهٔ کنترل کیفیت معتبر نیست.');if(current!=='Quality Control')throw new HttpError(409,'پرونده باید در مرحلهٔ کنترل کیفیت باشد.');await update({qc_status:b.result==='pass'?'passed':'failed',qc_notes:pgText(b.notes,10000)});await transition(b.result==='pass'?'Ready for Pickup':'In Repair',b.result==='pass'?'کنترل کیفیت قبول':'کنترل کیفیت رد شد — بازگشت برای اصلاح');
+   if(!['pass','fail'].includes(String(b.result)))throw new HttpError(400,'نتیجهٔ کنترل کیفیت معتبر نیست.');
+   if(current!=='Quality Control')throw new HttpError(409,'پرونده باید در مرحلهٔ کنترل کیفیت باشد.');
+   const notes=pgText(b.notes,10000);
+   if(!notes)throw new HttpError(400,'ثبت نظر مسئول کنترل کیفیت الزامی است.');
+   const passed=b.result==='pass';
+   await update({qc_status:passed?'passed':'failed',qc_notes:notes});
+   if(!passed||!managedState)await transition(passed?'Ready for Pickup':'In Repair',passed?'کنترل کیفیت قبول':'کنترل کیفیت رد شد — بازگشت برای اصلاح');
   }else{
    const prior=(await db.query(`SELECT COALESCE(MAX(id),0) id FROM ${t('time_entries')} WHERE ticket_id=$1 AND user_id=$2`,[id,scope.session.user.id])).rows[0];
    if(b.previous_entry_id!=null&&b.previous_entry_id!==integer(prior.id))throw new HttpError(409,'زمان‌سنج تغییر کرده است؛ اطلاعات را تازه کنید.');

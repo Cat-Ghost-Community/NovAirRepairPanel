@@ -49,6 +49,7 @@ export function RepairQueueCard({
               <Icon name={meta.icon} size={10} />
               {meta.short}
             </span>
+            {card.qc_failed && <span className="badge-red inline-flex items-center gap-1"><Icon name="ban" size={12} /> رد کنترل کیفیت</span>}
             {card.priority === "urgent" && <span className="badge-red !text-[10px]">فوری</span>}
             {card.priority === "high" && <span className="badge-amber !text-[10px]">مهم</span>}
             {card.delayed && (

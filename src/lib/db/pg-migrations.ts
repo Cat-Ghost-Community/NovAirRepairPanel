@@ -5,6 +5,7 @@ import {applyPostgresMultiRoles,postgresMultiRoleMigrationIdentity} from './pg-m
 import {postgresAuditFixStatements} from './pg-audit-fixes-migration';
 import {postgresBooksStatements} from './pg-books-migration';
 import {postgresBookPostingStatements} from './pg-book-posting-migration';
+import {postgresBranchReferralStatements} from './pg-branch-referral-migration';
 import {postgresRepairCancellationStatements,verifyPostgresRepairCancellationGuards} from './pg-repair-cancellation-guards';
 import {postgresFinancialSetupStatements,verifyPostgresFinancialSetupGuards} from './pg-financial-setup-guards';
 import {postgresDeploymentStateStatements,verifyPostgresDeploymentStateGuards} from './pg-deployment-state';
@@ -156,7 +157,9 @@ names.push('parallel_immutable_financial_books_and_historical_reconciliation');
 checksums.push(sha(postgresBooksStatements('repaid').join('\n')));
 names.push('authoritative_posting_and_sealed_journal_projection');
 checksums.push(sha(postgresBookPostingStatements('repaid').join('\n')));
-export const POSTGRES_SCHEMA_VERSION=49;
+names.push('documented_inter_branch_repair_referrals');
+checksums.push(sha(postgresBranchReferralStatements('repaid').join('\n')));
+export const POSTGRES_SCHEMA_VERSION=50;
 type Applied={version:number;name:string;checksum:string;schema_sha256:string};
 
 export async function postgresSchemaEvidence(db:PostgresDatabase,schema:string){
@@ -302,6 +305,7 @@ export async function applyPostgresMigrations(db:PostgresDatabase,schema:string,
     if((await db.query(`SELECT 1 FROM ${q}.book_import_differences LIMIT 1`)).rowCount)throw Error('New financial books differ from posted legacy journals');
    }
    if(version===49)for(const statement of postgresBookPostingStatements(schema))await db.query(statement);
+   if(version===50)for(const statement of postgresBranchReferralStatements(schema))await db.query(statement);
    const digest=await schemaFingerprint(db,schema);
    await db.query(`INSERT INTO ${q}._repaid_migrations(version,name,checksum,schema_sha256,execution_ms) VALUES($1,$2,$3,$4,$5)`,[version,names[version-1],checksums[version-1],digest,Date.now()-started]);applied.push(version);
   }

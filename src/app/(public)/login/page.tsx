@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PasswordInput } from "./password-input";
 import { sessionCookie } from "@/lib/auth";
 import { authenticate } from "@/lib/login";
 import { HttpError } from "@/lib/api";
@@ -49,7 +50,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             </div>
             <div>
               <label htmlFor="password" className="label">گذرواژه</label>
-              <input id="password" name="password" type="password" required autoComplete="current-password" className="input" placeholder="••••••••" dir="ltr" />
+              <PasswordInput />
             </div>
             <div>
               <label htmlFor="code" className="label">کد تأیید دومرحله‌ای یا کد بازیابی</label>

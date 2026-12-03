@@ -41,6 +41,7 @@ const NAV: NavGroup[] = [
       { href: "/repairs/completed", label: "سفارش‌های تکمیل‌شده", icon: "check", perm: "repairs.view" },
       { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
       { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
+      { href: "/repairs/branch-referrals", label: "ارجاع بین شعب", icon: "building", perm: "repairs.assign" },
       { href: "/repairs/queue", label: "کارتابل من", icon: "timer", perm: "repairs.view", roles: ["technician", "repair_manager", "owner", "admin"] },
       { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
       { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },
@@ -252,7 +253,9 @@ export function Shell({
       applyNotificationSummary(summary);
       summaryChannel.current?.postMessage(summary);
       setNotifError(null);
-    } catch(error) {if(!controller.signal.aborted){setNotificationSnapshotScope(notificationScope);setNotifs([]);setUnread(0);setNoticeCounts({});setNoticeRead(0);setNoticeMore(false);setNotifError(error instanceof Error?error.message:'دریافت اعلان‌ها ناموفق بود.');}}
+    } catch(error) {
+      if(!controller.signal.aborted)setNotifError(error instanceof Error?error.message:'دریافت اعلان‌ها ناموفق بود.');
+    }
     finally{if(!controller.signal.aborted)setNotifLoading(false);}
   },[notificationScope,noticeFilter,noticePage,applyNotificationSummary]);
   useEffect(() => {
