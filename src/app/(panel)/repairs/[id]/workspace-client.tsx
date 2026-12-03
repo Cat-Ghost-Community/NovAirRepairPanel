@@ -45,7 +45,7 @@ type Props = {
   financialReview?:{notes:string[];basis:string};
 };
 
-const TABS = ["عیب‌یابی", "قطعات و اجرت", "چک‌این", "یادداشت‌ها", "فایل‌ها", "مالی", "گاه‌شمار"];
+const TABS = ["چک‌این", "ثبت زمان", "قطعات و اجرت", "یادداشت‌ها", "فایل‌ها", "مالی", "ارسال پستی", "گاه‌شمار"] as const;
 
 const SECURITY_TYPE_FA: Record<string, string> = {
   password: "رمز عبور", pattern: "الگوی قفل", pin: "رمز عددی (PIN)", none: "بدون قفل",
@@ -58,7 +58,7 @@ import {postFinancial,postAttachment} from "@/lib/financial-client";
 export function RepairWorkspaceClient(p: Props) {
   const router = useRouter();
   const toast = useToast();
-  const [tab, setTab] = useState("عیب‌یابی");
+  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS[0]);
   const [busy, setBusy] = useState(false);
   const [refreshing,startRefresh]=useTransition();
   const [revealOpen, setRevealOpen] = useState(false);
@@ -98,10 +98,13 @@ export function RepairWorkspaceClient(p: Props) {
     <div className="mt-4">
       {/* Tabs */}
       <div className="tab-scroll flex gap-1 border-b border-zinc-200 dark:border-zinc-800 mb-4" role="tablist" aria-label="بخش‌های پرونده تعمیر">
-        {TABS.map((t) => (
+        {TABS.map((t, index) => (
           <button
             key={t}
+            id={`repair-tab-${index}`}
+            type="button"
             role="tab"
+            aria-controls={`repair-panel-${index}`}
             aria-selected={tab === t}
             onClick={() => setTab(t)}
             className={`shrink-0 whitespace-nowrap px-3 py-2 text-[13px] font-medium border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-brand-500 focus-visible:-outline-offset-2 ${
@@ -115,21 +118,12 @@ export function RepairWorkspaceClient(p: Props) {
         ))}
       </div>
 
-      {tab === "عیب‌یابی" && (
-        <div className="grid lg:grid-cols-2 gap-4">
-          <section className="card card-pad space-y-3">
-            <h3 className="section-title">ایراد و عیب‌یابی</h3>
-            <InfoRow label="ایراد اعلام‌شده" value={ticket.problem} />
-            <InfoRow label="نوع تعمیر" value={ticket.repair_type} />
-            <DiagnosisForm ticket={ticket} busy={busy} onSubmit={(body: any) => call(`/api/repairs/${ticket.id}/diagnosis`, body, "عیب‌یابی ذخیره شد")} canEdit={p.flags.canTechnical??p.flags.canEdit} />
-          </section>
-          <section className="card card-pad space-y-3">
-            <h3 className="section-title">ثبت زمان</h3>
-            <TimeTracker ticketId={ticket.id} canTrack={(p.flags.canTrack??p.flags.canEdit)&&(p.nativeReadOnly||p.statusName!=='Cancelled')} closed={p.nativeReadOnly&&['Cancelled','Delivered'].includes(p.statusName)} snapshot={p.nativeTimeSnapshot} native={p.nativeReadOnly} sourceVersion={ticket.work_version} pending={busy||refreshing} />
-            <h3 className="section-title pt-2">کنترل کیفیت</h3>
-            <QcSection ticket={ticket} busy={busy} call={call} canEdit={(p.flags.canTechnical??p.flags.canEdit)&&p.statusName!=='Cancelled'} canQc={p.flags.canQc??p.flags.canEdit} />
-          </section>
-        </div>
+      <div role="tabpanel" id={`repair-panel-${TABS.indexOf(tab)}`} aria-labelledby={`repair-tab-${TABS.indexOf(tab)}`}>
+      {tab === "ثبت زمان" && (
+        <section className="card card-pad space-y-3">
+          <h3 className="section-title">ثبت زمان</h3>
+          <TimeTracker ticketId={ticket.id} canTrack={(p.flags.canTrack??p.flags.canEdit)&&(p.nativeReadOnly||p.statusName!=='Cancelled')} closed={p.nativeReadOnly&&['Cancelled','Delivered'].includes(p.statusName)} snapshot={p.nativeTimeSnapshot} native={p.nativeReadOnly} sourceVersion={ticket.work_version} pending={busy||refreshing} />
+        </section>
       )}
 
       {tab === "قطعات و اجرت" && (() => {
@@ -194,6 +188,16 @@ export function RepairWorkspaceClient(p: Props) {
 
       {tab === "چک‌این" && (
         <div className="grid lg:grid-cols-2 gap-4">
+          <section className="card card-pad space-y-3">
+            <h3 className="section-title">ایراد و عیب‌یابی</h3>
+            <InfoRow label="ایراد اعلام‌شده" value={ticket.problem} />
+            <InfoRow label="نوع تعمیر" value={ticket.repair_type} />
+            <DiagnosisForm ticket={ticket} busy={busy} onSubmit={(body: any) => call(`/api/repairs/${ticket.id}/diagnosis`, body, "عیب‌یابی ذخیره شد")} canEdit={p.flags.canTechnical??p.flags.canEdit} />
+          </section>
+          <section className="card card-pad space-y-3">
+            <h3 className="section-title">کنترل کیفیت</h3>
+            <QcSection ticket={ticket} busy={busy} call={call} canEdit={(p.flags.canTechnical??p.flags.canEdit)&&p.statusName!=='Cancelled'} canQc={p.flags.canQc??p.flags.canEdit} />
+          </section>
           <section className="card card-pad space-y-3">
             <h3 className="section-title">وضعیت دستگاه هنگام پذیرش</h3>
             <InfoRow label="روش دریافت" value={sourceFa(ticket.source)} />
@@ -341,9 +345,10 @@ export function RepairWorkspaceClient(p: Props) {
               {p.financialReview?.notes.map((note,index)=><p key={index} role="status" className="text-xs text-amber-700 dark:text-amber-300 break-words">{note}</p>)}
             </div>
           </section>
-          <PostalSection ticket={ticket} busy={busy} call={call} canEdit={p.flags.canTechnical??p.flags.canEdit} />
         </div>
       )}
+
+      {tab === "ارسال پستی" && <PostalSection ticket={ticket} busy={busy} call={call} canEdit={p.flags.canTechnical??p.flags.canEdit} />}
 
       {tab === "گاه‌شمار" && (
         <div className="space-y-4">
@@ -368,6 +373,7 @@ export function RepairWorkspaceClient(p: Props) {
           </section>
         </div>
       )}
+      </div>
     </div>
   );
 }

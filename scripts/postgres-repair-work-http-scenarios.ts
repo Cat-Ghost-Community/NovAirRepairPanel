@@ -43,12 +43,22 @@ export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:Postgr
   const link=worker.getByRole('link',{name:ticket.number,exact:true});await link.waitFor();
   const container=card;
   await container.getByRole('button',{name:/^(شروع تعمیر|دریافت و شروع کار)$/}).click();const started=await start;assert.equal(started.status(),200,await started.text());assert.ok(started.request().headers()['idempotency-key']);
-  await worker.goto(origin+'/repairs/'+ticket.id);await worker.locator('#diag').fill('تشخیص واقعی مرورگر');
+  await worker.goto(origin+'/repairs/'+ticket.id);
+  await worker.getByRole('tab',{name:'چک‌این',exact:true}).click();
+  assert.equal(await worker.getByRole('tab',{name:'عیب‌یابی',exact:true}).count(),0);
+  const checkIn=worker.getByRole('tabpanel',{name:'چک‌این',exact:true});
+  await checkIn.getByRole('heading',{name:'کنترل کیفیت',exact:true}).waitFor();
+  await checkIn.getByLabel('عیب‌یابی / یافته‌ها',{exact:true}).fill('تشخیص واقعی مرورگر');
   const diagnosis=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.id}/diagnosis`)&&r.request().method()==='POST');await worker.getByRole('button',{name:'ذخیره عیب‌یابی',exact:true}).click();const diagnosisResponse=await diagnosis;assert.equal(diagnosisResponse.status(),200,await diagnosisResponse.text());
-  await worker.getByRole('button',{name:'توقف',exact:true}).waitFor();const stop=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.id}/time`)&&r.request().method()==='POST');await worker.getByRole('button',{name:'توقف',exact:true}).click();const stopResponse=await stop;assert.equal(stopResponse.status(),200,await stopResponse.text());
+  assert.equal(await checkIn.getByRole('button',{name:'توقف',exact:true}).count(),0);
+  await worker.getByRole('tab',{name:'ثبت زمان',exact:true}).click();
+  const stopButton=worker.getByRole('tabpanel',{name:'ثبت زمان',exact:true}).getByRole('button',{name:'توقف',exact:true});
+  await stopButton.waitFor();const stop=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.id}/time`)&&r.request().method()==='POST');await stopButton.click();const stopResponse=await stop;assert.equal(stopResponse.status(),200,await stopResponse.text());
   const persisted=(await db.query(`SELECT diagnosis,work_version FROM ${t('repair_tickets')} WHERE id=$1`,[ticket.id])).rows[0];assert.equal(persisted.diagnosis,'تشخیص واقعی مرورگر');assert.equal(persisted.work_version,'3');
   const times=(await db.query(`SELECT minutes_active,ended_at FROM ${t('time_entries')} WHERE ticket_id=$1`,[ticket.id])).rows;assert.equal(times.length,1);assert.equal(times[0].minutes_active,'1');assert.ok(times[0].ended_at);
   for(const width of [320,375,768,1440])for(const dark of [false,true]){await worker.setViewportSize({width,height:width<768?812:1000});await worker.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);assert.equal(await worker.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Native technical workspace overflow '+width);}
-  assert.equal(await worker.locator('html').getAttribute('dir'),'rtl');assert.deepEqual(errors,[]);check('real technician browser queue start, persisted diagnosis and exact timer stop; Persian RTL, four widths and both themes');
+  await worker.getByRole('tab',{name:'ارسال پستی',exact:true}).click();
+  await worker.getByRole('tabpanel',{name:'ارسال پستی',exact:true}).getByLabel('کد رهگیری پستی').waitFor();
+  assert.equal(await worker.locator('html').getAttribute('dir'),'rtl');assert.deepEqual(errors,[]);check('technician saves diagnosis from Check-in, stops the timer in its own tab and opens Postal Dispatch; Persian RTL at four widths and both themes');
  }finally{await context.close();}
 }
