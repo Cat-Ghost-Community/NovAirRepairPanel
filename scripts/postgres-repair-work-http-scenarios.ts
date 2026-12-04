@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {PostgresDatabase} from '../src/lib/db/postgres';
 import {postgresRelation} from '../src/lib/db/postgres-auth';
+import {statusFa} from '../src/lib/status-fa';
 type Request=(path:string,method?:string,body?:unknown,cookie?:string,key?:string)=>Promise<Response>;
 async function successful<T>(response:Response):Promise<T>{assert.equal(response.status,200,await response.clone().text());return response.json() as Promise<T>;}
 export async function postgresRepairWorkHttpAcceptance(c:{db:PostgresDatabase;schema:string;request:Request;owner:string;one:string;two:string;techOne:string;techTwo:string;customerId:number;deviceId:number;check:(message:string)=>void}){
@@ -29,10 +30,10 @@ export async function postgresRepairWorkHttpAcceptance(c:{db:PostgresDatabase;sc
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('messages')} WHERE ticket_id=$1 AND status<>'queued'`,[ticket.id])).rows[0].n,'0');
  assert.deepEqual((await db.query(`SELECT (SELECT COUNT(*) FROM ${t('payments')}) receipts,(SELECT COUNT(*) FROM ${t('accounting_journals')}) journals,(SELECT COUNT(*) FROM ${t('inventory_movements')}) movements`)).rows[0],financial);
  check('native HTTP assigned start, diagnosis, exact timer settlement, legal status/QC, branch/replay/stale guards and actual queued notices preserve financial/stock sources');
- return create('http-work-browser-intake');
+ return {...await create('http-work-browser-intake'),transferTicket:await create('http-work-browser-estimate-transfer')};
 }
 
-export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:PostgresDatabase;schema:string;origin:string;techOne:string;ticket:{id:number;number:string};check:(message:string)=>void}){
+export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:PostgresDatabase;schema:string;origin:string;techOne:string;ticket:{id:number;number:string;transferTicket:{id:number;number:string}};check:(message:string)=>void}){
  const {page,db,schema,origin,techOne,ticket,check}=c,t=(n:string)=>postgresRelation(schema,n),browser=page.context().browser();assert.ok(browser);
  const context=await browser.newContext();try{
   await context.addCookies(techOne.split(';').map(part=>{const index=part.indexOf('=');return {name:part.slice(0,index).trim(),value:part.slice(index+1).trim(),url:origin,httpOnly:true,sameSite:'Lax' as const};}));
@@ -86,5 +87,17 @@ export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:Postgr
   await worker.getByRole('tab',{name:'ارسال پستی',exact:true}).click();
   await worker.getByRole('tabpanel',{name:'ارسال پستی',exact:true}).getByLabel('کد رهگیری پستی').waitFor();
   assert.equal(await worker.locator('html').getAttribute('dir'),'rtl');assert.deepEqual(errors,[]);check('separate browser sessions see the QC queue update after committed changes, and documented rejection appears in the manager recovery filter');
+  await worker.goto(origin+'/repairs/'+ticket.transferTicket.id);
+  const transferBar=worker.getByRole('group',{name:'انتقال وضعیت پذیرش'});
+  const steps=['Received','Waiting for Diagnosis','Diagnosing','Estimate Prepared','Waiting for Customer Approval'];
+  for(const status of steps){
+   const decision=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.transferTicket.id}/status`)&&r.request().method()==='POST');
+   await transferBar.getByRole('button',{name:statusFa(status),exact:true}).click();
+   const response=await decision;
+   assert.equal(response.status(),200,await response.text());
+  }
+  assert.equal((await db.query(`SELECT s.name FROM ${t('repair_tickets')} t JOIN ${t('repair_statuses')} s ON s.id=t.status_id WHERE t.id=$1`,[ticket.transferTicket.id])).rows[0].name,steps.at(-1));
+  assert.deepEqual(errors,[]);
+  check('staff use successive transfer buttons through waiting for diagnosis, diagnosis, estimate and customer approval without reloading the browser');
  }finally{await context.close();}
 }

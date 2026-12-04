@@ -89,6 +89,10 @@ export function QueueClient({ userName,allowClaim=false,native=false }: { userNa
   };
 
   const total = data?.paging?.total ?? (data ? data.not_started.length + data.in_progress.length + data.ready.length : 0);
+  const statusActions = (card: AssignTicketCard) => (card.allowed_next??[]).map(status=>(
+    <button key={status} className="btn-secondary btn-sm" disabled={busyId!==null}
+      onClick={()=>void transition(card,status)}>{statusFa(status)}</button>
+  ));
 
   return (
     <div className="flex h-full flex-col">
@@ -150,16 +154,19 @@ export function QueueClient({ userName,allowClaim=false,native=false }: { userNa
                     <RepairQueueCard
                       key={c.id}
                       card={c}
-                      actions={
+                      actions={<>
+                        {c.can_start&&(
                         <button
                           className="btn-primary btn-sm !h-7 !px-2 text-[11px]"
-                          disabled={busyId === c.id}
+                          disabled={busyId !== null}
                           onClick={() => void startRepair(c)}
                         >
                           <Icon name="wrench" size={12} />
-                          {busyId === c.id ? "در حال شروع…" : data.mode==='legacy'?'شروع تعمیر':'دریافت و شروع کار'}
+                          {busyId === c.id ? "در حال شروع…" : ['New','Received','Waiting for Diagnosis'].includes(c.status_name)?'دریافت و شروع کار':'شروع تعمیر'}
                         </button>
-                      }
+                        )}
+                        {statusActions(c)}
+                      </>}
                     />
                   ))}
                 </div>
@@ -180,20 +187,7 @@ export function QueueClient({ userName,allowClaim=false,native=false }: { userNa
                     <RepairQueueCard
                       key={c.id}
                       card={c}
-                      actions={
-                        <>
-                          {(c.allowed_next ?? []).slice(0, 3).map((s) => (
-                            <button
-                              key={s}
-                              className="btn-secondary btn-sm !h-7 !px-2 text-[11px]"
-                              disabled={native||busyId === c.id}
-                              onClick={() => void transition(c, s)}
-                            >
-                              {statusFa(s)}
-                            </button>
-                          ))}
-                        </>
-                      }
+                      actions={<>{statusActions(c)}</>}
                     />
                   ))}
                 </div>

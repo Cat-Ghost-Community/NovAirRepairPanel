@@ -17,6 +17,8 @@ import {Pagination} from '@/components/pagination';
 
 import { requirePageAccess } from "@/lib/page-access";
 
+import {hasPageAccess} from '@/lib/page-permissions';
+import {repairStatusOptions} from '@/lib/repair-transition-policy';
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
@@ -60,7 +62,8 @@ export default async function RepairDetailPage({ params,searchParams }: { params
      if(managedStage!=null&&!['general','diagnosis','approved_queue','repair'].includes(managedStage))canAssign=false;
      const canTechnical=open&&technicalPhase&&assignedActor&&await canWork('repairs.edit'),canStatus=open&&technicalPhase&&assignedActor&&await canWork('repairs.status'),canTrack=technicalPhase&&(access.policy.mode==='legacy'||assigned)&&await canWork('repairs.notes');
      const canItems=open&&(managedStage==null||managedStage==='diagnosis')&&assignedActor&&await canWork('repairs.parts.add'),canEstimate=open&&(managedStage==null||managedStage==='diagnosis')&&assignedActor&&await canWork('estimates.create'),canDeliver=!bundle.t.delivery_signature&&['Ready for Pickup','Delivered'].includes(String(bundle.t.status_name))&&(managedStage==null||managedStage==='reception')&&hasPerm(state.permissions,'repairs.deliver')&&hasPerm(state.permissions,'repairs.status');
-     return {...bundle,canCancel:open&&await canWork('repairs.status'),cancellationReview:bundle.t.status_name==='Cancelled'?(await postgresCancellationPosition(database,schema,ticketId)).requiresReview:false,canFinancial:!bundle.hidePrices&&(managedStage==null||managedStage==='reception')&&hasPerm(state.permissions,'invoices.create'),canAssign,canItems,canEstimate,canDeliver,managedStage,showManaged:managedStage!=null||access.policy.mode==='managed',canTechnical,canReveal:canTechnical,canStatus,canQc:open&&bundle.t.status_name==='Quality Control'&&(managedStage==null||managedStage==='repair')&&await canWork('repairs.status'),canTrack,allowedNext:canStatus?bundle.statuses.filter(s=>!['Delivered','Cancelled'].includes(String(s.name))&&bundle.t.status_name!=='Quality Control'&&(Array.isArray(access.ticket.allowed_next)?access.ticket.allowed_next:JSON.parse(String(bundle.t.allowed_next??'[]'))).includes(s.name)):[],canNotes:await new PostgresRepairNotes(database,schema).canWrite(token,state.scope?.branchId??null,ticketId)};
+     const next=repairStatusOptions(String(bundle.t.status_name),JSON.parse(String(bundle.t.allowed_next??'[]')),managedStage,access.policy.mode==='legacy'||assigned||bundle.t.technician_id!=null||bundle.t.technician2_id!=null);
+     return {...bundle,canRefer:open&&bundle.t.status_category!=='closed'&&hasPageAccess(state.permissions,'/repairs/branch-referrals'),canCancel:open&&await canWork('repairs.status'),cancellationReview:bundle.t.status_name==='Cancelled'?(await postgresCancellationPosition(database,schema,ticketId)).requiresReview:false,canFinancial:!bundle.hidePrices&&(managedStage==null||managedStage==='reception')&&hasPerm(state.permissions,'invoices.create'),canAssign,canItems,canEstimate,canDeliver,managedStage,showManaged:managedStage!=null||access.policy.mode==='managed',canTechnical,canReveal:canTechnical,canStatus,canQc:open&&bundle.t.status_name==='Quality Control'&&(managedStage==null||managedStage==='repair')&&await canWork('repairs.status'),canTrack,allowedNext:canStatus?bundle.statuses.filter(s=>next.includes(s.name)):[],canNotes:await new PostgresRepairNotes(database,schema).canWrite(token,state.scope?.branchId??null,ticketId)};
     }catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))notFound();throw error;}
    }
 
@@ -146,7 +149,7 @@ export default async function RepairDetailPage({ params,searchParams }: { params
         </div>
 
         {/* Status transition bar */}
-        {canAssign && <Link href={`/repairs/branch-referrals?ticket=${encodeURIComponent(String(t.number))}`} className="btn-secondary btn-sm">????? ??? ???</Link>}
+        {data.canRefer && <Link href={`/repairs/branch-referrals?${new URLSearchParams({ticket:String(t.number),...(t.branch_id==null?{}:{source:String(t.branch_id)})})}`} className="btn-secondary btn-sm">ارجاع بین شعب</Link>}
         {canStatus && allowedNext.length > 0 && (
           <RepairStatusTransitions ticketId={Number(t.id)} version={(Number(t.work_version))} statuses={allowedNext.filter(s=>s.name!=="Delivered").map(s=>({id:Number(s.id),name:String(s.name),color:String(s.color??'')}))}>
             {allowedNext.filter(s=>s.name==="Delivered").map(s=><DeliverSignatureButton key={s.id} ticketId={t.id} statusName={s.name} customerName={`${t.first_name} ${t.last_name ?? ""}`.trim()} color={s.color}/>)}

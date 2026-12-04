@@ -34,7 +34,7 @@ export default async function StaffReportsPage({searchParams}: {searchParams: Pr
 
   return <div className="space-y-4 p-4 sm:p-6">
     <header className="page-head"><h1 className="page-title">گزارش‌های کارکنان</h1><p className="page-sub">گزارش‌های ثبت‌شده، زمان کار و پرونده‌های هر کارمند را در محدودهٔ شعبهٔ مجاز بررسی کنید.</p></header>
-    <form action={base} className="card card-pad grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
+    <form action={base} className="card card-pad panel-field-grid gap-3">
       <label className="min-w-0"><span className="label">نام کارمند یا شعبه</span><input className="input" name="q" maxLength={100} defaultValue={query.q}/></label>
       <label className="min-w-0"><span className="label">از تاریخ</span><input className="input" name="from" type="date" dir="ltr" defaultValue={query.from}/></label>
       <label className="min-w-0"><span className="label">تا تاریخ</span><input className="input" name="to" type="date" dir="ltr" defaultValue={query.to}/></label>

@@ -7,6 +7,7 @@ import { PHASE_META, DEVICE_TYPE_FA_ASSIGN, type AssignTicketCard } from "@/lib/
 import { timeAgo } from "@/lib/format";
 import { JourneyButton } from "@/components/journey-drawer";
 import { Checkbox } from "@/components/checkbox";
+import { StatusBadge } from "@/components/ui";
 
 /**
  * کارت دستگاه در کارتابل‌ها — رنگ لبه از فاز ذخیره‌شده می‌آید:
@@ -50,6 +51,7 @@ export function RepairQueueCard({
               {meta.short}
             </span>
             {card.qc_failed && <span className="badge-red inline-flex items-center gap-1"><Icon name="ban" size={12} /> رد کنترل کیفیت</span>}
+            <StatusBadge name={card.status_name} color={card.status_color ?? undefined} />
             {card.priority === "urgent" && <span className="badge-red !text-[10px]">فوری</span>}
             {card.priority === "high" && <span className="badge-amber !text-[10px]">مهم</span>}
             {card.delayed && (

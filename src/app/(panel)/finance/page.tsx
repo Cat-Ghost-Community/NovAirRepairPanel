@@ -1,4 +1,4 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import {Icon} from "@/components/icon";
 import {readyApplicationPostgres} from "@/lib/db/pg-application";
 import {postgresOperationalFinance,postgresFinanceBreakdowns} from "@/lib/db/pg-operational-finance";
@@ -102,7 +102,7 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
         </section>
       </div>
 
-      <section className="card grid gap-3 p-4 sm:grid-cols-3 sm:p-5" aria-label="مانده‌های فعلی">
+      <section className="card panel-field-grid gap-3 p-4 sm:p-5" aria-label="مانده‌های فعلی">
         {balances.map(row=><div className="min-w-0" key={row.label}><p className="text-sm text-zinc-600 dark:text-zinc-300">{row.label}</p><p className="mt-1 text-lg font-bold wrap-anywhere">{fmtMoney(row.amount,unit)}</p></div>)}
       </section>
 
@@ -125,7 +125,7 @@ export default async function FinancePage({searchParams}:{searchParams:Promise<{
 
       <FinanceNavigation permissions={permissions} central={["owner","admin"].includes(session.user.role)}/>
 
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className="panel-split-grid gap-3">
         <section className="card min-w-0 p-4 sm:p-5">
           <h2 className="font-bold">اقلام فاکتور به تفکیک تعمیرکار</h2>
           {byTech.length? <dl className="mt-2 divide-y divide-zinc-200 dark:divide-zinc-800">

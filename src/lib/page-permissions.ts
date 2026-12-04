@@ -1,4 +1,4 @@
-import {hasPerm} from './perms-shared';
+import {BRANCH_REFERRAL_PERMISSION,hasPerm} from './perms-shared';
 
 /** Route authorization is enforced by the server layout, separately from navigation visibility. */
 export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
@@ -19,7 +19,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
 const PAGE_PERMISSIONS: Readonly<Record<string, string>> = {
   '/repairs/new': 'repairs.create', '/repairs/quick': 'repairs.create', '/repairs/bulk': 'repairs.create',
   '/repairs/assignment': 'repairs.assign',
-  '/repairs/branch-referrals': 'repairs.assign',
+  '/repairs/branch-referrals': BRANCH_REFERRAL_PERMISSION,
 };
 
 const ADDITIONAL_PAGE_PERMISSIONS: Readonly<Record<string, string>> = {

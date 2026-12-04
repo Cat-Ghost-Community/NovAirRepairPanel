@@ -1,3 +1,5 @@
+import {BRANCH_REFERRAL_PERMISSION} from './perms-shared';
+
 /** Shared role definitions; no database initialization or server framework imports. */
 export const ROLE_LABELS: Record<string, string> = {
   owner: "صاحب کسب‌وکار",
@@ -28,7 +30,7 @@ export function hasRestrictedTechnicianRole(user:{role:string;roles?:readonly st
 
 const ALL = ["*"];
 export const ROLE_PERMISSIONS: Record<string, string[]> = {
-  owner: ALL,
+  owner: [...ALL, BRANCH_REFERRAL_PERMISSION],
   admin: ALL,
   manager: [
     "repairs.*", "customers.*", "devices.*", "inventory.*", "suppliers.*", "purchasing.*",

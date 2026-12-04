@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/ui";
 import { toFaDigits } from "@/lib/format";
 import {postFinancial} from '@/lib/financial-client';
+import {BRANCH_REFERRAL_PERMISSION} from '@/lib/perms-shared';
 
 type Catalog = { group: string; perms: Array<{ key: string; label: string }> };
 type Perm = { perm: string; effect: "allow" | "deny" };
@@ -72,7 +73,11 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
     if (!tpl) return;
     const m = new Map<string, "allow" | "deny">();
     for (const p of tpl.perms) m.set(p, "allow");
-    setPerms(m);
+    setPerms(prev=>{
+      const current=prev.get(BRANCH_REFERRAL_PERMISSION);
+      if(current)m.set(BRANCH_REFERRAL_PERMISSION,current);
+      return m;
+    });
     setDirty(true);
     toast(`قالب «${tpl.label}» اعمال شد — برای ثبت، ذخیره کنید`);
   };
@@ -86,8 +91,12 @@ export function PermissionsEditor({ users, currentUserRole }: { users: Array<{ i
     permissionData(`/api/team/permissions?user_id=${sourceId}`,controller.signal).then((d) => {
       if(controller.signal.aborted)return;
       const m = new Map<string, "allow" | "deny">();
-      for (const p of d.userPerms ?? []) m.set(p.perm, p.effect);
-      setPerms(m);
+      for (const p of d.userPerms ?? []) if(p.perm!==BRANCH_REFERRAL_PERMISSION)m.set(p.perm, p.effect);
+      setPerms(prev=>{
+        const current=prev.get(BRANCH_REFERRAL_PERMISSION);
+        if(current)m.set(BRANCH_REFERRAL_PERMISSION,current);
+        return m;
+      });
       setDirty(true);
       toast(`دسترسی از «${source.name}» کپی شد — برای ثبت، ذخیره کنید`);
     }).catch(error=>{if(!controller.signal.aborted)toast(error.message,'error');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});

@@ -2,7 +2,7 @@ import {type NextRequest} from 'next/server';
 import {postgresFailure} from '@/lib/db/pg-http';
 import {postgresFinancialRequest} from '@/lib/db/pg-financial-http';
 import {subscribePostgresLive} from '@/lib/db/pg-live';
-import {hasPerm} from '@/lib/perms-shared';
+import {BRANCH_REFERRAL_PERMISSION,hasPerm} from '@/lib/perms-shared';
 
 export const dynamic = 'force-dynamic';
 const sessionRefreshMs = 45_000;
@@ -15,7 +15,7 @@ export async function GET(req:NextRequest) {
     const canSeeRepairs = hasPerm(permissions,'repairs.view');
     const topics = new Set([
       ...(canSeeRepairs?['repairs']:[]),
-      ...(canSeeRepairs&&hasPerm(permissions,'repairs.assign')?['referrals']:[]),
+      ...(canSeeRepairs&&hasPerm(permissions,BRANCH_REFERRAL_PERMISSION)?['referrals']:[]),
       ...(hasPerm(permissions,'dashboard.view')?['operations']:[]),
     ]);
     const encoder = new TextEncoder();
@@ -61,7 +61,8 @@ export async function GET(req:NextRequest) {
             update(payload){
               const [topic,id]=payload.split(':');
               const personal=topic==='notifications'||topic==='chat'&&hasPerm(permissions,'chat.view');
-              if(personal?id===String(user):topics.has(topic)&&(branchId===null||id===String(branchId))){
+              const eventBranch=topic==='referrals'&&scope.session.user.role!=='owner'?scope.session.user.branch_id:branchId;
+              if(personal?id===String(user):topics.has(topic)&&(eventBranch===null?topic!=='referrals'||scope.session.user.role==='owner':id===String(eventBranch))){
                 write(`event: update\ndata: ${topic}\n\n`);
               }
             },

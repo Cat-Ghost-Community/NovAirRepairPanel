@@ -5,6 +5,7 @@ import {postgresRelation,postgresEffectivePermissions,type Scope} from './postgr
 import {postgresWorkflowSupervisor} from './pg-repair-workflow';
 import {pgId} from './pg-customer-finance';
 import type {PostgresDatabase} from './postgres';
+import {managedStatusTransition} from '../repair-transition-policy';
 
 /** Frozen M32 fingerprint: approval follows the original quote and warranty
  * terms; assignment, consumed stock and actual acquisition cost are separate. */
@@ -25,10 +26,12 @@ export async function assertPostgresManagedQuote(db:PostgresDatabase,schema:stri
  if(customerApproved){const estimate=(await db.query(`SELECT status,approved_at,signature_data FROM ${q('estimates')} WHERE id=$1`,[state.estimate_id])).rows[0];if(!estimate||estimate.status!=='approved'||!estimate.approved_at||!estimate.signature_data)throw new HttpError(409,'تعمیر فقط پس از تأیید داخلی و امضای مشتری مجاز است.');}
  return state;
 }
-export async function assertPostgresManagedWork(db:PostgresDatabase,schema:string,scope:Scope,ticket:Record<string,unknown>,kind:string,nextStatus?:string){
+export async function assertPostgresManagedWork(db:PostgresDatabase,schema:string,scope:Scope,ticket:Record<string,unknown>,kind:string,nextStatus?:string,qualityDecision=false){
  const state=(await db.query(`SELECT * FROM ${postgresRelation(schema,'managed_repair_cases')} WHERE ticket_id=$1`,[ticket.id])).rows[0];if(!state)return null;
  const assigned=[ticket.technician_id,ticket.technician2_id].includes(String(scope.session.user.id));
  if(kind==='status'){
+  if(nextStatus&&(!managedStatusTransition(String(state.stage),nextStatus)||!qualityDecision&&nextStatus!=='Cancelled'&&scope.session.user.role!=='owner'&&!assigned))
+   throw new HttpError(409,'این انتقال باید از مسیر تحویل پرونده یا توسط تعمیرکار مسئول انجام شود.');
   if(['In Repair','Quality Control','Waiting for Parts','Returned for Rework','Approved'].includes(nextStatus??'')){if(state.stage!=='repair')throw new HttpError(409,'پرونده هنوز برای تعمیر تأیید و ارجاع نشده است.');await assertPostgresManagedQuote(db,schema,pgId(ticket.id),true);}
   if(['Ready for Pickup','Delivered'].includes(nextStatus??'')&&state.stage!=='reception')throw new HttpError(409,'ابتدا تعمیرکار باید دستگاه را به پذیرش تحویل دهد.');
   if(['Diagnosing','Waiting for Diagnosis'].includes(nextStatus??'')&&state.stage!=='diagnosis'||nextStatus==='Estimate Prepared'&&!['manager_review','owner_review'].includes(String(state.stage))||nextStatus==='Waiting for Customer Approval'&&state.stage!=='customer_approval')throw new HttpError(409,'این انتقال باید از مسیر تحویل پرونده انجام شود.');

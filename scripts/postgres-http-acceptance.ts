@@ -110,6 +110,10 @@ async function main(){
   const chat=await postgresChatHttpAcceptance({db,schema,request,owner,one,two,oneId:2,twoId:3,check});
   const merge=await postgresMergeHttpAcceptance({db,schema,request,owner,one,two,customer:saved.id,check});
   const repair=await postgresRepairHttpAcceptance({db,schema,request,owner,one,two,customerId:saved.id,deviceId:operations.deviceId,check});
+  for(const [index,cookie] of [reviewer,one].entries()){
+   assert.equal((await request('/api/repairs/branch-referrals','POST',{ticket_number:repair.number,destination_branch_id:2,note:'Denied cross-branch request'},cookie,'http-no-branch-referral-'+index)).status,403);
+  }
+  check('administrators and reception employees cannot open an inter-branch referral without an explicit owner grant');
   await postgresRepairNotesHttpAcceptance({db,schema,request,owner,one,two,ticketId:repair.ticketId,check});
   await postgresAppointmentsHttpAcceptance({db,schema,request,owner,one,two,customerId:saved.id,check});
   await postgresComplaintsHttpAcceptance({db,schema,request,owner,one,two,customerId:saved.id,check});
@@ -154,13 +158,14 @@ async function main(){
     await page.locator('aside a[href="/staff-reports"]').first().waitFor({state:'visible'});
     assert.equal(await page.locator('a[href="/appointments"]').count(),0);
     await page.setViewportSize({width:375,height:900});
-    await page.goto(origin+'/repairs/branch-referrals?ticket='+encodeURIComponent(repair.number));
+    await page.goto(origin+'/repairs/branch-referrals?source=1&ticket='+encodeURIComponent(repair.number));
+    assert.equal(await page.getByLabel('شعبهٔ مقصد').locator('option[value="1"]').count(),0);
     await page.getByLabel('شعبهٔ مقصد').selectOption('2');
     await page.getByLabel('دلیل ارجاع و کار درخواستی').fill('بررسی قطعه در شعبهٔ مقصد');
     const postedReferral=page.waitForResponse(item=>item.url().endsWith('/api/repairs/branch-referrals')&&item.request().method()==='POST');
     await page.getByRole('button',{name:'ارسال به شعبه',exact:true}).click();
     const referralResponse=await postedReferral;assert.equal(referralResponse.status(),200,await referralResponse.text());
-    await page.waitForURL('**/repairs/branch-referrals?referral=*');
+    await page.waitForURL(url=>url.pathname==='/repairs/branch-referrals'&&url.searchParams.has('referral'));
     await page.getByText('بررسی قطعه در شعبهٔ مقصد',{exact:true}).waitFor();
     await page.getByLabel('اقدام',{exact:true}).selectOption('accept');
     await page.getByLabel('توضیح اقدام',{exact:true}).fill('دستگاه به شعبهٔ مقصد رسید');
@@ -169,7 +174,23 @@ async function main(){
     const acceptedResponse=await acceptedReferral;assert.equal(acceptedResponse.status(),200,await acceptedResponse.text());
     await page.getByText('دستگاه به شعبهٔ مقصد رسید',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    check('mobile inter-branch referral creates and accepts a documented handoff through the panel with no horizontal overflow');
+    for(const [action,note] of [['return','نتیجهٔ تست و دستگاه به مبدأ ارسال شد'],['close','دستگاه و نتیجه در مبدأ دریافت شد']]){
+      await page.getByLabel('اقدام',{exact:true}).selectOption(action);
+      await page.getByLabel('توضیح اقدام',{exact:true}).fill(note);
+      const decision=page.waitForResponse(item=>item.url().endsWith('/api/repairs/branch-referrals')&&item.request().method()==='PATCH');
+      await page.getByRole('button',{name:'ثبت اقدام',exact:true}).click();
+      const result=await decision;assert.equal(result.status(),200,await result.text());
+      await page.getByText(note,{exact:true}).waitFor();
+    }
+    await page.getByRole('link',{name:'بازگشت به فهرست ارجاع‌ها',exact:true}).click();
+    await page.getByRole('link',{name:'پایان‌یافته',exact:true}).click();
+    await page.locator('a[aria-current="page"]').filter({hasText:'پایان‌یافته'}).waitFor();
+    const search=page.getByLabel('شمارهٔ پذیرش، نام شعبه یا دستگاه');
+    await search.fill(repair.number);
+    await page.locator('form').filter({has:search}).getByRole('button',{name:'جستجو',exact:true}).click();
+    await page.waitForURL(url=>url.searchParams.get('q')===repair.number&&url.searchParams.get('view')==='archive');
+    await page.getByRole('link',{name:'جزئیات ارجاع '+repair.number,exact:true}).waitFor();
+    check('mobile inter-branch referral selects two distinct branches, completes the handoff and finds it in searchable history');
     await page.goto(origin+'/staff-reports');
     await page.getByRole('link',{name:/کارمند یک/}).click();
     await page.getByText(reportSummary,{exact:true}).waitFor();
@@ -201,9 +222,52 @@ async function main(){
     assert.equal(await page.getByRole('columnheader').nth(mobileIndex-1).innerText(),'مشتری');
     assert.match(await receptionRow.getByRole('cell').nth(mobileIndex-1).innerText(),/Fixture/);
     assert.equal(await receptionRow.getByRole('cell').nth(mobileIndex).innerText(),payload.mobile);
+    const technicianHeader=page.getByRole('columnheader',{name:'تعمیرکار',exact:true});
+    const technicianIndex=await technicianHeader.evaluate(cell=>(cell as HTMLTableCellElement).cellIndex);
+    const assignedRow=page.getByRole('row').filter({hasText:workTicket.number});
+    await page.goto(origin+'/repairs?q='+encodeURIComponent(workTicket.number));
+    const technicianName=(await db.query(`SELECT u.name FROM ${table('repair_tickets')} t JOIN ${table('users')} u ON u.id=t.technician_id WHERE t.id=$1`,[workTicket.id])).rows[0].name as string;
+    const technicianCell=assignedRow.getByRole('cell').nth(technicianIndex);
+    assert.equal(await technicianCell.innerText(),technicianName);
+    assert.equal(await technicianCell.locator('img,svg,[title]').count(),0);
+    for(const width of [320,375,768,1024,1440]){
+      await page.setViewportSize({width,height:900});
+      const phone=page.locator('bdi').filter({hasText:payload.mobile}).filter({visible:true}).first();
+      await phone.waitFor();
+      const geometry=await phone.evaluate(element=>{
+        const range=document.createRange();
+        range.selectNodeContents(element);
+        const visibleWidth=element.closest('dd,td')?.getBoundingClientRect().width??0;
+        return {singleLine:range.getClientRects().length===1,contained:element.getBoundingClientRect().width<=visibleWidth};
+      });
+      assert.deepEqual(geometry,{singleLine:true,contained:true},'mobile number at '+width);
+    }
+    await page.goto(origin+'/repairs?q='+encodeURIComponent(repair.number));
     assert.equal(await receptionRow.getByRole('cell').first().getByText(/Actual native intake/).count(),0);
     await receptionRow.getByRole('cell',{name:formattedReceptionDate,exact:true}).waitFor();
     check('desktop and mobile admissions display the phone beside the customer, a separate fault field and the full Persian registration date');
+    for(const route of ['/workspace','/dashboard','/staff-reports','/settings','/reports','/finance','/repairs/assignment','/repairs/branch-referrals']){
+      await page.goto(origin+route);
+      for(const width of [320,375,768,1024,1440]){
+        await page.setViewportSize({width,height:900});
+        const layout=await page.locator('#main-content').evaluate(main=>{
+          const parts=Array.from(main.querySelectorAll('.panel-field-grid, .panel-split-grid'));
+          const aligned=parts.every(grid=>{
+            const boxes=Array.from(grid.children,child=>child.getBoundingClientRect()).filter(box=>box.width>0&&box.height>0);
+            return boxes.every((box,index)=>boxes.slice(index+1).every(other=>
+              Math.min(box.right,other.right)-Math.max(box.left,other.left)<=1 ||
+              Math.min(box.bottom,other.bottom)-Math.max(box.top,other.top)<=1));
+          });
+          return {
+            withinPanel:main.scrollWidth<=main.clientWidth+1,
+            withinGrids:parts.every(grid=>grid.scrollWidth<=grid.clientWidth+1),
+            aligned,
+          };
+        });
+        assert.deepEqual(layout,{withinPanel:true,withinGrids:true,aligned:true},route+' at '+width);
+      }
+    }
+    check('eight operational routes keep forms and cards within the panel at five viewport widths');
     await page.setViewportSize({width:375,height:900});
     await page.goto(origin+'/team');
     await page.getByRole('button',{name:'+ افزودن کاربر',exact:true}).click();

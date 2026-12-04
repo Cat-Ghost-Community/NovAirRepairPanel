@@ -109,6 +109,7 @@ export type AssignTicketCard = {
   created_at: string;
   status_name: string;
   qc_failed?: boolean;
+  can_start?: boolean;
   status_color: string | null;
   status_category: string | null;
   technician_id: number | null;

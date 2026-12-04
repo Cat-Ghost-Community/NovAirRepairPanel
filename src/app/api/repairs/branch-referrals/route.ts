@@ -3,10 +3,11 @@ import { PostgresBranchReferrals } from '@/lib/db/pg-branch-referrals';
 import { postgresFinancialRequest } from '@/lib/db/pg-financial-http';
 import { postgresFailure } from '@/lib/db/pg-http';
 import { readRequestJson } from '@/lib/request-json';
+import { BRANCH_REFERRAL_PERMISSION } from '@/lib/perms-shared';
 
 async function mutate(req: NextRequest) {
   try {
-    const {database,schema,token,branchId} = await postgresFinancialRequest(req,'repairs.assign');
+    const {database,schema,token,branchId} = await postgresFinancialRequest(req,BRANCH_REFERRAL_PERMISSION);
     const referrals = new PostgresBranchReferrals(database,schema);
     const body = await readRequestJson(req), key = req.headers.get('idempotency-key');
     const result = await (req.method==='POST' ? referrals.create(token,branchId,body,key) : referrals.decide(token,branchId,body,key));

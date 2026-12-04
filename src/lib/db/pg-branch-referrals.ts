@@ -1,8 +1,9 @@
-import { branchReferralActions, type BranchReferral, type BranchReferralAction, type BranchReferralState } from '../branch-referral';
+import { branchReferralActions, branchReferralViews, type BranchReferral, type BranchReferralAction, type BranchReferralState, type BranchReferralView } from '../branch-referral';
+import { toEnDigits } from '../format';
 import { HttpError } from '../http-error';
+import { BRANCH_REFERRAL_PERMISSION, hasPerm } from '../perms-shared';
 import { pgId, pgRecord, pgText, postgresFinancialAudit } from './pg-customer-finance';
 import { requirePostgresIdentity } from './pg-app-auth';
-import { postgresAssignmentAuthority } from './pg-repair-workflow';
 import { postgresRelation, type Scope } from './postgres-auth';
 import { postgresDurableOperation } from './postgres-operations';
 import { safePostgresInteger, type PostgresDatabase } from './postgres';
@@ -17,31 +18,48 @@ export class PostgresBranchReferrals {
   private q(name: string) { return postgresRelation(this.schema, name); }
 
   private async authority(token: string, branch: number | null) {
-    const identity = await requirePostgresIdentity(this.db, this.schema, token, 'repairs.assign', branch);
-    await requirePostgresIdentity(this.db, this.schema, token, 'repairs.view', identity.branchId);
-    if (identity.branchId != null) await postgresAssignmentAuthority(this.db, this.schema, identity, identity.branchId);
-    return identity;
+    const identity = await requirePostgresIdentity(this.db, this.schema, token, BRANCH_REFERRAL_PERMISSION, branch);
+    if (!hasPerm(identity.permissions,'repairs.view')) throw new HttpError(403,'مجوز مشاهدهٔ پذیرش لازم است.');
+    if (identity.session.user.role==='owner') return identity;
+    const employment = identity.session.user.branch_id;
+    if (employment==null || branch!=null&&branch!==employment) throw new HttpError(403,'ارجاع فقط در شعبهٔ محل اشتغال مجاز است.');
+    if (identity.branchId===employment) return identity;
+    return requirePostgresIdentity(this.db,this.schema,token,BRANCH_REFERRAL_PERMISSION,employment);
   }
 
-  async list(token: string, branch: number | null, direction: Direction, page: number, focus: number | null) {
-    if (!['inbound','outbound','all'].includes(direction) || !Number.isSafeInteger(page) || page<1 || page>10000) {
+  async list(token: string, branch: number | null, direction: Direction, page: number, focus: number | null,
+    filters: {view?:BranchReferralView;search?:string} = {}) {
+    const view = filters.view??'all', search = toEnDigits(filters.search??'').trim();
+    if (!['inbound','outbound','all'].includes(direction) || !Number.isSafeInteger(page) || page<1 || page>10000 ||
+        !Object.hasOwn(branchReferralViews,view) || search.length>100 || search.includes('\0')) {
       throw new HttpError(400, 'فیلتر یا شمارهٔ صفحه معتبر نیست.');
     }
     return this.db.transaction(async () => {
       const {branchId} = await this.authority(token, branch);
       const records = (await this.db.query(`
-        SELECT r.*,ticket.number,concat_ws(' ',device.brand,device.model) device,src.name source,dst.name destination,
+        SELECT r.*,ticket.number,status.name ticket_status,concat_ws(' ',device.brand,device.model) device,src.name source,dst.name destination,
           (SELECT jsonb_agg(jsonb_build_object('version',e.version,'state',e.state,'actor',e.actor_name,
-            'note',e.note,'at',e.created_at) ORDER BY e.version)
+            'note',e.note,'at',e.created_at,'status',e.ticket_status) ORDER BY e.version)
             FROM ${this.q('branch_repair_referral_events')} e WHERE e.referral_id=r.id) events
         FROM ${this.q('branch_repair_referrals')} r
         JOIN ${this.q('repair_tickets')} ticket ON ticket.id=r.ticket_id
+        JOIN ${this.q('repair_statuses')} status ON status.id=ticket.status_id
         LEFT JOIN ${this.q('devices')} device ON device.id=ticket.device_id
         JOIN ${this.q('branches')} src ON src.id=r.source_branch_id
         JOIN ${this.q('branches')} dst ON dst.id=r.destination_branch_id
-        WHERE ($1::bigint IS NULL OR ($2<>'inbound' AND r.source_branch_id=$1) OR ($2<>'outbound' AND r.destination_branch_id=$1))
+        WHERE ($1::bigint IS NULL OR (r.source_branch_id=$1 AND ($3::bigint IS NOT NULL OR $2<>'inbound'))
+          OR (r.destination_branch_id=$1 AND ($3::bigint IS NOT NULL OR $2<>'outbound')))
           AND ($3::bigint IS NULL OR r.id=$3)
-        ORDER BY r.updated_at DESC,r.id DESC LIMIT $4 OFFSET $5`, [branchId, direction, focus, pageSize+1, (page-1)*pageSize])).rows;
+          AND ($3 IS NOT NULL OR (
+            ($6='' OR strpos(lower(translate(concat_ws(' ',ticket.number,src.name,dst.name,device.brand,device.model),
+              '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩','01234567890123456789')),lower($6))>0)
+            AND ($7='all'
+              OR $7='active' AND r.state IN ('pending','accepted','returned')
+              OR $7='archive' AND r.state IN ('closed','rejected','withdrawn')
+              OR $7='action' AND (r.state IN ('pending','accepted') AND ($1 IS NULL OR r.destination_branch_id=$1)
+                OR r.state='returned' AND ($1 IS NULL OR r.source_branch_id=$1)))
+          ))
+        ORDER BY r.updated_at DESC,r.id DESC LIMIT $4 OFFSET $5`, [branchId, direction, focus, pageSize+1, focus==null?(page-1)*pageSize:0, search, view])).rows;
       const referrals: BranchReferral[] = records.slice(0,pageSize).map(row => {
         const source = branchId==null || branchId===safePostgresInteger(row.source_branch_id);
         const destination = branchId==null || branchId===safePostgresInteger(row.destination_branch_id);
@@ -51,12 +69,13 @@ export class PostgresBranchReferrals {
           return (action.side==='source' ? source : destination) && action.from.some(previous => previous===state);
         });
         return {id:safePostgresInteger(row.id),version:Number(row.version),ticketId:source?safePostgresInteger(row.ticket_id):null,
-          ticketNumber:String(row.number),device:String(row.device).trim(),source:String(row.source),destination:String(row.destination),state,actions,events:row.events};
+          ticketNumber:String(row.number),ticketStatus:String(row.ticket_status),device:String(row.device).trim(),source:String(row.source),destination:String(row.destination),state,actions,events:row.events};
       });
-      const branches = (await this.db.query(`SELECT id,name FROM ${this.q('branches')}
-        WHERE is_active=1 AND id IS DISTINCT FROM $1::bigint ORDER BY name,id`, [branchId])).rows
+      const activeBranches = (await this.db.query(`SELECT id,name FROM ${this.q('branches')}
+        WHERE is_active=1 ORDER BY name,id`)).rows
         .map(row => ({id:safePostgresInteger(row.id),name:String(row.name)}));
-      return {referrals,branches,branchId,hasMore:records.length>pageSize};
+      const branches = activeBranches.filter(branch=>branch.id!==branchId);
+      return {referrals,branches,branchId,sourceBranch:activeBranches.find(branch=>branch.id===branchId)??null,hasMore:records.length>pageSize};
     }, {isolation:'repeatable read'});
   }
 
@@ -70,17 +89,18 @@ export class PostgresBranchReferrals {
 
   async create(token: string, branch: number | null, input: unknown, key: unknown): Promise<ReferralResult> {
     const body = pgRecord(input), number = pgText(body.ticket_number,100), destination = pgId(body.destination_branch_id);
-    const note = pgText(body.note,4000,true);
-    if (!number || !note) throw new HttpError(400, 'شمارهٔ پذیرش و دلیل ارجاع را وارد کنید.');
-    const {branchId} = await this.authority(token,branch);
+    const note = pgText(body.note,4000,true), requestedSource = body.source_branch_id==null?null:pgId(body.source_branch_id);
+    if (!number || !note) throw new HttpError(400, 'شمارهٔ پذیرش و دلیل ارجاع (حداقل پنج نویسه) را وارد کنید.');
+    if (branch!=null && requestedSource!=null && branch!==requestedSource) throw new HttpError(403,'شعبهٔ مبدأ با شعبهٔ فعال شما یکسان نیست.');
+    const {branchId} = await this.authority(token,requestedSource??branch);
     const ticket = (await this.db.query(`SELECT id,branch_id FROM ${this.q('repair_tickets')}
-      WHERE number=$1 AND ($2::bigint IS NULL OR branch_id=$2) LIMIT 2`, [number,branchId])).rows;
+      WHERE number IN ($1,$3) AND ($2::bigint IS NULL OR branch_id=$2) LIMIT 2`, [number,branchId,toEnDigits(number)])).rows;
     if (!ticket.length) throw new HttpError(404,'پذیرش در شعبهٔ مبدأ یافت نشد.');
     if (ticket.length>1) throw new HttpError(409,'شعبهٔ مبدأ این پذیرش را انتخاب کنید.');
     const ticketId = safePostgresInteger(ticket[0].id), source = safePostgresInteger(ticket[0].branch_id);
     if (source===destination) throw new HttpError(400,'مبدأ و مقصد باید متفاوت باشند.');
     return postgresDurableOperation(this.db,this.schema,token,{
-      permission:'repairs.assign',branchId:source,operation:'branch_referral.create',key,
+      permission:BRANCH_REFERRAL_PERMISSION,branchId:source,operation:'branch_referral.create',key,
       payload:{ticketId,destination,note},authorizeReplay:async()=>{await this.authority(token,source);},
     },async ({session})=>{
       await this.authority(token,source);
@@ -102,7 +122,7 @@ export class PostgresBranchReferrals {
   async decide(token: string, branch: number | null, input: unknown, key: unknown): Promise<ReferralResult> {
     const body = pgRecord(input), id = pgId(body.id), version = pgId(body.version);
     const note = pgText(body.note,4000,true);
-    if (!note || typeof body.action!=='string' || !Object.hasOwn(branchReferralActions,body.action)) throw new HttpError(400,'اقدام ارجاع معتبر نیست.');
+    if (!note || typeof body.action!=='string' || !Object.hasOwn(branchReferralActions,body.action)) throw new HttpError(400,'اقدام معتبر و توضیح حداقل پنج نویسه‌ای لازم است.');
     const action = branchReferralActions[body.action as BranchReferralAction];
     const {branchId} = await this.authority(token,branch);
     const allowed = async (lock: boolean) => {
@@ -117,7 +137,7 @@ export class PostgresBranchReferrals {
     };
     const {actingBranch} = await allowed(false);
     return postgresDurableOperation(this.db,this.schema,token,{
-      permission:'repairs.assign',branchId:actingBranch,operation:'branch_referral.decide',key,
+      permission:BRANCH_REFERRAL_PERMISSION,branchId:actingBranch,operation:'branch_referral.decide',key,
       payload:{id,version,action:body.action,note},authorizeReplay:async()=>{await allowed(false);},
     },async ({session})=>{
       const {row,recipient} = await allowed(true);

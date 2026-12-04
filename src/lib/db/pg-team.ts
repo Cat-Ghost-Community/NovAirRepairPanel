@@ -2,7 +2,7 @@ import {HttpError} from '../http-error';
 import {createHmac} from 'node:crypto';
 import {hashLoginPassword} from '../credential-verification';
 import {toEnDigits} from '../format';
-import {hasPerm} from '../perms-shared';
+import {BRANCH_REFERRAL_PERMISSION,hasPerm} from '../perms-shared';
 import {PERM_CATALOG,PERM_TEMPLATES} from '../permission-catalog';
 import {resolvePaging} from '../pagination';
 import {ROLE_ORDER,hasAccountRole,type AccountRole} from '../auth-roles';
@@ -129,7 +129,9 @@ export class PostgresTeam{
  async permissions(token:string|undefined,branch:number|null,id?:number){
   const scope=await requirePostgresIdentity(this.db,this.schema,token,'team.view',branch);let userPerms:Record<string,unknown>[]=[];
   if(id!=null){const user=(await this.db.query(`SELECT branch_id FROM ${this.q('users')} WHERE id=$1 AND ($2::bigint IS NULL OR branch_id=$2)`,[pgId(id),scope.branchId])).rows[0];if(!user)throw new HttpError(404,'کاربر یافت نشد.');userPerms=(await this.db.query(`SELECT perm,effect FROM ${this.q('user_permissions')} WHERE user_id=$1 ORDER BY perm`,[id])).rows;}
-  return {catalog:PERM_CATALOG,templates:PERM_TEMPLATES,userPerms};
+  const owner=scope.session.user.role==='owner';
+  return {catalog:owner?PERM_CATALOG:PERM_CATALOG.map(group=>({...group,perms:group.perms.filter(p=>p.key!==BRANCH_REFERRAL_PERMISSION)})),
+   templates:PERM_TEMPLATES,userPerms:owner?userPerms:userPerms.filter(p=>p.perm!==BRANCH_REFERRAL_PERMISSION)};
  }
  async setPermissions(token:string|undefined,payload:unknown,key:string|null){
   const b=pgRecord(payload),id=pgId(b.user_id),allowed=new Set([...PERM_CATALOG.flatMap(g=>g.perms.map(p=>p.key)),...Object.values(PERM_TEMPLATES).flatMap(t=>t.perms)]),perms=b.perms;
@@ -138,7 +140,11 @@ export class PostgresTeam{
   return this.command(token,'team.manage','user.permissions',payload,key,async scope=>{
    if(id===scope.session.user.id)throw new HttpError(403,'تغییر دسترسی حساب خودتان مجاز نیست.');
    const target=(await this.db.query(`SELECT role,branch_id FROM ${this.q('users')} WHERE id=$1 FOR UPDATE`,[id])).rows[0];if(!target)throw new HttpError(404,'کاربر یافت نشد.');permittedOwner(scope.session.user.role,String(target.role));
-   await this.db.query(`DELETE FROM ${this.q('user_permissions')} WHERE user_id=$1`,[id]);for(const permission of perms)await this.db.query(`INSERT INTO ${this.q('user_permissions')}(user_id,perm,effect) VALUES($1,$2,$3)`,[id,permission.perm,permission.effect]);
+   const owner=scope.session.user.role==='owner';
+   if(!owner&&names.has(BRANCH_REFERRAL_PERMISSION))throw new HttpError(403,'فقط مالک می‌تواند مجوز ارجاع بین شعب را تغییر دهد.');
+   if(owner)await this.db.query("SELECT set_config('repaid.branch_referral_permission_owner',$1,true)",[String(scope.session.user.id)]);
+   await this.db.query(`DELETE FROM ${this.q('user_permissions')} WHERE user_id=$1 AND ($2::boolean OR perm<>$3)`,[id,owner,BRANCH_REFERRAL_PERMISSION]);
+   for(const permission of perms)await this.db.query(`INSERT INTO ${this.q('user_permissions')}(user_id,perm,effect) VALUES($1,$2,$3)`,[id,permission.perm,permission.effect]);
    await this.db.query(`DELETE FROM ${this.q('sessions')} WHERE user_id=$1`,[id]);await postgresFinancialAudit(this.db,this.schema,{session:scope.session,branchId:target.branch_id==null?null:safePostgresInteger(target.branch_id)},'edit','user_permissions',id,{count:perms.length});return {done:true,count:perms.length};
   });
  }

@@ -14,6 +14,7 @@ import { workflowError } from "@/lib/repair-workflow-shared";
 
 type Card = {
   work_version?:number;
+  next:string[];
   id:number;number:string;priority:string|null;problem:string|null;estimated_completion:string|null;
   status_id:number;status_name:string;brand:string|null;model:string|null;first_name:string|null;last_name:string|null;
   technician_id:number|null;technician2_id:number|null;tech_name:string|null;branch_name:string|null;balance:number|null;is_warranty:number|null;
@@ -23,18 +24,18 @@ type Props={statuses:Col[];tickets:Card[];canMove:boolean;workerId?:number;view:
 
 export function BoardClient({statuses,tickets,canMove,workerId,view,compact,activeStatus,query}:Props){
  const router=useRouter(),toast=useToast();
- const [items,setItems]=useState(tickets);
+ const items=tickets;
  const [dragId,setDragId]=useState<number|null>(null),[overCol,setOverCol]=useState<number|null>(null);
  const [busy,setBusy]=useState(false),[showEmpty,setShowEmpty]=useState(false);
  const [refreshing,startRefresh]=useTransition();
  const lock=useRef(false),columns=useRef<HTMLDivElement>(null);
  const [pending,setPending]=useState<{card:Card;status:Col;key:string}|null>(null);
  const [note,setNote]=useState(''),[error,setError]=useState<string|null>(null);
- const allowed=(card:Card)=>canMove&&(workerId===undefined||card.technician_id===workerId||card.technician2_id===workerId);
- const nextStates=(card:Card)=>statuses.filter(s=>s.id===card.status_id||statuses.find(current=>current.id===card.status_id)?.allowed_next.includes(s.name));
+ const allowed=(card:Card)=>canMove&&card.next.length>0&&(workerId===undefined||card.technician_id===workerId||card.technician2_id===workerId);
+ const nextStates=(card:Card)=>statuses.filter(s=>s.id===card.status_id||card.next.includes(s.name));
  const propose=(card:Card,status:Col)=>{
   setDragId(null);setOverCol(null);
-  if(!allowed(card)||busy||card.status_id===status.id)return;
+  if(!allowed(card)||busy||refreshing||card.status_id===status.id)return;
   if(!nextStates(card).some(s=>s.id===status.id)){toast('این تغییر وضعیت از مرحله فعلی مجاز نیست.','error');return;}
   if(status.name==='Cancelled'||status.name==='Delivered'){router.push(`/repairs/${card.id}${status.name==='Cancelled'?'#cancellation':''}`);return;}
   setError(null);setNote('');setPending({card,status,key:crypto.randomUUID()});
@@ -45,8 +46,7 @@ export function BoardClient({statuses,tickets,canMove,workerId,view,compact,acti
    const response=await fetch(`/api/repairs/${pending.card.id}/status`,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':pending.key},body:JSON.stringify({status:pending.status.name,note,...(pending.card.work_version===undefined?{}:{expected_work_version:pending.card.work_version})})});
    const data=await response.json().catch(()=>null);
    if(!response.ok||data?.ok!==true)throw new Error(data?.error??'تغییر وضعیت تأیید نشد؛ دوباره تلاش کنید.');
-   setItems(prev=>prev.map(t=>t.id===pending.card.id?{...t,status_id:pending.status.id,status_name:pending.status.name,work_version:data.work_version??t.work_version}:t));
-   toast(`وضعیت ${pending.card.number} به «${statusFa(pending.status.name)}» تغییر کرد.`);setPending(null);router.refresh();
+   toast(`وضعیت ${pending.card.number} به «${statusFa(pending.status.name)}» تغییر کرد.`);setPending(null);startRefresh(()=>router.refresh());
   }catch(e){setError(workflowError(e,'ارتباط برقرار نشد؛ وضعیت را بررسی و با همین درخواست دوباره تلاش کنید.'));}
   finally{lock.current=false;setBusy(false);}
  };

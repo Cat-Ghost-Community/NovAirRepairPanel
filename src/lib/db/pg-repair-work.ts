@@ -46,8 +46,8 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
    const states=(await db.query(`SELECT id,name,allowed_next,notify_customer FROM ${t('repair_statuses')} ORDER BY id LIMIT 1001`)).rows;if(states.length>1000)throw new HttpError(409,'فهرست وضعیت‌های تعمیر نیازمند بررسی است.');
    const from=states.find(r=>String(r.name)===current),to=states.find(r=>String(r.name).toLowerCase()===name.toLowerCase()||statusFa(String(r.name))===name);
    if(!from||!to)throw new HttpError(409,'وضعیت معتبر در گردش کار پیدا نشد.');
-   await assertPostgresManagedWork(db,schema,scope,ticket,'status',String(to.name));
    if(from.id===to.id)return;
+   await assertPostgresManagedWork(db,schema,scope,ticket,'status',String(to.name),kind==='qc');
    if(kind!=='qc'&&current==='Quality Control'&&to.name!=='Cancelled')throw new HttpError(409,'نتیجه را از زبانهٔ کنترل کیفیت ثبت کنید.');
    if(to.name==='Delivered')throw new HttpError(409,'تحویل نهایی باید با امضای مشتری در صفحهٔ پیگیری تأیید شود.');
    let allowed:unknown;try{allowed=JSON.parse(String(from.allowed_next??'[]'));}catch{throw new HttpError(409,'تعریف گردش کار نیازمند بررسی است.');}
@@ -83,13 +83,19 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
    if(kind==='start'||kind==='time.start'){
     if(kind==='start'||access.policy.mode!=='legacy'){
      if(!assigned){let authority=false;try{await requirePostgresIdentity(db,schema,token,'repairs.assign',target);authority=true;}catch(error){if(!(error instanceof HttpError))throw error;}if(!authority)throw new HttpError(403,'این دستگاه به شما ارجاع نشده است.');}
-     if(access.policy.mode!=='legacy'){
-      if(managedState?.stage==='repair')await transition('In Repair','شروع تعمیر پس از تأیید هزینه');else{
+     if(managedState?.stage==='repair'){
+      if(current!=='In Repair')await transition('In Repair','شروع تعمیر پس از تأیید هزینه');
+     }else{
       if(current==='New')await transition('Received','دریافت دستگاه ارجاع‌شده توسط تعمیرکار');
       const state=(await db.query(`SELECT allowed_next FROM ${t('repair_statuses')} WHERE name=$1`,[current])).rows[0];let next:unknown;try{next=JSON.parse(String(state?.allowed_next??'[]'));}catch{throw new HttpError(409,'تعریف گردش کار معتبر نیست.');}
-      if(Array.isArray(next)&&next.includes('Diagnosing'))await transition('Diagnosing','شروع کار از کارتابل');else if(!technical.includes(current))throw new HttpError(409,'شروع کار در وضعیت فعلی مجاز نیست.');
-      }
-     }else await transition('In Repair','شروع کار از کارتابل');
+      if(!Array.isArray(next))throw new HttpError(409,'تعریف گردش کار معتبر نیست.');
+      if(['Received','Waiting for Diagnosis','Returned for Rework'].includes(current)&&next.includes('Diagnosing'))
+       await transition('Diagnosing','شروع عیب‌یابی از کارتابل');
+      else if(!managedState&&['Received','Approved','Parts Available'].includes(current)&&next.includes('In Repair'))
+       await transition('In Repair','شروع تعمیر از کارتابل');
+      else if(!technical.includes(current)||current==='Quality Control')
+       throw new HttpError(409,'شروع کار در وضعیت فعلی مجاز نیست؛ مرحلهٔ بعدی پرونده را بررسی کنید.');
+     }
     }
     if(!open.length){const row=(await db.query(`INSERT INTO ${t('time_entries')}(ticket_id,user_id,started_at,work_created_id) VALUES($1,$2,$3,$4) RETURNING id`,[id,scope.session.user.id,now,command])).rows[0];effects.times.push(integer(row.id));result={...result,id:integer(row.id),timer_started:true};}else{if(kind==='time.start'&&access.policy.mode==='legacy')throw new HttpError(409,'زمان‌سنج این پذیرش باز است.');result={...result,id:integer(open[0].id),timer_started:false};}result={...result,status:current,running:true};
    }else if(kind==='time.stop'||kind==='time.finish'){

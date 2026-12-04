@@ -14,7 +14,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 
 import { BRANCH_COOKIE } from "@/lib/branch";
-import { StatusBadge, PriorityBadge, Avatar, EmptyState } from "@/components/ui";
+import { StatusBadge, PriorityBadge, EmptyState } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { fmtDate, faNum } from "@/lib/format";
 import { statusFa } from "@/lib/repair";
@@ -97,7 +97,7 @@ return (
         <>
           {/* Desktop table */}
           <div className="card hidden overflow-hidden md:block">
-            <div className="overflow-x-auto">
+            <div className="table-scroll" tabIndex={0} role="region" aria-label="جدول پذیرش‌ها">
             <table className="w-full">
               <thead className="border-b border-zinc-200 dark:border-zinc-800">
                 <tr>
@@ -128,8 +128,8 @@ return (
                         )}
                       </td>
                       <td className="td whitespace-nowrap">{customerDisplayName(t)}</td>
-                      <td className="td"><MobileNumber mobile={t.mobile}/></td>
-                      <td className="td whitespace-nowrap">{[t.brand,t.model].filter(Boolean).join(" ")||"دستگاه"}<div className="text-xs text-zinc-400">{deviceTypeLabel(deviceCatalog,t.type)}{completed&&(t.serial||t.imei)&&<span dir="ltr" className="block font-mono">{t.serial||t.imei}</span>}</div></td>
+                      <td className="td whitespace-nowrap"><MobileNumber mobile={t.mobile}/></td>
+                      <td className="td"><div className="min-w-24 max-w-56 wrap-anywhere">{[t.brand,t.model].filter(Boolean).join(" ")||"دستگاه"}<div className="text-xs text-zinc-400">{deviceTypeLabel(deviceCatalog,t.type)}{completed&&(t.serial||t.imei)&&<span dir="ltr" className="block font-mono">{t.serial||t.imei}</span>}</div></div></td>
                       <td className="td"><p className="min-w-28 max-w-56 wrap-anywhere text-xs text-zinc-500">{t.problem||"—"}</p></td>
                       <td className="td whitespace-nowrap">
                         <span className={`${sm.cls} inline-flex items-center gap-1`}>{sm.icon && <Icon name={sm.icon} size={13} className="opacity-70" />}{sm.label}</span>
@@ -137,7 +137,7 @@ return (
                       <td className="td"><StatusBadge name={t.status_name} color={t.status_color} /></td>
                       <td className="td">{completed?t.branch_name:<PriorityBadge p={t.priority} />}</td>
                       <td className="td">
-                        {t.tech_name ? <span className="inline-flex items-center gap-1.5"><Avatar name={t.tech_name} color={t.avatar_color} size={22} />{t.tech_name}</span> : <span className="text-zinc-400">—</span>}
+                        {t.tech_name ? <span className="block min-w-20 max-w-44 wrap-anywhere">{t.tech_name}</span> : <span className="text-zinc-400">—</span>}
                       </td>
                       <td className="td whitespace-nowrap text-zinc-500 text-[13px]">{completed?(t.delivered_at?fmtDate(t.delivered_at):"زمان تحویل ثبت نشده"):fmtDate(t.created_at)}</td>
                       <td className="td whitespace-nowrap">
@@ -162,9 +162,9 @@ return (
                   <span className="font-mono text-[13px] font-semibold text-brand-600">{t.number}</span>
                   <StatusBadge name={t.status_name} color={t.status_color} />
                 </div>
-                <dl className="mt-2 grid grid-cols-2 gap-3 text-xs">
+                <dl className="mt-2 grid [grid-template-columns:minmax(0,1fr)_minmax(min(50%,8.5rem),1fr)] gap-3 text-xs">
                   <div className="min-w-0"><dt className="text-zinc-500">مشتری</dt><dd className="mt-0.5 wrap-anywhere font-medium">{customerDisplayName(t)}</dd></div>
-                  <div className="min-w-0"><dt className="text-zinc-500">شمارهٔ همراه</dt><dd className="mt-0.5"><MobileNumber mobile={t.mobile}/></dd></div>
+                  <div className="min-w-0"><dt className="text-zinc-500">شمارهٔ همراه</dt><dd className="mt-0.5 overflow-x-auto"><MobileNumber mobile={t.mobile}/></dd></div>
                   <div className="min-w-0"><dt className="text-zinc-500">دستگاه</dt><dd className="mt-0.5 wrap-anywhere font-medium">{[t.brand,t.model].filter(Boolean).join(" ")||"—"}</dd></div>
                   <div className="min-w-0"><dt className="text-zinc-500">ایراد اعلام‌شده</dt><dd className="mt-0.5 wrap-anywhere">{t.problem||"—"}</dd></div>
                 </dl>
@@ -173,7 +173,7 @@ return (
                 <div className="mt-1.5 flex items-center gap-2 flex-wrap">
                   {completed?<span className="chip">{t.branch_name}</span>:<PriorityBadge p={t.priority} />}
                   <span className="chip inline-flex items-center gap-1">{sm.icon && <Icon name={sm.icon} size={12} className="opacity-70" />}{sm.label}</span>
-                  {t.tech_name && <span className="chip">{t.tech_name}</span>}
+                  {t.tech_name && <span className="min-w-0 wrap-anywhere text-xs text-zinc-500">{t.tech_name}</span>}
                 </div>
               </Link>
               );
@@ -189,5 +189,5 @@ return (
 }
 
 function MobileNumber({mobile}:{mobile?:string|null}) {
-  return <bdi dir="ltr" className="wrap-anywhere text-xs text-zinc-500">{mobile?.trim()||"—"}</bdi>;
+  return <bdi dir="ltr" className="inline-block whitespace-nowrap text-xs tabular-nums text-zinc-500">{mobile?.trim()||"—"}</bdi>;
 }

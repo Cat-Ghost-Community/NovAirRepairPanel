@@ -42,7 +42,7 @@ const NAV: NavGroup[] = [
       { href: "/repairs/completed", label: "سفارش‌های تکمیل‌شده", icon: "check", perm: "repairs.view" },
       { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
       { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
-      { href: "/repairs/branch-referrals", label: "ارجاع بین شعب", icon: "building", perm: "repairs.assign" },
+      { href: "/repairs/branch-referrals", label: "ارجاع بین شعب", icon: "building" },
       { href: "/repairs/queue", label: "کارتابل من", icon: "timer", perm: "repairs.view", roles: ["technician", "repair_manager", "owner", "admin"] },
       { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
       { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },

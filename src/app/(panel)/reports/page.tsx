@@ -53,7 +53,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         <div className="kpi"><div className="kpi-label">گارانتی / دستگاه‌های تحویل‌نگرفته</div><div className="kpi-value">{toFaDigits(warrantyClaims)} / {toFaDigits(unclaimed)}</div></div>
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-5">
+      <div className="panel-split-grid gap-5">
         <section className="card card-pad">
           <h2 className="section-title mb-3">پذیرش‌ها به تفکیک وضعیت</h2>
           {repairsByStatus.length === 0 ? <p className="text-sm text-zinc-400">در این بازه پذیرشی ثبت نشده است.</p> : (

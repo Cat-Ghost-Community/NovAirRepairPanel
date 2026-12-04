@@ -283,7 +283,7 @@ export default async function Dashboard() {
       </div>
 
       {/* شاخص‌های نقش */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="panel-field-grid items-stretch gap-3">
         {kpis.filter(k=>!app||can(pagePermission(k.href.split("?")[0]))).map((k) => (
           <KpiTile key={k.label} href={k.href} icon={k.icon} label={k.label} value={k.value} tone={k.tone} alert={k.alert} />
         ))}

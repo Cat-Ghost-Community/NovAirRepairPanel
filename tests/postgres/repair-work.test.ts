@@ -22,9 +22,18 @@ before(async()=>{
  await db.query(`INSERT INTO ${t('customers')}(id,code,first_name,last_name,branch_id,mobile) VALUES(1,'WORK1','Customer','Fixture',1,'09123456789')`);
  await db.query(`INSERT INTO ${t('settings')}(key,value) VALUES('sms_provider','smsir'),('sms_auto_send','1')`);
  await db.query(`INSERT INTO ${t('devices')}(id,customer_id,type,branch_id) VALUES(1,1,'mobile',1)`);
+ await db.query(`INSERT INTO ${t('customers')}(id,code,last_name,branch_id) VALUES(2,'WORK2','Branch 2 customer',2)`);
+ await db.query(`INSERT INTO ${t('devices')}(id,customer_id,type,branch_id) VALUES(2,2,'mobile',2)`);
  const states=[['New','["Received"]'],['Received','["Diagnosing"]'],['Diagnosing','["In Repair","Quality Control"]'],['In Repair','["Quality Control"]'],['Quality Control','["Ready for Pickup","In Repair"]'],['Ready for Pickup','["Delivered"]'],['Delivered','[]'],['Cancelled','[]']];
  for(let i=0;i<states.length;i++)await db.query(`INSERT INTO ${t('repair_statuses')}(id,name,allowed_next,category,color,is_open,notify_customer) VALUES($1,$2,$3,$4,'blue',$5,1)`,[i+1,...states[i],i<6?'progress':'closed',i<6?1:0]);
+ await db.query(`INSERT INTO ${t('repair_statuses')}(id,name,allowed_next,category,is_open) VALUES
+  (9,'Waiting for Diagnosis','["Diagnosing"]','waiting',1),
+  (10,'Estimate Prepared','["Waiting for Customer Approval"]','active',1),
+  (11,'Waiting for Customer Approval','[]','waiting',1)`);
+ await db.query(`UPDATE ${t('repair_statuses')} SET allowed_next='["In Repair","Quality Control","Estimate Prepared"]' WHERE id=3`);
  await db.query(`INSERT INTO ${t('repair_tickets')}(id,number,branch_id,customer_id,device_id,status_id,technician_id,checklist,created_by) VALUES(100,'WORK-PRESERVED',1,1,1,3,2,'[{"label":"Original check","required":true,"done":false}]',1),(101,'WORK-OLDER-TIMER',1,1,1,3,2,'[]',1)`);
+ await db.query(`INSERT INTO ${t('repair_tickets')}(id,number,branch_id,customer_id,device_id,status_id,technician_id,created_by)
+  VALUES(102,'WORK-LEGACY-DIAGNOSIS',2,2,2,9,3,1)`);
  await db.query(`INSERT INTO ${t('time_entries')}(id,ticket_id,user_id,started_at) VALUES(100,101,2,$1)`,[new Date(Date.now()-98000).toISOString()]);
  await db.query(`INSERT INTO ${t('time_entries')}(ticket_id,user_id,started_at,ended_at,minutes_active,is_manual,note) SELECT 101,2,'2025-01-01 00:00:00','2025-01-01 00:00:00',3,1,'Preserved manual work' FROM generate_series(1,61)`);
  await db.query(`INSERT INTO ${t('branch_repair_workflows')}(branch_id,mode,revision,updated_by) VALUES(1,'legacy',1,1)`);
@@ -38,6 +47,23 @@ after(async()=>{await peer.close();await db.query('DROP SCHEMA "'+schema+'" CASC
 async function intake(key:string){key='fixture-'+key;const ticket=await createPostgresRepairIntake(db,schema,owner,1,{customer_id:1,device_id:1,problem:'Real technical work'},key);const assigned=await assignPostgresRepairs(db,schema,owner,1,{items:[{id:ticket.id,expect:null,version:0,workflow_revision:revision}],technician_id:2},key+'-assign');assert.equal(assigned.summary.ok,1);return ticket.id;}
 const work=(id:number,kind:RepairWorkKind,input:Record<string,unknown>,key:string,token=tech,database=db)=>mutatePostgresRepairWork(database,schema,token,1,id,kind,input,key);
 const snapshot=async(id:number)=>(await db.query(`SELECT status_id,diagnosis,qc_status,work_version FROM ${t('repair_tickets')} WHERE id=$1`,[id])).rows[0];
+
+it('starts legacy work in diagnosis and publishes the next permitted transfer after estimation',async()=>{
+ const legacy=(kind:RepairWorkKind,input:Record<string,unknown>,key:string)=>
+  mutatePostgresRepairWork(db,schema,foreign,2,102,kind,input,key);
+ const started=await legacy('start',{expected_work_version:0},'legacy-start-diagnosis');
+ assert.equal(started.status,'Diagnosing');
+ assert.equal(started.running,true);
+ await legacy('status',{expected_work_version:1,status:'Estimate Prepared'},'legacy-prepare-estimate');
+ const queue=await postgresRepairQueues(db,schema,foreign,2,'mine');
+ assert.ok('not_started' in queue);
+ const [estimated]=queue.not_started??[];
+ assert.equal(estimated?.can_start,false);
+ assert.deepEqual(estimated.allowed_next,['Waiting for Customer Approval']);
+ await assert.rejects(()=>legacy('start',{expected_work_version:2},'legacy-no-repair-before-approval'),status(409));
+ await legacy('status',{expected_work_version:2,status:'Waiting for Customer Approval'},'legacy-send-estimate');
+ assert.equal((await snapshot(102)).status_id,'11');
+});
 
 it('assigned start preserves one timer, two real transitions, queued notices, audit and durable exact replay',async()=>{
  const id=await intake('work-start');const body={expected_work_version:0,version:1,workflow_revision:revision};

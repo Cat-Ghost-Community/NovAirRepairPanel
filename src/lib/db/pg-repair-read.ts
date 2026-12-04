@@ -14,6 +14,7 @@ import {postgresRelation} from './postgres-auth';
 import {pgId} from './pg-customer-finance';
 import {actualRepairIssueCost} from './pg-repair-cost';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
+import {repairStatusOptions} from '../repair-transition-policy';
 type Row=Record<string,unknown>;
 type RepairRead=Omit<PostgresReadTables['repair_tickets'],'security_value_enc'>&Pick<PostgresReadTables['customers'],'first_name'|'last_name'|'salutation'|'mobile'|'email'|'is_vip'|'is_blacklisted'|'blacklist_reason'>&Pick<PostgresReadTables['devices'],'type'|'brand'|'model'|'serial'|'imei'|'imei2'|'mac'|'color'|'condition'>&{work_version:number;dev_id:number;customer_code:string|null;status_name:string;status_color:string|null;status_category:string;allowed_next:string;is_open:number;tech_name:string|null;tech_color:string|null;avatar_color:string|null;tech2_name:string|null;delivered_by_name:string|null;branch_name:string|null};
 function repairRow(raw:Row,hide=false){const row=present<RepairRead>(raw,hide);requirePostgresReadFields(row,['number']);return row;}
@@ -42,8 +43,21 @@ export async function postgresRepairBoard(db:PostgresDatabase,schema:string,toke
   const total=counts.filter(row=>!activeStatus||String(row.status_id)===activeStatus).reduce((n,row)=>n+row.total,0),p=resolvePaging(sp,total),previewLimit=!activeStatus&&view!=='list'?(view==='board'?20:sp.density==='compact'?4:3):null;
   const order="CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,t.created_at,t.id",selected=from+` AND ($6::bigint IS NULL OR t.status_id=$6)`;
   const balance=actor.hidePrices?'NULL::numeric':`(SELECT COALESCE(SUM(GREATEST(i.total-i.paid,0)),0) FROM ${q('effective_invoices')} i WHERE i.ticket_id=t.id AND i.branch_id=t.branch_id AND i.type!='purchase' AND i.status NOT IN ('draft','cancelled'))`;
-  const projection=`t.id,t.work_version,t.number,t.priority,t.problem,t.estimated_completion,t.ready_at,t.is_warranty,t.status_id,t.customer_id,t.technician_id,t.technician2_id,t.created_at,c.first_name,c.last_name,d.brand,d.model,d.type,s.name status_name,s.color status_color,s.category status_category,u.name tech_name,u.avatar_color,b.name branch_name,${balance} balance`;
-  const tickets=(await db.query(`WITH ranked AS(SELECT t.id,row_number() OVER(PARTITION BY t.status_id ORDER BY ${order}) stage_rank ${selected}) SELECT ${projection} ${selected} AND t.id IN(SELECT id FROM ranked WHERE $7::bigint IS NULL OR stage_rank<=$7) ORDER BY ${order} LIMIT $8 OFFSET $9`,[...args,activeStatus?pgId(activeStatus):null,previewLimit,previewLimit===null?p.perPage:200*previewLimit,previewLimit===null?p.offset:0])).rows.map(raw=>{const row=present<Pick<RepairRead,'id'|'work_version'|'number'|'priority'|'problem'|'estimated_completion'|'status_id'|'status_name'|'brand'|'model'|'first_name'|'last_name'|'technician_id'|'technician2_id'|'tech_name'|'branch_name'|'is_warranty'>>(raw,actor.hidePrices);requirePostgresReadFields(row,['number']);return {...row,balance:raw.balance==null?null:number(raw.balance)};});
+  const projection=`t.id,t.work_version,t.number,t.priority,t.problem,t.estimated_completion,t.ready_at,t.is_warranty,t.status_id,t.customer_id,t.technician_id,t.technician2_id,t.created_at,c.first_name,c.last_name,d.brand,d.model,d.type,s.name status_name,s.color status_color,s.category status_category,u.name tech_name,u.avatar_color,b.name branch_name,${balance} balance,
+    (SELECT stage FROM ${q('managed_repair_cases')} WHERE ticket_id=t.id) managed_stage,
+    COALESCE((SELECT mode FROM ${q('branch_repair_workflows')} WHERE branch_id=t.branch_id),'legacy') workflow_mode`;
+  const tickets=(await db.query(`WITH ranked AS(SELECT t.id,row_number() OVER(PARTITION BY t.status_id ORDER BY ${order}) stage_rank ${selected}) SELECT ${projection} ${selected} AND t.id IN(SELECT id FROM ranked WHERE $7::bigint IS NULL OR stage_rank<=$7) ORDER BY ${order} LIMIT $8 OFFSET $9`,[...args,activeStatus?pgId(activeStatus):null,previewLimit,previewLimit===null?p.perPage:200*previewLimit,previewLimit===null?p.offset:0])).rows.map(raw=>{
+    const row=present<Pick<RepairRead,'id'|'work_version'|'number'|'priority'|'problem'|'estimated_completion'|'status_id'|'status_name'|'brand'|'model'|'first_name'|'last_name'|'technician_id'|'technician2_id'|'tech_name'|'branch_name'|'is_warranty'>>(raw,actor.hidePrices);
+    requirePostgresReadFields(row,['number']);
+    const stage=raw.managed_stage==null?null:String(raw.managed_stage);
+    const canMove=hasPerm(actor.permissions,'repairs.status')&&(!stage||actor.session.user.role==='owner'||[row.technician_id,row.technician2_id].includes(actor.session.user.id));
+    const configured=statuses.find(s=>s.id===row.status_id)?.allowed_next??[];
+    const next=canMove?repairStatusOptions(row.status_name,configured,stage,
+      raw.workflow_mode==='legacy'||row.technician_id!=null||row.technician2_id!=null):[];
+    if(canMove&&configured.includes('Cancelled'))next.push('Cancelled');
+    if(canMove&&configured.includes('Delivered')&&row.status_name==='Ready for Pickup'&&hasPerm(actor.permissions,'repairs.deliver'))next.push('Delivered');
+    return {...row,next,balance:raw.balance==null?null:number(raw.balance)};
+  });
   const technicians=(await db.query(`SELECT id,name FROM ${q('users')} WHERE (role IN ('technician','repair_manager') OR additional_roles && ARRAY['technician','repair_manager']::text[]) AND is_active=1 AND ($1::bigint IS NULL OR branch_id=$1) ORDER BY name,id`,[actor.branchId])).rows.map(r=>({id:number(r.id),name:String(r.name)}));
   const user=actor.session.user;
   const limitWork=hasRestrictedTechnicianRole(user)&&(actor.workflow.mode!=='legacy'||user.role==='accountant'&&(await db.query(`SELECT value FROM ${q('settings')} WHERE key='flag:repairs.only_assigned'`)).rows[0]?.value==='1');

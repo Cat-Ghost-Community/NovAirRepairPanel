@@ -1,4 +1,5 @@
 import {ROLE_PERMISSIONS} from './auth-roles';
+import {BRANCH_REFERRAL_PERMISSION} from './perms-shared';
 
 export const PERM_CATALOG: Array<{ group: string; perms: Array<{ key: string; label: string }> }> = [
   {
@@ -12,6 +13,7 @@ export const PERM_CATALOG: Array<{ group: string; perms: Array<{ key: string; la
       { key: "repairs.parts.add", label: "ثبت قطعه و اجرت" },
       { key: "repairs.notes", label: "نوشتن شرح کار" },
       { key: "repairs.assign", label: "ارجاع به تعمیرکار" },
+      { key: BRANCH_REFERRAL_PERMISSION, label: "مدیریت ارجاع بین شعب (اعطای مستقیم توسط مالک)" },
       { key: 'approvals.repair_estimate', label: 'تأیید مستقل هزینهٔ برآورد تعمیر' },
     ],
   },
