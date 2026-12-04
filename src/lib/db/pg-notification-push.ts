@@ -6,6 +6,7 @@ import {loadPostgresIdentityByDigest,requirePostgresIdentity,postgresSessionDige
 import {acknowledgeNotificationDelivery,claimScopedNotifications,postgresNotificationVisibility,validateNotificationDelivery} from './pg-notification-delivery';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
+import {postgresSessionExpiry} from './pg-session-expiry';
 
 export function notificationPushKeys(){
  const key=process.env.REPAID_ENCRYPTION_KEY;
@@ -70,11 +71,11 @@ export async function dispatchPostgresWebPush(db:PostgresDatabase,schema:string)
   JOIN ${q('users')} u ON u.id=p.user_id AND u.is_active=1
   LEFT JOIN ${q('branches')} b ON b.id=u.branch_id
   JOIN ${q('notification_delivery_state')} baseline ON baseline.user_id=p.user_id
-  WHERE s.expires_at>$1 AND (u.role IN ('owner','admin') OR b.is_active=1)
+  WHERE (${postgresSessionExpiry('s.expires_at')})>statement_timestamp() AND (u.role IN ('owner','admin') OR b.is_active=1)
    AND EXISTS(SELECT 1 FROM ${q('notifications')} n WHERE n.user_id=p.user_id AND n.id>baseline.baseline_id AND COALESCE(n.read,0)=0 AND n.dismissed_at IS NULL
    AND NOT EXISTS(SELECT 1 FROM ${q('notification_deliveries')} d WHERE d.user_id=p.user_id AND d.notification_id=n.id)
    AND NOT EXISTS(SELECT 1 FROM ${q('notification_delivery_leases')} l WHERE l.user_id=p.user_id AND l.notification_id=n.id AND l.expires_at>CURRENT_TIMESTAMP))
-  ORDER BY p.attempted_at ASC NULLS FIRST,p.user_id,p.endpoint_hash LIMIT 12`,[new Date().toISOString()])).rows;
+  ORDER BY p.attempted_at ASC NULLS FIRST,p.user_id,p.endpoint_hash LIMIT 12`)).rows;
  if(!rows.length)return;
  const keys=notificationPushKeys();
  await Promise.all(rows.map(async row=>{

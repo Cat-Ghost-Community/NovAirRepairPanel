@@ -63,6 +63,22 @@ describe('real PostgreSQL application authentication and current branch authoriz
   await assert.rejects(()=>authenticatePostgres(db,schema,'inactive@auth.invalid',password),status(401));assert.equal(await getPostgresSessionByToken(db,schema,'not-a-valid-token'),null);
   await assert.rejects(()=>authenticatePostgres(db,schema,null,password),status(400));await assert.rejects(()=>authenticatePostgres(db,schema,'bad\0@auth.invalid',password),status(400));await assert.rejects(()=>authenticatePostgres(db,schema,'owner@auth.invalid','x'.repeat(1025)),status(400));
  });
+ it('keeps a valid session when another account logs in and stored timestamps use different formats',async()=>{
+  const [offsetToken,legacyToken,malformedToken]=Array.from({length:3},()=>randomBytes(24).toString('hex'));
+  const future=Date.now()+10*60_000;
+  const offset=new Date(future-12*60*60_000).toISOString().replace('Z','-12:00');
+  const legacy=new Date(future).toISOString().replace('T',' ').replace('Z','');
+  for(const [token,expiry] of [[offsetToken,offset],[legacyToken,legacy],[malformedToken,'infinity']]){
+   await db.query(`INSERT INTO ${table('sessions')}(token,user_id,expires_at) VALUES($1,2,$2)`,[postgresSessionDigest(token),expiry]);
+  }
+  await authenticatePostgres(other,schema,'owner@auth.invalid',password);
+  for(const token of [offsetToken,legacyToken]){
+   assert.equal((await getPostgresSessionByToken(db,schema,token))?.user.id,2);
+   assert.equal((await authorizePostgresScope(db,schema,token,undefined,1)).session.user.id,2);
+  }
+  await assert.rejects(()=>authorizePostgresScope(db,schema,malformedToken,undefined,1),status(401));
+  assert.equal(await getPostgresSessionByToken(db,schema,malformedToken),null);
+ });
  it('preserves scrypt legacy verification and upgrades only a successfully verified legacy credential',async()=>{
   const before=(await db.query(`SELECT password_hash FROM ${table('users')} WHERE id=3`)).rows[0].password_hash;assert.match(before,/^[a-f0-9]{64}$/);
   await assert.rejects(()=>authenticatePostgres(db,schema,'legacy@auth.invalid','wrong password'),status(401));assert.equal((await db.query(`SELECT password_hash FROM ${table('users')} WHERE id=3`)).rows[0].password_hash,before);

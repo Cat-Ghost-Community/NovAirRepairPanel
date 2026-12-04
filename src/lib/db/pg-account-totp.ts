@@ -5,6 +5,7 @@ import {toEnDigits} from '../format';
 import {decryptCredential,encryptCredential} from '../secrets';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
+import {postgresSessionExpiry} from './pg-session-expiry';
 
 const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 function base32(value:Buffer){
@@ -56,7 +57,8 @@ export async function configureAccountTotp(db:PostgresDatabase,schema:string,use
  if(!hash||!timingSafeEqual(await deriveLoginHash(password,hash[1],true),Buffer.from(hash[2],'hex')))throw new HttpError(403,'گذرواژه فعلی درست نیست.');
  return db.transaction(async()=>{
   const user=(await db.query(`SELECT id FROM ${q('users')} WHERE id=$1 AND password_hash=$2 AND is_active=1 AND role IN ('owner','admin') FOR UPDATE`,[userId,current.password_hash])).rows[0];
-  if(!user||!(await db.query(`SELECT token FROM ${q('sessions')} WHERE user_id=$1 AND token=$2 AND expires_at>$3 FOR UPDATE`,[userId,sessionToken,new Date().toISOString()])).rowCount)throw new HttpError(403,'نشست یا دسترسی معتبر نیست.');
+  if(!user||!(await db.query(`SELECT token FROM ${q('sessions')} WHERE user_id=$1 AND token=$2
+    AND (${postgresSessionExpiry('expires_at')})>statement_timestamp() FOR UPDATE`,[userId,sessionToken])).rowCount)throw new HttpError(403,'نشست یا دسترسی معتبر نیست.');
   const existing=(await db.query(`SELECT secret,pending_secret,pending_session,enrolled_at,setup_until>CURRENT_TIMESTAMP ready FROM ${q('account_totp')} WHERE user_id=$1 FOR UPDATE`,[userId])).rows[0];
   if(action==='rotate'){
    if(!existing?.enrolled_at)throw new HttpError(409,'تأیید دومرحله‌ای هنوز فعال نیست.');

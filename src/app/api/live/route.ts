@@ -11,6 +11,7 @@ export async function GET(req:NextRequest) {
   try {
     const {database,schema,scope,branchId,permissions} = await postgresFinancialRequest(req,undefined);
     const user = scope.session.user.id;
+    const policy = [...permissions].sort().join('\n');
     const canSeeRepairs = hasPerm(permissions,'repairs.view');
     const topics = new Set([
       ...(canSeeRepairs?['repairs']:[]),
@@ -39,7 +40,16 @@ export async function GET(req:NextRequest) {
           if((controller.desiredSize??0)<-16){close();return;}
           controller.enqueue(encoder.encode(value));
         };
-        const timeout=setTimeout(close,sessionRefreshMs);
+        let timeout: ReturnType<typeof setTimeout>;
+        const revalidate=async()=>{
+          try {
+            const current=await postgresFinancialRequest(req,undefined);
+            if(current.scope.session.user.id!==user||current.branchId!==branchId||
+              [...current.permissions].sort().join('\n')!==policy)close();
+            else if(!closed)timeout=setTimeout(revalidate,sessionRefreshMs);
+          } catch { close(); }
+        };
+        timeout=setTimeout(revalidate,sessionRefreshMs);
         const heartbeat=setInterval(()=>write(': heartbeat\n\n'),15_000);
         dispose=close;
         req.signal.addEventListener('abort',abort,{once:true});

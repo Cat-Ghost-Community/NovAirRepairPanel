@@ -5,6 +5,7 @@ import type {Session} from '../auth';
 import {hasPerm} from '../perms-shared';
 import {HttpError} from '../http-error';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
+import {postgresSessionExpiry} from './pg-session-expiry';
 export type Scope={session:Session;branchId:number|null};
 export function postgresRelation(schema:string,name:string){if(!/^(?:repaid|repaid_(?:snapshot|integration)_[a-f0-9]{24})$/.test(schema)||!/^[_a-z][_a-z0-9]{0,62}$/.test(name))throw new Error('Identified PostgreSQL application or rehearsal schema and valid relation required');return '"'+schema+'"."'+name+'"';}
 export function postgresRowRoles(role:string,additional:unknown):string[]{
@@ -27,8 +28,10 @@ export async function authorizePostgresScope(db:PostgresDatabase,schema:string,t
  if(branch!=null&&(!Number.isSafeInteger(branch)||branch<=0))throw new HttpError(400,'شعبه معتبر نیست.');
  if(lockActor&&db.isTransaction())await lockPostgresFinancialShared(db,schema);
  const table=(name:string)=>postgresRelation(schema,name),digest='sha256:'+createHash('sha256').update(token).digest('hex');
- const rows=await db.query(`SELECT u.id,u.name,u.email,u.role,to_jsonb(u)->'additional_roles' additional_roles,u.branch_id,u.avatar_color,s.expires_at,b.is_active branch_active FROM ${table('sessions')} s JOIN ${table('users')} u ON u.id=s.user_id LEFT JOIN ${table('branches')} b ON b.id=u.branch_id WHERE s.token=ANY($1::text[]) AND u.is_active=1 ORDER BY s.expires_at DESC LIMIT 1${lockActor?' FOR UPDATE OF u,s':''}`,[[token,digest]]),raw=rows.rows[0];
- if(!raw||!Number.isFinite(Date.parse(raw.expires_at))||Date.parse(raw.expires_at)<=Date.now())throw new HttpError(401,'نشست منقضی شده است. دوباره وارد شوید.');
+ const expiry=postgresSessionExpiry('s.expires_at');
+ const rows=await db.query(`SELECT u.id,u.name,u.email,u.role,to_jsonb(u)->'additional_roles' additional_roles,u.branch_id,u.avatar_color,b.is_active branch_active FROM ${table('sessions')} s JOIN ${table('users')} u ON u.id=s.user_id LEFT JOIN ${table('branches')} b ON b.id=u.branch_id WHERE s.token=ANY($1::text[]) AND u.is_active=1
+  AND (${expiry})>statement_timestamp() ORDER BY (${expiry}) DESC LIMIT 1${lockActor?' FOR UPDATE OF u,s':''}`,[[token,digest]]),raw=rows.rows[0];
+ if(!raw)throw new HttpError(401,'نشست منقضی شده است. دوباره وارد شوید.');
  const user:Session['user']={id:safePostgresInteger(raw.id),name:String(raw.name),email:String(raw.email),role:String(raw.role),roles:postgresRowRoles(String(raw.role),raw.additional_roles),branch_id:raw.branch_id==null?null:safePostgresInteger(raw.branch_id),avatar_color:String(raw.avatar_color??'#0ea5e9')};
  const permissions=await postgresEffectivePermissions(db,schema,user.id,user.role,user.roles);
  if(permission!==undefined&&!hasPerm(permissions,permission))throw new HttpError(403,'مجوز انجام این عملیات را ندارید.');
