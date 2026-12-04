@@ -57,6 +57,7 @@ it('creates an unconsumed exact draft and preserves compatibility with the origi
  const hash=createHash('sha256').update(JSON.stringify({estimate:e,ticket:t,lines,work})).digest('hex'),native=(await db.query(`SELECT ${managedLegacyQuoteFingerprintSql(schema,'$1','$2')} hash`,[estimateId,id])).rows[0].hash;assert.equal(native,hash);assert.equal(await postgresManagedFingerprintMatches(db,schema,id,estimateId,hash),true);assert.equal(await postgresManagedFingerprintMatches(db,schema,id,estimateId,'f'.repeat(64)),false);
 });
 it('requires explicit timer settlement and independent owner approval before accepting the customer signature',async()=>{
+ await mutatePostgresRepairWork(db,schema,technician,1,id,'time.start',{expected_work_version:(await ticket()).work_version},'managed-explicit-timer');
  const version=(await state()).version;await assert.rejects(async()=>managed.action(technician,1,id,{action:'submit_estimate',version},'managed-no-timer-consent'),status(409));
  await managed.action(technician,1,id,{action:'submit_estimate',version,pause_timers:true},'managed-submit-estimate');assert.equal((await state()).stage,'manager_review');assert.equal((await db.query(`SELECT id FROM ${q('time_entries')} WHERE ticket_id=$1 AND ended_at IS NULL`,[id])).rowCount,0);
  await assert.rejects(async()=>managed.action(technician,1,id,{action:'forward',version:(await state()).version,approver_id:1},'managed-worker-cannot-forward'),status(403));
@@ -69,7 +70,8 @@ it('requires explicit timer settlement and independent owner approval before acc
 it('rolls handoff history, case state and recipient notifications back together and safely retries the same operation',async()=>{
  const target=(await createPostgresRepairIntake(db,schema,reception,1,{customer_id:1,device_id:1,problem:'Rollback managed fault'},'managed-rollback-intake')).id;
  await managed.action(manager,1,target,{action:'assign',version:0,technician_id:2},'managed-rollback-assign');
- await mutatePostgresRepairWork(db,schema,technician,1,target,'diagnosis',{expected_work_version:0,diagnosis:'Rollback diagnosed issue'},'managed-rollback-diagnosis');await mutatePostgresRepairItems(db,schema,technician,1,target,{kind:'labor',name:'Rollback work',unit_price:50},'managed-rollback-work');await estimates.create(technician,1,target,{},'managed-rollback-draft');
+ await mutatePostgresRepairWork(db,schema,technician,1,target,'start',{expected_work_version:0,version:1,workflow_revision:1},'managed-rollback-accept');
+ await mutatePostgresRepairWork(db,schema,technician,1,target,'diagnosis',{expected_work_version:1,diagnosis:'Rollback diagnosed issue'},'managed-rollback-diagnosis');await mutatePostgresRepairItems(db,schema,technician,1,target,{kind:'labor',name:'Rollback work',unit_price:50},'managed-rollback-work');await estimates.create(technician,1,target,{},'managed-rollback-draft');
  const original=db.query,counts=async()=>({events:(await db.query(`SELECT count(*) n FROM ${q('managed_repair_events')} WHERE ticket_id=$1`,[target])).rows[0].n,notices:(await db.query(`SELECT count(*) n FROM ${q('notifications')} n JOIN ${q('managed_repair_events')} e ON e.id=n.managed_event_id WHERE e.ticket_id=$1`,[target])).rows[0].n}),before=await counts(),body={action:'submit_estimate',version:1};
  db.query=(async(text:string,values?:unknown[])=>{if(text.startsWith(`UPDATE ${q('repair_tickets')} SET status_id=`))throw Error('Injected managed repair state failure');return original(text,values);}) as typeof db.query;
  try{await assert.rejects(async()=>managed.action(technician,1,target,body,'managed-rollback-submit'),/Injected managed repair state failure/);}finally{db.query=original;}
@@ -132,7 +134,8 @@ it('lets an owner diagnose as a technician while preserving independent estimate
  const target=(await createPostgresRepairIntake(db,schema,reception,1,{customer_id:1,device_id:1,problem:'Owner-technician repair'},'managed-owner-intake')).id;
  assert.ok((await managed.read(manager,1,target)).technicians.some(user=>user.id===1));
  await managed.action(workerToken,1,target,{action:'assign',version:0,technician_id:1},'managed-owner-self-assign');
- await mutatePostgresRepairWork(db,schema,workerToken,1,target,'diagnosis',{expected_work_version:0,diagnosis:'Diagnosis by the assigned owner'},'managed-owner-diagnosis');
+ await mutatePostgresRepairWork(db,schema,workerToken,1,target,'start',{expected_work_version:0,version:1,workflow_revision:1},'managed-owner-accept');
+ await mutatePostgresRepairWork(db,schema,workerToken,1,target,'diagnosis',{expected_work_version:1,diagnosis:'Diagnosis by the assigned owner'},'managed-owner-diagnosis');
  await mutatePostgresRepairItems(db,schema,workerToken,1,target,{kind:'labor',name:'Owner-technician labor',unit_price:50},'managed-owner-work');
  await estimates.create(workerToken,1,target,{},'managed-owner-draft');
  await managed.action(workerToken,1,target,{action:'submit_estimate',version:1},'managed-owner-submit');

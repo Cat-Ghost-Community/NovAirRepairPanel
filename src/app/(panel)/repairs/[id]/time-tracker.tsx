@@ -2,10 +2,11 @@
 import {postFinancial} from '@/lib/financial-client';
 
 import {useRouter} from 'next/navigation';
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useToast } from "@/components/ui";
 import { toFaDigits } from "@/lib/format";
 const utcTime=(value:string)=>/[zZ]|[+-]\d\d(?::?\d\d)?$/.test(value)?value:value.replace(' ','T')+'Z';
+type RunningTimer={id:number;started_at:string;deadline?:string|null;idle_seconds?:number|null};
 
 /**
  * شمارندهٔ زندهٔ «در حال کار ۰۴:۱۲» برای زمان‌سنج‌های باز.
@@ -43,47 +44,85 @@ export function TimeTracker({ ticketId, canTrack,snapshot,native=false,closed=fa
   const [loadError,setLoadError]=useState('');
   const [lastEntryId,setLastEntryId]=useState(0);
   const [total, setTotal] = useState(0);
-  const [running, setRunning] = useState<{ id: number; started_at: string } | null>(snapshot?.running??null);
+  const [running, setRunning] = useState<RunningTimer | null>(snapshot?.running??null);
   const [elapsed, setElapsed] = useState(0);
   const [busy, setBusy] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [manualMins, setManualMins] = useState("");
   const [manualNote, setManualNote] = useState("");
   const blocked=busy||pending||(native&&(workVersion==null||workVersion!==sourceVersion));
+  const inFlight=useRef(false), autoStopped=useRef<number|null>(null);
 
   const load = useCallback(async (signal?:AbortSignal) => {
     if(snapshot&&!native)return {...snapshot,work_version:undefined};
     const response=await fetch(`/api/repairs/${ticketId}/time`,{cache:'no-store',signal}),data=await response.json();
     if(!response.ok)throw new Error(data.error??'خواندن سوابق زمان ناموفق بود.');
     if(native&&sourceVersion!=null&&data.work_version>sourceVersion&&!signal?.aborted)router.refresh();
-    return data as {totalMinutes:number;lastEntryId:number;running:{id:number;started_at:string}|null;work_version?:number};
+    return data as {totalMinutes:number;lastEntryId:number;running:RunningTimer|null;work_version?:number};
   }, [ticketId,snapshot,native,sourceVersion,router]);
-  const apply=useCallback((data:{totalMinutes:number;lastEntryId:number;running:{id:number;started_at:string}|null;work_version?:number})=>{setTotal(data.totalMinutes);setLastEntryId(Number(data.lastEntryId??0));setRunning(data.running??null);setWorkVersion(native?Number(data.work_version):null);setLoadError('');},[native]);
+  const apply=useCallback((data:{totalMinutes:number;lastEntryId:number;running:RunningTimer|null;work_version?:number})=>{setTotal(data.totalMinutes);setLastEntryId(Number(data.lastEntryId??0));setRunning(data.running??null);setWorkVersion(native?Number(data.work_version):null);setLoadError('');},[native]);
   useEffect(()=>{const controller=new AbortController();void load(controller.signal).then(data=>{if(!controller.signal.aborted)apply(data);}).catch(error=>{if(!controller.signal.aborted)setLoadError(error instanceof Error?error.message:'خواندن سوابق زمان ناموفق بود.');});return()=>controller.abort();},[load,apply]);
 
   // تیک هر ثانیه برای نمایش زمان جاری
   useEffect(() => {
     if (!running) return;
-    const tick = () => setElapsed(Math.floor((Date.now() - new Date(utcTime(running.started_at)).getTime()) / 1000));
+    const tick = () => setElapsed(Math.max(0,Math.floor((Math.min(Date.now(),running.deadline?Date.parse(running.deadline):Infinity) - Date.parse(utcTime(running.started_at))) / 1000)));
     tick();
     const t = setInterval(tick, 1000);
     return () => clearInterval(t);
   }, [running]);
 
-  const call = async (body: any, msg: string) => {
-    if(blocked)return;
+  const call = async (body: {action:'start'|'stop'|'manual';minutes?:number;note?:string}, msg: string) => {
+    if(blocked||inFlight.current)return;
+    inFlight.current=true;
     setBusy(true);
     try {
       const d=await postFinancial(`/api/repairs/${ticketId}/time`,{...body,previous_entry_id:lastEntryId,...(native?{expected_work_version:workVersion}:{})});
       toast(msg);
       apply(await load());router.refresh();
       return d;
-    } catch (e: any) {
-      toast(e.message ?? "خطا", "error");
+    } catch (error) {
+      toast(error instanceof Error?error.message:"خطا", "error");
+      try{apply(await load());}catch(refreshError){setLoadError(refreshError instanceof Error?refreshError.message:'خواندن سوابق زمان ناموفق بود.');}
     } finally {
+      inFlight.current=false;
       setBusy(false);
     }
   };
+
+  const idleStop=useEffectEvent(()=>{
+    if(!running?.deadline||blocked||inFlight.current||autoStopped.current===running.id||Date.parse(running.deadline)>Date.now())return;
+    autoStopped.current=running.id;
+    void call({action:'stop'},'زمان‌سنج به دلیل نبود فعالیت متوقف شد.');
+  });
+  const runningId=running?.id, idleSeconds=running?.idle_seconds;
+  useEffect(()=>{
+    if(!native||!canTrack||!runningId||!idleSeconds)return;
+    const controller=new AbortController();
+    let sent=Date.now(), renewing=false;
+    const activity=(event:Event)=>{
+      if(event.isTrusted&&!document.hidden&&!renewing&&Date.now()-sent>=Math.min(15000,idleSeconds*500)){
+        sent=Date.now();renewing=true;
+        void fetch(`/api/repairs/${ticketId}/time`,{
+          method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
+          body:JSON.stringify({action:'activity',entry_id:runningId}),
+        }).then(async response=>{
+          if(response.ok){
+            const data=await response.json() as {deadline:string};
+            if(!controller.signal.aborted)setRunning(current=>current?.id===runningId?{...current,deadline:data.deadline}:current);
+          }else if(response.status===409){const data=await load(controller.signal);if(!controller.signal.aborted)apply(data);}
+        }).catch(error=>{
+          if(!controller.signal.aborted)setLoadError(error instanceof Error?error.message:'دریافت وضعیت زمان‌سنج ناموفق بود.');
+        }).finally(()=>{renewing=false;});
+      }
+    };
+    const timer=setInterval(()=>{if(!renewing)idleStop();},1000);
+    for(const event of ['pointerdown','keydown','input','wheel'])document.addEventListener(event,activity,{capture:true,passive:true});
+    return ()=>{
+      controller.abort();clearInterval(timer);
+      for(const event of ['pointerdown','keydown','input','wheel'])document.removeEventListener(event,activity,true);
+    };
+  },[native,canTrack,runningId,idleSeconds,ticketId,load,apply]);
 
   const addManual = async () => {
     const mins = Number(manualMins);
@@ -114,7 +153,7 @@ export function TimeTracker({ ticketId, canTrack,snapshot,native=false,closed=fa
       )}
       {canTrack && !running && (
         <button className="btn-primary btn-sm" disabled={blocked} onClick={() => call({ action: "start" }, "زمان‌سنج شروع شد")}>
-          ▶ شروع کار
+          شروع زمان‌سنج
         </button>
       )}
       {canTrack&&!closed&&!loadError&&(!native||workVersion!=null)&&<button disabled={blocked} className="text-xs text-brand-600 hover:underline" onClick={() => setShowManual((v) => !v)}>
@@ -127,6 +166,7 @@ export function TimeTracker({ ticketId, canTrack,snapshot,native=false,closed=fa
           <button className="btn-primary btn-sm" onClick={addManual} disabled={blocked}>ثبت</button>
         </span>
       )}
+      {canTrack&&idleSeconds!=null&&<span className="text-xs text-zinc-500">توقف خودکار پس از {toFaDigits(String(idleSeconds))} ثانیه بدون فعالیت</span>}
     </div>
   );
 }

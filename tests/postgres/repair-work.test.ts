@@ -9,7 +9,8 @@ import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
 import {savePostgresWorkflow} from '../../src/lib/db/pg-repair-workflow';
 import {assignPostgresRepairs,postgresRepairQueues} from '../../src/lib/db/pg-repair-assignment';
 import {createPostgresRepairIntake} from '../../src/lib/db/pg-repair-intake';
-import {mutatePostgresRepairWork,readPostgresRepairTime,type RepairWorkKind} from '../../src/lib/db/pg-repair-work';
+import {mutatePostgresRepairWork,readPostgresRepairTime,renewPostgresRepairTimer,type RepairWorkKind} from '../../src/lib/db/pg-repair-work';
+import {PostgresRepairNotes} from '../../src/lib/db/pg-repair-notes';
 import {verifyPostgresRepairWorkGuards} from '../../src/lib/db/pg-repair-work-guards';
 const url=process.env.REPAID_PG_TEST_URL??'',name=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(name)||new URL(url).pathname!=='/'+name)throw Error('Disposable PostgreSQL repair fixture required');
@@ -46,6 +47,7 @@ before(async()=>{
 after(async()=>{await peer.close();await db.query('DROP SCHEMA "'+schema+'" CASCADE');await db.close();});
 async function intake(key:string){key='fixture-'+key;const ticket=await createPostgresRepairIntake(db,schema,owner,1,{customer_id:1,device_id:1,problem:'Real technical work'},key);const assigned=await assignPostgresRepairs(db,schema,owner,1,{items:[{id:ticket.id,expect:null,version:0,workflow_revision:revision}],technician_id:2},key+'-assign');assert.equal(assigned.summary.ok,1);return ticket.id;}
 const work=(id:number,kind:RepairWorkKind,input:Record<string,unknown>,key:string,token=tech,database=db)=>mutatePostgresRepairWork(database,schema,token,1,id,kind,input,key);
+const accept=(id:number,key:string)=>work(id,'start',{expected_work_version:0,version:1,workflow_revision:revision},key);
 const snapshot=async(id:number)=>(await db.query(`SELECT status_id,diagnosis,qc_status,work_version FROM ${t('repair_tickets')} WHERE id=$1`,[id])).rows[0];
 
 it('starts legacy work in diagnosis and publishes the next permitted transfer after estimation',async()=>{
@@ -53,7 +55,7 @@ it('starts legacy work in diagnosis and publishes the next permitted transfer af
   mutatePostgresRepairWork(db,schema,foreign,2,102,kind,input,key);
  const started=await legacy('start',{expected_work_version:0},'legacy-start-diagnosis');
  assert.equal(started.status,'Diagnosing');
- assert.equal(started.running,true);
+ assert.equal(started.running,false);
  await legacy('status',{expected_work_version:1,status:'Estimate Prepared'},'legacy-prepare-estimate');
  const queue=await postgresRepairQueues(db,schema,foreign,2,'mine');
  assert.ok('not_started' in queue);
@@ -65,25 +67,38 @@ it('starts legacy work in diagnosis and publishes the next permitted transfer af
  assert.equal((await snapshot(102)).status_id,'11');
 });
 
-it('assigned start preserves one timer, two real transitions, queued notices, audit and durable exact replay',async()=>{
+it('gates tools until acceptance, then starts and pauses a separately requested timer with a server deadline',async()=>{
  const id=await intake('work-start');const body={expected_work_version:0,version:1,workflow_revision:revision};
- const result=await work(id,'start',body,'work-start-command');assert.equal(result.status,'Diagnosing');assert.equal(result.timer_started,true);assert.equal(result.work_version,1);
+ await assert.rejects(()=>work(id,'time.start',{expected_work_version:0},'work-timer-before-accept'),status(403));
+ await assert.rejects(()=>work(id,'diagnosis',{expected_work_version:0,diagnosis:'Not yet accepted'},'work-diag-before-accept'),status(403));
+ await assert.rejects(()=>new PostgresRepairNotes(db,schema).create(tech,1,id,{body:'Not yet accepted'},'work-note-before-accept'),status(403));
+ await assert.rejects(()=>work(id,'status',{expected_work_version:0,status:'Cancelled',note:'Denied to technician'},'work-no-cancel'),status(403));
+ const result=await work(id,'start',body,'work-start-command');assert.equal(result.status,'Diagnosing');assert.equal(result.timer_started,false);assert.equal(result.work_version,1);
  assert.deepEqual(await work(id,'start',body,'work-start-command'),result);
- assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('time_entries')} WHERE ticket_id=$1`,[id])).rows[0].n,'1');
+ assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('time_entries')} WHERE ticket_id=$1`,[id])).rows[0].n,'0');
  assert.deepEqual((await db.query(`SELECT from_status,to_status FROM ${t('repair_status_history')} WHERE ticket_id=$1 AND work_command_id IS NOT NULL ORDER BY id`,[id])).rows,[{from_status:'1',to_status:'2'},{from_status:'2',to_status:'3'}]);
  assert.deepEqual((await db.query(`SELECT status,COUNT(*) n FROM ${t('messages')} WHERE ticket_id=$1 AND work_command_id IS NOT NULL GROUP BY status`,[id])).rows,[{status:'queued',n:'2'}]);
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('audit_logs')} WHERE entity='repair_work' AND entity_id=$1`,[result.work_id])).rows[0].n,'1');
  await assert.rejects(()=>work(id,'start',{...body,version:2},'work-start-command'),status(409));
- const state=await readPostgresRepairTime(db,schema,tech,1,id);assert.equal(state.running?.id,result.id);assert.equal(state.work_version,1);
- const stopped=await work(id,'time.stop',{expected_work_version:1,previous_entry_id:result.id},'work-stop');assert.equal(stopped.minutes,1);assert.equal((await readPostgresRepairTime(db,schema,tech,1,id)).totalMinutes,1);
+ const timer=await work(id,'time.start',{expected_work_version:1},'work-explicit-timer');assert.equal(timer.timer_started,true);
+ const state=await readPostgresRepairTime(db,schema,tech,1,id);assert.ok(state.running);assert.equal(state.running.id,timer.id);assert.equal(state.running.idle_seconds,180);assert.equal(state.work_version,2);
+ await assert.rejects(()=>renewPostgresRepairTimer(db,schema,other,1,id,timer.id!),status(403));
+ assert.ok((await renewPostgresRepairTimer(db,schema,tech,1,id,timer.id!)).deadline);
+ const cutoff=(await db.query(`UPDATE ${t('repair_timer_activity')} activity SET deadline=entry.started_at::timestamptz
+  FROM ${t('time_entries')} entry WHERE entry.id=$1 AND activity.entry_id=entry.id RETURNING activity.deadline`,[timer.id])).rows[0].deadline;
+ await assert.rejects(()=>renewPostgresRepairTimer(db,schema,tech,1,id,timer.id!),status(409));
+ const stopped=await work(id,'time.stop',{expected_work_version:2,previous_entry_id:timer.id},'work-stop');assert.equal(stopped.minutes,1);
+ const closed=await readPostgresRepairTime(db,schema,tech,1,id);
+ assert.equal(closed.totalMinutes,1);assert.equal(closed.running,null);
+ assert.equal(Date.parse(String(closed.entries[0].ended_at)),new Date(cutoff).getTime());
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('accounting_journals')}`)).rows[0].n,'0','No fabricated labor wages, WIP or revenue');
 });
 it('diagnosis, status and QC preserve exact versioned source state and restrict financial completion',async()=>{
- const id=await intake('work-qc');await work(id,'diagnosis',{expected_work_version:0,diagnosis:'Confirmed cause',diagnosis_outcome:'repairable',root_cause:'Actual evidence'},'work-diagnosis');
- await assert.rejects(()=>work(id,'diagnosis',{expected_work_version:0,diagnosis:'Stale'},'work-stale'),status(409));
- await assert.rejects(()=>work(id,'checklist',{expected_work_version:1,index:100,done:true},'work-bad-checklist'),status(400));
- await assert.rejects(()=>work(id,'qc',{expected_work_version:1,result:'pass'},'work-premature-qc'),status(409));
- await work(id,'start',{expected_work_version:1,version:1,workflow_revision:revision},'work-qc-start');
+ const id=await intake('work-qc');await accept(id,'work-qc-start');
+ await work(id,'diagnosis',{expected_work_version:1,diagnosis:'Confirmed cause',diagnosis_outcome:'repairable',root_cause:'Actual evidence'},'work-diagnosis');
+ await assert.rejects(()=>work(id,'diagnosis',{expected_work_version:1,diagnosis:'Stale'},'work-stale'),status(409));
+ await assert.rejects(()=>work(id,'checklist',{expected_work_version:2,index:100,done:true},'work-bad-checklist'),status(400));
+ await assert.rejects(()=>work(id,'qc',{expected_work_version:2,result:'pass'},'work-premature-qc'),status(409));
  await work(id,'status',{expected_work_version:2,status:'Quality Control'},'work-to-qc');
  await assert.rejects(()=>work(id,'qc',{expected_work_version:3,result:'fail',notes:'   '},'work-blank-qc'),status(400));
  await assert.rejects(()=>work(id,'status',{expected_work_version:3,status:'Ready for Pickup'},'work-bypass-qc'),status(409));
@@ -102,10 +117,11 @@ it('diagnosis, status and QC preserve exact versioned source state and restrict 
  assert.equal((await snapshot(id)).work_version,'6');
 });
 it('branch, assignment and explicit deny apply both to new commands and cached replay',async()=>{
- const id=await intake('work-permission'),body={expected_work_version:0,diagnosis:'Protected evidence'};
+ const id=await intake('work-permission'),body={expected_work_version:1,diagnosis:'Protected evidence'};
  await assert.rejects(()=>mutatePostgresRepairWork(db,schema,foreign,1,id,'diagnosis',body,'work-foreign'),status(403));
  await assert.rejects(()=>work(id,'diagnosis',body,'work-other',other),status(403));
  await assert.rejects(()=>work(id,'time.manual',{expected_work_version:0,minutes:10},'work-unassigned-owner',owner),status(403));
+ await accept(id,'work-permission-accept');
  await work(id,'diagnosis',body,'work-replay-permission');await db.query(`INSERT INTO ${t('user_permissions')}(user_id,perm,effect) VALUES(2,'repairs.edit','deny')`);
  try{await assert.rejects(()=>work(id,'diagnosis',body,'work-replay-permission'),status(403));}finally{await db.query(`DELETE FROM ${t('user_permissions')} WHERE user_id=2 AND perm='repairs.edit'`);}
 });
@@ -119,9 +135,10 @@ it('failure after all technical effects rolls back timer, status, message, audit
  assert.equal((await work(id,'start',body,'work-injected')).work_version,1);
 });
 it('concurrent stale technical writes commit only one source version and never duplicate time',async()=>{
- const id=await intake('work-concurrent'),body={expected_work_version:0,minutes:17,note:'Actual performed labor'};
+ const id=await intake('work-concurrent'),body={expected_work_version:1,minutes:17,note:'Actual performed labor'};
+ await accept(id,'work-concurrent-accept');
  const results=await Promise.allSettled([work(id,'time.manual',body,'work-race-one'),work(id,'time.manual',body,'work-race-two',tech,peer)]);
- assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal((await readPostgresRepairTime(db,schema,tech,1,id)).totalMinutes,17);assert.equal((await snapshot(id)).work_version,'1');
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal((await readPostgresRepairTime(db,schema,tech,1,id)).totalMinutes,17);assert.equal((await snapshot(id)).work_version,'2');
 });
 it('native guards reject raw edits and startup detects disabled source-proof triggers',async()=>{
  const id=await intake('work-guards');await assert.rejects(()=>db.query(`UPDATE ${t('repair_tickets')} SET diagnosis='tampered' WHERE id=$1`,[id]));
@@ -138,14 +155,18 @@ it('preserves checklist definitions and finds an older open timer beyond fifty n
  assert.equal((await readPostgresRepairTime(db,schema,tech,1,101,2)).entries.length,12);
 });
 it('controlled reassignment safely closes a timer originally created by technical work without rewriting its provenance',async()=>{
- const id=await intake('work-reassigned-timer'),started=await work(id,'start',{expected_work_version:0,version:1,workflow_revision:revision},'work-reassigned-start');
+ const id=await intake('work-reassigned-timer');await accept(id,'work-reassigned-start');
+ const started=await work(id,'time.start',{expected_work_version:1},'work-reassigned-explicit-timer');
  const assignment={items:[{id,expect:2,version:1,workflow_revision:revision}],technician_id:4,reason:'Documented handover',pause_timers:true};
  assert.equal((await assignPostgresRepairs(db,schema,owner,1,assignment,'work-reassigned-close')).summary.ok,1);
+ const incoming=await postgresRepairQueues(db,schema,other,1,'mine');
+ assert.ok('not_started'in incoming&&incoming.not_started?.some(card=>card.id===id&&card.can_start&&card.allowed_next?.length===0));
  const time=(await db.query(`SELECT work_created_id,work_closed_id,ended_at,minutes_active FROM ${t('time_entries')} WHERE id=$1`,[started.id])).rows[0];assert.equal(time.work_created_id,String(started.work_id));assert.equal(time.work_closed_id,null);assert.ok(time.ended_at);assert.equal(time.minutes_active,'1');
  await assert.rejects(()=>work(id,'start',{expected_work_version:0,version:1,workflow_revision:revision},'work-reassigned-start'),status(403));
 });
 it('independent Node processes cannot commit conflicting versions or duplicate performed labor',async()=>{
  const id=await intake('work-processes');
+ await accept(id,'work-processes-accept');
  const run=(key:string)=>new Promise<{ok:boolean;status?:number;code?:string}>((resolve,reject)=>{
   const child=spawn(process.execPath,['--import','tsx','tests/postgres/repair-work-worker.ts'],{env:process.env,windowsHide:true,stdio:['pipe','pipe','pipe']});let output='',errors='';
   const timeout=setTimeout(()=>{child.kill();reject(Error('Independent repair process timed out'));},30000);

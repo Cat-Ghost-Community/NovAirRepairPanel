@@ -24,7 +24,7 @@ export function PanelLive({scope}:{scope:string}) {
     if (pending.has('notifications')||pending.has('chat')) window.dispatchEvent(new Event('repaid:notifications'));
     const repairSnapshot=/^\/repairs(?:$|\/\d+$|\/completed$|\/board$)/.test(path);
     if (pending.has('repairs')&&repairSnapshot ||
-        pending.has('referrals')&&path==='/repairs/branch-referrals' ||
+        pending.has('referrals')&&(path==='/repairs/branch-referrals'||repairSnapshot) ||
         pending.has('operations')&&operationalLists.has(path)) router.refresh();
   });
   useEffect(()=>{

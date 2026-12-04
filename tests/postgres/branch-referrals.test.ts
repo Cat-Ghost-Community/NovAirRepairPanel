@@ -9,6 +9,7 @@ import {createPostgresDatabase} from '../../src/lib/db/postgres';
 import {postgresLiveChannel} from '../../src/lib/db/pg-live-migration';
 import {PostgresTeam} from '../../src/lib/db/pg-team';
 import {BRANCH_REFERRAL_PERMISSION} from '../../src/lib/perms-shared';
+import {postgresRepairAccess} from '../../src/lib/db/pg-repair-workflow';
 
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database) throw Error('Disposable PostgreSQL runner required');
@@ -113,13 +114,34 @@ it('records a branch-scoped handoff with one notice, a privacy boundary and a co
   await assert.rejects(()=>service.decide(origin,1,accept,'branch-referral-wrong-side'),status(403));
   await assert.rejects(()=>service.decide(outsider,3,accept,'branch-referral-unrelated'),status(404));
   await assert.rejects(()=>service.decide(destination,2,{...accept,note:'   '},'branch-referral-no-note'),status(400));
-  const accepted=await service.decide(destination,2,accept,'branch-referral-accept');
+  let markSource=()=>{};
+  const sourceUpdated=new Promise<void>(resolve=>{markSource=resolve;});
+  const stopListening=await peer.listen(postgresLiveChannel(schema),event=>{if(event==='repairs:1')markSource();},()=>{});
+  const signal=AbortSignal.timeout(5000);
+  const accepted=await (async()=>{
+    try {
+      const result=await service.decide(destination,2,accept,'branch-referral-accept');
+      await Promise.race([sourceUpdated,new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))]);
+      return result;
+    } finally { stopListening(); }
+  })();
   assert.deepEqual(await service.decide(destination,2,accept,'branch-referral-accept'),accepted);
+  const workAtSource=()=>db.transaction(()=>postgresRepairAccess(db,schema,origin,1,100,{mutation:true,lock:true,permission:'repairs.edit'}));
+  await assert.rejects(workAtSource,status(409));
+  const performed={id:created.id,version:2,note:'Verified display repair in the destination'};
+  await assert.rejects(()=>service.recordWork(origin,1,performed,'branch-source-work-denied'),status(403));
+  const saved=await service.recordWork(destination,2,performed,'branch-destination-work');
+  assert.deepEqual(await service.recordWork(destination,2,performed,'branch-destination-work'),saved);
+  assert.equal((await service.list(origin,1,'all',1,created.id)).referrals[0].workNotes[0].note,performed.note);
+  await assert.rejects(()=>service.decide(origin,1,{...performed,action:'withdraw'},'branch-no-withdraw-after-receipt'),status(409));
   await assert.rejects(()=>service.decide(destination,2,accept,'branch-referral-stale'),status(409));
   await service.decide(destination,2,{...accept,version:2,action:'return',note:'Display connector reseated'},'branch-referral-return');
+  await assert.rejects(workAtSource,status(409));
+  await assert.rejects(()=>service.recordWork(destination,2,performed,'branch-after-return-denied'),status(409));
   assert.deepEqual((await service.list(destination,2,'all',1,null,{view:'action'})).referrals,[]);
   assert.deepEqual((await service.list(origin,1,'outbound',1,null,{view:'action',search:'Destination'})).referrals.map(r=>r.id),[created.id]);
   await service.decide(origin,1,{...accept,version:3,action:'close',note:'Result reviewed by origin'},'branch-referral-close');
+  assert.ok(await workAtSource());
   assert.deepEqual((await service.list(origin,1,'outbound',1,null,{view:'archive',search:'BR-100'})).referrals.map(r=>r.id),[created.id]);
   assert.deepEqual((await service.list(origin,1,'outbound',1,null,{view:'active',search:'BR-100'})).referrals,[]);
   assert.deepEqual((await service.list(destination,2,'outbound',2,created.id,{view:'active',search:'other'})).referrals.map(r=>r.id),[created.id]);

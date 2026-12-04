@@ -2,7 +2,7 @@ import {BRANCH_REFERRAL_PERMISSION,hasPerm} from './perms-shared';
 
 /** Route authorization is enforced by the server layout, separately from navigation visibility. */
 export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
-  workspace:'dashboard.view',dashboard:'dashboard.view',
+  workspace:'dashboard.view',dashboard:'management.overview',
   repairs: "repairs.view", customers: "customers.view", devices: "devices.view",
   parts: "inventory.view", "inventory-tools": "inventory.view", serials: "inventory.view",
   suppliers: "suppliers.view", "purchase-orders": "purchasing.view", purchasing: "purchasing.view",
@@ -19,6 +19,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, string>> = {
 const PAGE_PERMISSIONS: Readonly<Record<string, string>> = {
   '/repairs/new': 'repairs.create', '/repairs/quick': 'repairs.create', '/repairs/bulk': 'repairs.create',
   '/repairs/assignment': 'repairs.assign',
+  '/repairs/queue': 'workbench.view',
   '/repairs/branch-referrals': BRANCH_REFERRAL_PERMISSION,
 };
 
@@ -27,6 +28,7 @@ const ADDITIONAL_PAGE_PERMISSIONS: Readonly<Record<string, string>> = {
   '/reports/iran': 'finance.view',
   '/outbox': 'communication.send',
   '/repairs/branch-referrals': 'repairs.view',
+  '/repairs/queue': 'repairs.view',
 };
 
 export const PAGE_ACCESS_OVERRIDES = [...new Set([...Object.keys(PAGE_PERMISSIONS), ...Object.keys(ADDITIONAL_PAGE_PERMISSIONS)])];

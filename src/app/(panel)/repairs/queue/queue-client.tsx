@@ -75,7 +75,6 @@ export function QueueClient({ userName,allowClaim=false,native=false }: { userNa
   };
 
   const transition = async (card: AssignTicketCard, status: string) => {
-    if(status==='Cancelled'){router.push(`/repairs/${card.id}#cancellation`);return;}
     setBusyId(card.id);
     try {
       if(native)await postFinancial(`/api/repairs/${card.id}/status`,{status,expected_work_version:card.work_version});else await postJSON(`/api/repairs/${card.id}/status`, { status });
@@ -162,7 +161,7 @@ export function QueueClient({ userName,allowClaim=false,native=false }: { userNa
                           onClick={() => void startRepair(c)}
                         >
                           <Icon name="wrench" size={12} />
-                          {busyId === c.id ? "در حال شروع…" : ['New','Received','Waiting for Diagnosis'].includes(c.status_name)?'دریافت و شروع کار':'شروع تعمیر'}
+                          {busyId === c.id ? "در حال ثبت…" : 'پذیرش ارجاع و شروع کار'}
                         </button>
                         )}
                         {statusActions(c)}

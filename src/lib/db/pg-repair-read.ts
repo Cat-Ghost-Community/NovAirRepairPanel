@@ -4,7 +4,7 @@ import {quantityValue} from '../money';
 import {orderDate} from '../repair-orders-shared';
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
-import {hasRestrictedTechnicianRole} from '../auth-roles';
+import {canCancelRepair,hasRestrictedTechnicianRole} from '../auth-roles';
 import {resolvePaging} from '../pagination';
 import type {BoardView} from '../board-shared';
 import type {WorkLogRow} from '../worklog-shared';
@@ -45,16 +45,19 @@ export async function postgresRepairBoard(db:PostgresDatabase,schema:string,toke
   const balance=actor.hidePrices?'NULL::numeric':`(SELECT COALESCE(SUM(GREATEST(i.total-i.paid,0)),0) FROM ${q('effective_invoices')} i WHERE i.ticket_id=t.id AND i.branch_id=t.branch_id AND i.type!='purchase' AND i.status NOT IN ('draft','cancelled'))`;
   const projection=`t.id,t.work_version,t.number,t.priority,t.problem,t.estimated_completion,t.ready_at,t.is_warranty,t.status_id,t.customer_id,t.technician_id,t.technician2_id,t.created_at,c.first_name,c.last_name,d.brand,d.model,d.type,s.name status_name,s.color status_color,s.category status_category,u.name tech_name,u.avatar_color,b.name branch_name,${balance} balance,
     (SELECT stage FROM ${q('managed_repair_cases')} WHERE ticket_id=t.id) managed_stage,
-    COALESCE((SELECT mode FROM ${q('branch_repair_workflows')} WHERE branch_id=t.branch_id),'legacy') workflow_mode`;
+    COALESCE((SELECT mode FROM ${q('branch_repair_workflows')} WHERE branch_id=t.branch_id),'legacy') workflow_mode,
+    EXISTS(SELECT 1 FROM ${q('branch_repair_referrals')} WHERE ticket_id=t.id AND state IN ('accepted','returned')) external_custody,
+    EXISTS(SELECT 1 FROM ${q('repair_assignment_acceptances')} WHERE ticket_id=t.id AND user_id=$3
+      AND version=t.assignment_version AND accepted_at IS NULL) pending_acceptance`;
   const tickets=(await db.query(`WITH ranked AS(SELECT t.id,row_number() OVER(PARTITION BY t.status_id ORDER BY ${order}) stage_rank ${selected}) SELECT ${projection} ${selected} AND t.id IN(SELECT id FROM ranked WHERE $7::bigint IS NULL OR stage_rank<=$7) ORDER BY ${order} LIMIT $8 OFFSET $9`,[...args,activeStatus?pgId(activeStatus):null,previewLimit,previewLimit===null?p.perPage:200*previewLimit,previewLimit===null?p.offset:0])).rows.map(raw=>{
     const row=present<Pick<RepairRead,'id'|'work_version'|'number'|'priority'|'problem'|'estimated_completion'|'status_id'|'status_name'|'brand'|'model'|'first_name'|'last_name'|'technician_id'|'technician2_id'|'tech_name'|'branch_name'|'is_warranty'>>(raw,actor.hidePrices);
     requirePostgresReadFields(row,['number']);
     const stage=raw.managed_stage==null?null:String(raw.managed_stage);
-    const canMove=hasPerm(actor.permissions,'repairs.status')&&(!stage||actor.session.user.role==='owner'||[row.technician_id,row.technician2_id].includes(actor.session.user.id));
+    const canMove=!raw.external_custody&&!raw.pending_acceptance&&hasPerm(actor.permissions,'repairs.status')&&(!stage||actor.session.user.role==='owner'||[row.technician_id,row.technician2_id].includes(actor.session.user.id));
     const configured=statuses.find(s=>s.id===row.status_id)?.allowed_next??[];
     const next=canMove?repairStatusOptions(row.status_name,configured,stage,
       raw.workflow_mode==='legacy'||row.technician_id!=null||row.technician2_id!=null):[];
-    if(canMove&&configured.includes('Cancelled'))next.push('Cancelled');
+    if(!raw.external_custody&&hasPerm(actor.permissions,'repairs.status')&&canCancelRepair(actor.session.user)&&configured.includes('Cancelled'))next.push('Cancelled');
     if(canMove&&configured.includes('Delivered')&&row.status_name==='Ready for Pickup'&&hasPerm(actor.permissions,'repairs.deliver'))next.push('Delivered');
     return {...row,next,balance:raw.balance==null?null:number(raw.balance)};
   });

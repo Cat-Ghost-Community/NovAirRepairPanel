@@ -15,7 +15,7 @@ export function Checkbox({checked,indeterminate=false,disabled=false,label,onChe
    <input ref={input} type="checkbox" checked={checked} disabled={disabled} aria-label={label} aria-checked={indeterminate?'mixed':checked}
     onChange={event=>onCheckedChange(event.target.checked,!!(event.nativeEvent as MouseEvent).shiftKey)}
     className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed" />
-   <span aria-hidden className={`pointer-events-none grid h-5 w-5 place-items-center rounded-md border-2 transition peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-brand-500 ${checked||indeterminate?'border-brand-600 bg-brand-600 text-white':'border-zinc-300 bg-white peer-hover:border-brand-500 dark:border-zinc-600 dark:bg-zinc-900'}`}>
+   <span aria-hidden className={`pointer-events-none grid h-5 w-5 place-items-center rounded-[.55rem] border-[1.5px] transition peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-brand-500 ${checked||indeterminate?'border-brand-600 bg-brand-600 text-white':'border-zinc-500 bg-white peer-hover:border-brand-500 dark:bg-zinc-900'}`}>
     {(checked||indeterminate)&&<Icon name={indeterminate?'minus':'check'} size={14} strokeWidth={3} />}
    </span>
   </span>{children}

@@ -23,6 +23,9 @@ export function accountRoles(user:{role:string;roles?:readonly string[]}):readon
 export function hasAccountRole(user:{role:string;roles?:readonly string[]},...roles:string[]){
   return accountRoles(user).some(role=>roles.includes(role));
 }
+export function canCancelRepair(user:{role:string;roles?:readonly string[]}) {
+  return hasAccountRole(user,'owner','admin','manager','repair_manager');
+}
 // Accounting can see branch repair records. Its technician work still requires an assignment.
 export function hasRestrictedTechnicianRole(user:{role:string;roles?:readonly string[]}){
   return user.role==='technician'||user.role==='accountant'&&hasAccountRole(user,'technician');
@@ -36,14 +39,14 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     "repairs.*", "customers.*", "devices.*", "inventory.*", "suppliers.*", "purchasing.*",
     "sales.*", "invoices.*", "payments.*", "estimates.*", "expenses.view", "expenses.manage",
     "reports.view", "communication.view", "communication.send", "warranty.*", "complaints.*", "appointments.*",
-    "team.view", "daily_reports.review", "payroll.manage", "dashboard.*", "portal.manage", "finance.view", "settings.view",
+    "team.view", "daily_reports.review", "payroll.manage", "dashboard.*", "management.overview", "portal.manage", "finance.view", "settings.view",
     "repairs.assign",
     "chat.view", "chat.dm", "chat.group.create", "chat.group.manage", "chat.channel.create",
     "chat.channel.post", "chat.files", "chat.moderate", "chat.pin", "chat.presence",
   ],
   repair_manager: [
     'repairs.view','repairs.assign','repairs.notes','repairs.edit','repairs.status','repairs.parts.add','customers.view','devices.view','inventory.view',
-    'estimates.view','estimates.create','dashboard.view','team.view','chat.view','chat.dm','chat.group.create','chat.files','chat.presence',
+    'estimates.view','estimates.create','dashboard.view','management.overview','workbench.view','team.view','chat.view','chat.dm','chat.group.create','chat.files','chat.presence',
   ],
   reception: [
     "repairs.view", "repairs.create", "repairs.edit", "repairs.status", "repairs.deliver",
@@ -55,6 +58,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
   ],
   technician: [
     "repairs.view", "repairs.edit", "repairs.status", "repairs.parts.add", "repairs.notes",
+    "workbench.view",
     "devices.view", "customers.view", "estimates.view", "estimates.create", "inventory.view",
     "dashboard.*", "warranty.view", "communication.send",
     "chat.view", "chat.dm", "chat.files", "chat.presence",

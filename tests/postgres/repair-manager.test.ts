@@ -65,8 +65,9 @@ it('self-assigns once with authoritative history and performs assigned diagnosis
  const row=(await db.query(`SELECT * FROM ${q('repair_assignments')} WHERE ticket_id=$1`,[ticket.id])).rows;assert.equal(row.length,1);assert.equal(row[0].user_id,'3');assert.equal(row[0].to_user_id,'3');assert.equal(row[0].actor_name,'Repair Manager');
  const started=await mutatePostgresRepairWork(db,schema,repairManager,1,ticket.id,'start',{expected_work_version:0,version:1,workflow_revision:revision},'role-self-work-start');assert.equal(started.ok,true);
  const diagnosed=await mutatePostgresRepairWork(db,schema,repairManager,1,ticket.id,'diagnosis',{expected_work_version:started.work_version,diagnosis:'Documented repair-manager diagnosis'},'role-self-diagnosis');assert.equal(diagnosed.ok,true);
- const timer=(await db.query(`SELECT id,user_id FROM ${q('time_entries')} WHERE ticket_id=$1 AND ended_at IS NULL`,[ticket.id])).rows[0];assert.equal(timer.user_id,'3');
- const finished=await mutatePostgresRepairWork(db,schema,repairManager,1,ticket.id,'time.finish',{expected_work_version:diagnosed.work_version,previous_entry_id:Number(timer.id)},'role-self-timer-finish');assert.equal(finished.ok,true);
+ const timer=await mutatePostgresRepairWork(db,schema,repairManager,1,ticket.id,'time.start',{expected_work_version:diagnosed.work_version},'role-self-timer-start');
+ assert.equal((await db.query(`SELECT user_id FROM ${q('time_entries')} WHERE id=$1`,[timer.id])).rows[0].user_id,'3');
+ const finished=await mutatePostgresRepairWork(db,schema,repairManager,1,ticket.id,'time.finish',{expected_work_version:timer.work_version,previous_entry_id:timer.id},'role-self-timer-finish');assert.equal(finished.ok,true);
  assert.equal((await db.query(`SELECT COUNT(*) n FROM ${q('time_entries')} WHERE ticket_id=$1 AND ended_at IS NULL`,[ticket.id])).rows[0].n,'0');
  await db.query(`INSERT INTO ${q('user_permissions')}(user_id,perm,effect) VALUES(3,'repairs.assign','deny')`);
  try{await assert.rejects(()=>assignPostgresRepairs(peer,schema,repairManager,1,body,'role-self-assignment'),status(403));}finally{await db.query(`DELETE FROM ${q('user_permissions')} WHERE user_id=3 AND perm='repairs.assign'`);}

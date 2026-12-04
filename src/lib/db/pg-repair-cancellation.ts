@@ -1,5 +1,6 @@
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
+import {canCancelRepair} from '../auth-roles';
 import {postgresRelation,postgresEffectivePermissions,type Scope} from './postgres-auth';
 import {pgRecord,pgText} from './pg-customer-finance';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
@@ -12,6 +13,7 @@ export async function postgresCancellationPosition(db:PostgresDatabase,schema:st
 }
 export async function preparePostgresCancellation(db:PostgresDatabase,schema:string,scope:Scope,ticket:number,command:number,note:unknown,ordinaryTransition:boolean){
  if(!db.isTransaction())throw Error('Cancellation requires its admitted writer transaction');
+ if(!canCancelRepair(scope.session.user))throw new HttpError(403,'لغو پذیرش فقط برای مدیر تعمیرات یا مقام بالاتر مجاز است.');
  const reason=pgText(note,1000,true)!,position=await postgresCancellationPosition(db,schema,ticket),q=(name:string)=>postgresRelation(schema,name);
  if(position.open_timers)throw new HttpError(409,'ابتدا زمان‌سنج‌های باز را پایان دهید تا سابقهٔ کار حفظ شود.');
  if(position.flags.includes('large_history_review'))throw new HttpError(409,'سوابق بزرگ پذیرش به بررسی دسته‌ای کامل پیش از لغو نیاز دارد.');

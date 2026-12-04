@@ -1,6 +1,8 @@
 import {postgresCancellationPosition} from '@/lib/db/pg-repair-cancellation';
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
 import {ManagedRepairPanel} from '@/components/managed-repair-panel';
+import {RepairAssignmentAcceptance} from '@/components/repair-assignment-acceptance';
+import {canCancelRepair} from '@/lib/auth-roles';
 
 import {deviceTypeLabel} from '@/lib/device-catalog';
 import {RepairStatusTransitions} from './status-transitions';
@@ -57,13 +59,16 @@ export default async function RepairDetailPage({ params,searchParams }: { params
       try{const actor=await requirePostgresIdentity(database,schema,token,'repairs.assign',Number(bundle.t.branch_id));await postgresAssignmentAuthority(database,schema,actor,Number(bundle.t.branch_id));canAssign=true;}catch(error){if(!(error instanceof HttpError&&[403,404].includes(error.status)))throw error;}
      }
      const access=await postgresRepairAccess(database,schema,token,state.scope?.branchId??null,ticketId),assigned=[access.ticket.technician_id,access.ticket.technician2_id].includes(String(access.scope.session.user.id)),open=!['Cancelled','Delivered'].includes(String(bundle.t.status_name))&&bundle.t.delivered_at==null;
-     const canWork=async(permission:string)=>{if(!hasPerm(state.permissions,permission))return false;try{await database.transaction(()=>postgresRepairAccess(database,schema,token,state.scope?.branchId??null,ticketId,{mutation:true,permission}));return true;}catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))return false;throw error;}};
+     const inOtherBranch=(await database.query(`SELECT 1 FROM "${schema}".branch_repair_referrals WHERE ticket_id=$1 AND state IN ('accepted','returned')`,[ticketId])).rowCount===1;
+     const canWork=async(permission:string)=>{if(inOtherBranch||!hasPerm(state.permissions,permission))return false;try{await database.transaction(()=>postgresRepairAccess(database,schema,token,state.scope?.branchId??null,ticketId,{mutation:true,permission}));return true;}catch(error){if(error instanceof HttpError&&[403,404,409].includes(error.status))return false;throw error;}};
+     if(inOtherBranch)canAssign=false;
      const managed=(await database.query(`SELECT stage FROM "${schema}".managed_repair_cases WHERE ticket_id=$1`,[ticketId])).rows[0],managedStage=managed?String(managed.stage):null,technicalPhase=managedStage==null||['diagnosis','repair'].includes(managedStage),assignedActor=managedStage==null||state.session?.user.role==='owner'||assigned;
      if(managedStage!=null&&!['general','diagnosis','approved_queue','repair'].includes(managedStage))canAssign=false;
      const canTechnical=open&&technicalPhase&&assignedActor&&await canWork('repairs.edit'),canStatus=open&&technicalPhase&&assignedActor&&await canWork('repairs.status'),canTrack=technicalPhase&&(access.policy.mode==='legacy'||assigned)&&await canWork('repairs.notes');
      const canItems=open&&(managedStage==null||managedStage==='diagnosis')&&assignedActor&&await canWork('repairs.parts.add'),canEstimate=open&&(managedStage==null||managedStage==='diagnosis')&&assignedActor&&await canWork('estimates.create'),canDeliver=!bundle.t.delivery_signature&&['Ready for Pickup','Delivered'].includes(String(bundle.t.status_name))&&(managedStage==null||managedStage==='reception')&&hasPerm(state.permissions,'repairs.deliver')&&hasPerm(state.permissions,'repairs.status');
      const next=repairStatusOptions(String(bundle.t.status_name),JSON.parse(String(bundle.t.allowed_next??'[]')),managedStage,access.policy.mode==='legacy'||assigned||bundle.t.technician_id!=null||bundle.t.technician2_id!=null);
-     return {...bundle,canRefer:open&&bundle.t.status_category!=='closed'&&hasPageAccess(state.permissions,'/repairs/branch-referrals'),canCancel:open&&await canWork('repairs.status'),cancellationReview:bundle.t.status_name==='Cancelled'?(await postgresCancellationPosition(database,schema,ticketId)).requiresReview:false,canFinancial:!bundle.hidePrices&&(managedStage==null||managedStage==='reception')&&hasPerm(state.permissions,'invoices.create'),canAssign,canItems,canEstimate,canDeliver,managedStage,showManaged:managedStage!=null||access.policy.mode==='managed',canTechnical,canReveal:canTechnical,canStatus,canQc:open&&bundle.t.status_name==='Quality Control'&&(managedStage==null||managedStage==='repair')&&await canWork('repairs.status'),canTrack,allowedNext:canStatus?bundle.statuses.filter(s=>next.includes(s.name)):[],canNotes:await new PostgresRepairNotes(database,schema).canWrite(token,state.scope?.branchId??null,ticketId)};
+     return {...bundle,inOtherBranch,acceptance:open&&technicalPhase&&!inOtherBranch&&access.pendingAcceptance&&hasPerm(state.permissions,'repairs.notes')&&hasPerm(state.permissions,'repairs.status')?{assignmentVersion:Number(access.ticket.assignment_version),workVersion:Number(access.ticket.work_version),workflowRevision:access.policy.revision}:null,
+      canRefer:open&&bundle.t.status_category!=='closed'&&hasPageAccess(state.permissions,'/repairs/branch-referrals'),canCancel:open&&!inOtherBranch&&canCancelRepair(access.scope.session.user)&&hasPerm(state.permissions,'repairs.status'),cancellationReview:bundle.t.status_name==='Cancelled'?(await postgresCancellationPosition(database,schema,ticketId)).requiresReview:false,canFinancial:!inOtherBranch&&!bundle.hidePrices&&(managedStage==null||managedStage==='reception')&&hasPerm(state.permissions,'invoices.create'),canAssign,canItems,canEstimate,canDeliver:canDeliver&&!inOtherBranch,managedStage,showManaged:!inOtherBranch&&(managedStage!=null||access.policy.mode==='managed'),canTechnical,canReveal:canTechnical,canStatus,canQc:open&&bundle.t.status_name==='Quality Control'&&(managedStage==null||managedStage==='repair')&&await canWork('repairs.status'),canTrack,allowedNext:canStatus?bundle.statuses.filter(s=>next.includes(s.name)):[],canNotes:!inOtherBranch&&await new PostgresRepairNotes(database,schema).canWrite(token,state.scope?.branchId??null,ticketId)};
     }catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))notFound();throw error;}
    }
 
@@ -158,7 +163,9 @@ export default async function RepairDetailPage({ params,searchParams }: { params
       </div>
 
       {nativeReadOnly&&'canDeliver' in data&&data.canDeliver&&<div className="mb-4"><DeliverSignatureButton ticketId={t.id} statusName={String(t.status_name)} customerName={customerDisplayName(t)}/></div>}
-      <RepairCancellation ticketId={t.id} version={(Number(t.work_version))} cancelled={t.status_name==='Cancelled'} canCancel={(('canCancel' in data&&data.canCancel))} requiresReview={(('cancellationReview' in data&&data.cancellationReview))}/>
+      {data.acceptance&&<RepairAssignmentAcceptance ticketId={ticketId} {...data.acceptance}/>}
+      {data.inOtherBranch&&<p role="status" className="card card-pad text-sm">عملیات پرونده پس از تأیید دریافت دستگاه در شعبهٔ مبدأ فعال می‌شود.</p>}
+      {(data.canCancel||t.status_name==='Cancelled')&&<RepairCancellation ticketId={t.id} version={Number(t.work_version)} cancelled={t.status_name==='Cancelled'} canCancel={data.canCancel} requiresReview={data.cancellationReview}/>}
       {((('showManaged' in data&&data.showManaged)))&&<ManagedRepairPanel ticketId={ticketId}/>}
       <RepairWorkspaceClient
         initialQc={sp.tab==='qc'}

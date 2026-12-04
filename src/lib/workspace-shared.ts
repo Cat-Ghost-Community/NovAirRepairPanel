@@ -4,14 +4,14 @@ export const WORKSPACE_SECTIONS={repairs:'پرونده‌ها و ارجاع‌ه
 export const WORKSPACE_LINKS=[
  {id:'general',href:'/repairs/assignment',label:'داشبورد عمومی تعمیرات',perm:'repairs.assign'},
  {id:'intake',href:'/repairs/new',label:'پذیرش دستگاه',perm:'repairs.create'},
- {id:'queue',href:'/repairs/queue',label:'کارهای فنی من',perm:'repairs.edit'},
+ {id:'queue',href:'/repairs/queue',label:'کارهای فنی من',perm:'workbench.view'},
  {id:'repairs',href:'/repairs',label:'پرونده‌های تعمیر',perm:'repairs.view'},
  {id:'chat',href:'/chat',label:'گفتگوی همکاران',perm:'chat.view'},
  {id:'invoices',href:'/invoices',label:'فاکتورها',perm:'invoices.view'},
  {id:'payments',href:'/payments',label:'دریافت و پرداخت',perm:'payments.view'},
  {id:'parts',href:'/parts',label:'موجودی قطعات',perm:'inventory.view'},
  {id:'purchasing',href:'/purchase-orders',label:'سفارش خرید',perm:'purchasing.view'},
- {id:'reports',href:'/dashboard',label:'نمای مدیریتی',perm:'dashboard.view'},
+ {id:'reports',href:'/dashboard',label:'نمای مدیریتی',perm:'management.overview'},
  {id:'team',href:'/team',label:'کارکنان',perm:'team.view'},
 ] as const;
 export type WorkspacePreferences={sections:string[];pins:string[];density:'comfortable'|'compact';sort:'priority'|'oldest'|'recent'};

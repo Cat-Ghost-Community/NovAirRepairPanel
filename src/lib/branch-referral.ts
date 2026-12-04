@@ -28,7 +28,7 @@ export const branchReferralNextStep: Record<BranchReferralState, string> = {
 export const branchReferralActions = {
   accept: {label: 'پذیرش ارجاع', side: 'destination', from: ['pending'], to: 'accepted'},
   reject: {label: 'رد ارجاع', side: 'destination', from: ['pending'], to: 'rejected'},
-  withdraw: {label: 'پس‌گرفتن ارجاع', side: 'source', from: ['pending', 'accepted'], to: 'withdrawn'},
+  withdraw: {label: 'پس‌گرفتن ارجاع', side: 'source', from: ['pending'], to: 'withdrawn'},
   return: {label: 'بازگرداندن با نتیجه', side: 'destination', from: ['accepted'], to: 'returned'},
   close: {label: 'تأیید دریافت نتیجه', side: 'source', from: ['returned'], to: 'closed'},
 } satisfies Record<string, {label: string; side: 'source' | 'destination'; from: BranchReferralState[]; to: BranchReferralState}>;
@@ -45,5 +45,7 @@ export type BranchReferral = {
   destination: string;
   state: BranchReferralState;
   actions: BranchReferralAction[];
+  canRecordWork:boolean;
+  workNotes:{id:number;actor:string;note:string;at:string}[];
   events: {version: number; state: BranchReferralState; actor: string; note: string; at: string; status: string|null}[];
 };

@@ -38,7 +38,7 @@ export function BranchReferralForms({referrals,branches,sourceBranch,initialSour
       setFeedback({id,message:'شرح باید دست‌کم پنج نویسه داشته باشد.',error:true});
       return;
     }
-    if(referral&&draftVersions[id]!=null&&draftVersions[id]!==referral.version)return;
+    if(referral&&values.get('action')!=='record_work'&&draftVersions[id]!=null&&draftVersions[id]!==referral.version)return;
     inFlight.current=true;
     setSaving(true);
     setFeedback(undefined);
@@ -145,6 +145,23 @@ export function BranchReferralForms({referrals,branches,sourceBranch,initialSour
             ))}
           </ol>
         </details>
+        {(referral.canRecordWork||referral.workNotes.length>0)&&<section className="space-y-3 rounded-lg border p-3 dark:border-zinc-700" aria-label="گزارش کار شعبهٔ مقصد">
+          <h3 className="text-sm font-bold">گزارش کار شعبهٔ مقصد</h3>
+          {referral.workNotes.length>0&&<ol className="space-y-2">
+            {referral.workNotes.map(entry=><li key={entry.id} className="border-s ps-3 text-sm">
+              <p className="text-xs text-zinc-500">{entry.actor} · <time dateTime={entry.at}>{fmtDateTime(entry.at)}</time></p>
+              <p dir="auto" className="whitespace-pre-wrap wrap-anywhere">{entry.note}</p>
+            </li>)}
+          </ol>}
+          {referral.canRecordWork&&<form className="space-y-2" onSubmit={event=>void submit(event,referral)}>
+            <input type="hidden" name="action" value="record_work"/>
+            <label className="block">
+              <span className="label">کار انجام‌شده در شعبهٔ مقصد</span>
+              <textarea name="note" dir="auto" className="input min-h-20" required minLength={5} maxLength={4000} disabled={saving||refreshing}/>
+            </label>
+            <button type="submit" className="btn-secondary btn-sm" disabled={saving||refreshing}>ثبت گزارش کار</button>
+          </form>}
+        </section>}
         {referral.actions.length>0 && <form onSubmit={event=>void submit(event,referral)}
           onChange={()=>setDraftVersions(previous=>previous[referral.id]!=null?previous:{...previous,[referral.id]:referral.version})}>
           {stale&&<div className="mb-2 flex flex-wrap items-center gap-2" role="status">

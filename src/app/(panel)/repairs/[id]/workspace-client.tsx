@@ -140,8 +140,8 @@ export function RepairWorkspaceClient(p: Props) {
           </div>}
         </section>
       )}
-      {tab === "ثبت زمان" && (
-        <section className="card card-pad space-y-3">
+      {(tab === "ثبت زمان"||Boolean(p.nativeTimeSnapshot?.running)) && (
+        <section className="card card-pad space-y-3" hidden={tab!=="ثبت زمان"}>
           <h3 className="section-title">ثبت زمان</h3>
           <TimeTracker ticketId={ticket.id} canTrack={(p.flags.canTrack??p.flags.canEdit)&&(p.nativeReadOnly||p.statusName!=='Cancelled')} closed={p.nativeReadOnly&&['Cancelled','Delivered'].includes(p.statusName)} snapshot={p.nativeTimeSnapshot} native={p.nativeReadOnly} sourceVersion={ticket.work_version} pending={busy||refreshing} />
         </section>

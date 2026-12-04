@@ -173,6 +173,11 @@ async function main(){
     await page.getByRole('button',{name:'ثبت اقدام',exact:true}).click();
     const acceptedResponse=await acceptedReferral;assert.equal(acceptedResponse.status(),200,await acceptedResponse.text());
     await page.getByText('دستگاه به شعبهٔ مقصد رسید',{exact:true}).waitFor();
+    await page.getByLabel('کار انجام‌شده در شعبهٔ مقصد',{exact:true}).fill('بازبینی سخت‌افزار و آزمایش نمایشگر');
+    const recordedWork=page.waitForResponse(item=>item.url().endsWith('/api/repairs/branch-referrals')&&item.request().method()==='PATCH');
+    await page.getByRole('button',{name:'ثبت گزارش کار',exact:true}).click();
+    const workResponse=await recordedWork;assert.equal(workResponse.status(),200,await workResponse.text());
+    await page.getByText('بازبینی سخت‌افزار و آزمایش نمایشگر',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     for(const [action,note] of [['return','نتیجهٔ تست و دستگاه به مبدأ ارسال شد'],['close','دستگاه و نتیجه در مبدأ دریافت شد']]){
       await page.getByLabel('اقدام',{exact:true}).selectOption(action);

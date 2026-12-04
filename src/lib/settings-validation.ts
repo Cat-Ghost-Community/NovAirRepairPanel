@@ -24,6 +24,7 @@ const ALLOWED_SETTING_KEYS = [
   "chat.max_file_mb",
   "chat.allowed_ext",
   "chat.edit_window_min",
+  "repair.timer_idle_seconds",
 ] as const;
 
 /** بازه‌های عددی مجاز هر کلید */
@@ -35,6 +36,7 @@ const NUMERIC_RANGE: Record<string, [number, number]> = {
   default_credit_limit: [0, 1_000_000_000],
   "chat.max_file_mb": [1, 50],
   "chat.edit_window_min": [0, 1440],
+  "repair.timer_idle_seconds": [30, 3600],
 };
 
 /** آدرس وب‌سرویس باید http/https باشد تا فقط به همان دو پروتکل درخواست برود */

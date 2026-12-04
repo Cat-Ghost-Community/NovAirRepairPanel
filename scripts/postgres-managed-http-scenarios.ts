@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
 import QRCode from 'qrcode';
 import type {PostgresDatabase} from '../src/lib/db/postgres';
-import type {Page} from 'playwright-core';
+import type {Browser,Page} from 'playwright-core';
 import {postgresRelation} from '../src/lib/db/postgres-auth';
 
 type Request=(path:string,method?:string,body?:unknown,cookie?:string,key?:string)=>Promise<Response>;
@@ -9,11 +10,33 @@ export async function postgresManagedHttpAcceptance(c:{db:PostgresDatabase;schem
  const {db,schema,request,owner,reception,technician,manager,customerId,deviceId,origin,check}=c,q=(name:string)=>postgresRelation(schema,name),selected=owner+'; repaid_branch=1';
  async function read<T>(response:Response):Promise<T>{assert.equal(response.status,200,await response.clone().text());return response.json() as Promise<T>;}
  const original=await read<{mode:string;revision:number;supervisors:number[]}>(await request('/api/settings/repair-workflow?branch_id=1','GET',undefined,owner)),configured=await read<{revision:number}>(await request('/api/settings/repair-workflow','POST',{branch_id:1,mode:'managed',revision:original.revision,supervisors:[]},owner,'http-managed-workflow'));
+ let editorBrowser:Browser|undefined;
+ async function verifyNotes(id:number,cookie:string,drafts:Record<string,string>) {
+  if(process.env.PG_HTTP_BROWSER==='0')return;
+  if(!editorBrowser){
+   const {chromium}=await import('playwright-core');
+   const chrome=process.env.CHROME_PATH??['C:/Program Files/Google/Chrome/Application/chrome.exe','D:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/google-chrome','/usr/bin/chromium'].find(existsSync);
+   assert.ok(chrome);
+   editorBrowser=await chromium.launch({executablePath:chrome,headless:true,args:['--no-sandbox']});
+  }
+  const context=await editorBrowser.newContext({viewport:{width:375,height:900}});
+  try{
+   await context.addCookies(cookie.split(';').map(part=>{
+    const equal=part.indexOf('=');
+    return {name:part.slice(0,equal).trim(),value:part.slice(equal+1).trim(),url:origin,httpOnly:true,sameSite:'Lax' as const};
+   }));
+   const page=await context.newPage();
+   await page.goto(origin+'/repairs/'+id);
+   for(const [label,draft] of Object.entries(drafts))await page.getByLabel(label,{exact:true}).fill(draft);
+   for(const [label,draft] of Object.entries(drafts))assert.equal(await page.getByLabel(label,{exact:true}).inputValue(),draft);
+  }finally{await context.close();}
+ }
  try{
   const intake=await read<{id:number;number:string}>(await request('/api/repairs?branch_id=1','POST',{customer_id:customerId,device_id:deviceId,problem:'Synthetic managed HTTP lifecycle'},reception,'http-managed-intake')),path='/api/repairs/'+intake.id;
   const view=()=>request(path+'/handoff','GET',undefined,manager).then(response=>read<{state:{stage:string;version:number};approval_url:string|null}>(response)),work=async()=>{const row=(await db.query(`SELECT work_version,assignment_version FROM ${q('repair_tickets')} WHERE id=$1`,[intake.id])).rows[0];return {expected_work_version:Number(row.work_version),version:Number(row.assignment_version),workflow_revision:configured.revision};};
   assert.equal((await view()).state.stage,'general');
   await read(await request(path+'/handoff','POST',{action:'assign',version:0,technician_id:5},manager,'http-managed-diagnosis-assign'));await read(await request(path+'/start','POST',await work(),technician,'http-managed-diagnosis-start'));
+  await verifyNotes(intake.id,technician,{'شرح تحویل':'شرح تحویل برای مدیر'});
   await read(await request(path+'/diagnosis','POST',{expected_work_version:(await work()).expected_work_version,diagnosis:'Synthetic diagnosed cause'},technician,'http-managed-diagnosis'));
   await read(await request(path+'/items','POST',{kind:'labor',name:'Synthetic managed HTTP service',qty:1,unit_price:100},technician,'http-managed-quote-line'));
   const estimate=await read<{id:number}>(await request(path+'/estimate','POST',{},technician,'http-managed-draft'));assert.equal((await db.query(`SELECT status FROM ${q('estimates')} WHERE id=$1`,[estimate.id])).rows[0].status,'draft');
@@ -26,6 +49,8 @@ export async function postgresManagedHttpAcceptance(c:{db:PostgresDatabase;schem
   const customer=(await db.query(`SELECT mobile,phone FROM ${q('customers')} WHERE id=$1`,[customerId])).rows[0],tracked=await read<{token:string}>(await request('/api/track/verify','POST',{ticket:intake.number,phone:customer.mobile||customer.phone}));
   await read(await request('/api/payroll','POST',{action:'save_profile',user_id:8,salary_type:'percent',fixed_monthly:0,percent_repair:10,percent_parts:0,percent_only_labor:1,pay_period:'monthly',is_active:1},selected,'http-managed-payroll-profile'));
   await read(await request(path+'/handoff','POST',{action:'assign',version:(await view()).state.version,technician_id:8},manager,'http-managed-self-assign'));await read(await request(path+'/start','POST',await work(),manager,'http-managed-repair-start'));
+  await verifyNotes(intake.id,manager,{'کار انجام‌شده':'تعمیر و آزمایش دستگاه','دلیل بازگشت':'نیازمند بازبینی مستقل'});
+  if(editorBrowser)check('actual managed repair screens allow independent edits to delivery, performed work and return notes');
   const finish=async(key:string)=>request(path+'/handoff','POST',{action:'finish_repair',version:(await view()).state.version,note:'Synthetic actual repair complete',pause_timers:true},manager,key);
   assert.equal((await finish('http-managed-finish-no-qc')).status,409);
   await read(await request(path+'/status','POST',{status:'Quality Control',expected_work_version:(await work()).expected_work_version},manager,'http-managed-enter-qc'));
@@ -49,6 +74,7 @@ export async function postgresManagedHttpAcceptance(c:{db:PostgresDatabase;schem
   const funds=(await db.query(`SELECT ticket_id,invoice_id,sale_id,amount FROM ${q('payments')} WHERE id=$1`,[group.receipt.id])).rows[0];assert.equal(Number(funds.amount),77);assert.equal(funds.ticket_id,null);assert.equal(funds.invoice_id,null);assert.equal(funds.sale_id,null);
   check('native managed HTTP completes referral, estimate approval, customer signatures, repair billing, settlement, delivery and one commission; real grouped intake, unallocated cash and receipt printing preserve their actual sources');
  }finally{
+  await editorBrowser?.close();
   const policy=await read<{revision:number}>(await request('/api/settings/repair-workflow?branch_id=1','GET',undefined,owner));await read(await request('/api/settings/repair-workflow','POST',{branch_id:1,mode:original.mode,revision:policy.revision,supervisors:original.supervisors},owner,'http-managed-restore-policy'));
  }
 }

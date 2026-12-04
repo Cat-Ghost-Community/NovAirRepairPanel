@@ -67,5 +67,7 @@ it('keeps accountant repair visibility while restricting technician work to assi
  const diagnosis={expected_work_version:0,diagnosis:'Technician work must follow assignment'};
  await assert.rejects(()=>mutatePostgresRepairWork(db,schema,token,1,ticket.id,'diagnosis',diagnosis,'workflow-foreign-diagnosis'),status(403));
  await claimPostgresRepair(db,schema,token,1,{ticket_id:ticket.id,version:0,workflow_revision:revision},'workflow-accountant-claim');
- assert.equal((await mutatePostgresRepairWork(db,schema,token,1,ticket.id,'diagnosis',diagnosis,'workflow-assigned-diagnosis')).ok,true);
+ await assert.rejects(()=>mutatePostgresRepairWork(db,schema,token,1,ticket.id,'diagnosis',diagnosis,'workflow-before-acceptance'),status(403));
+ const accepted=await mutatePostgresRepairWork(db,schema,token,1,ticket.id,'start',{expected_work_version:0,version:1,workflow_revision:revision},'workflow-accountant-accepts');
+ assert.equal((await mutatePostgresRepairWork(db,schema,token,1,ticket.id,'diagnosis',{...diagnosis,expected_work_version:accepted.work_version},'workflow-assigned-diagnosis')).ok,true);
 });

@@ -54,6 +54,7 @@ const GROUPS: Group[] = [
       { key: "diagnostic_fee", label: "هزینهٔ عیب‌یابی پیش‌فرض", type: "money", hint: "اگر عیب‌یابی رایگان است، صفر بگذارید." },
       { key: "default_credit_limit", label: "سقف اعتبار پیش‌فرض مشتری", type: "money", hint: "صفر یعنی بدون محدودیت." },
       { key: "round_to", label: "رند کردن خودکار مبالغ به مضرب", type: "number", hint: "صفر = خاموش. مثلاً ۱۰۰۰ برای رند به هزار ریال." },
+      { key: "repair.timer_idle_seconds", label: "مهلت توقف زمان‌سنج بدون فعالیت (ثانیه)", type: "number", hint: "۳۰ تا ۳۶۰۰ ثانیه. پیش‌فرض ۱۸۰ ثانیه است. فقط روی زمان‌سنج‌های تازه اعمال می‌شود." },
     ],
   },
   {
@@ -82,7 +83,7 @@ export function SettingsForm({ values }: { values: Record<string, string> }) {
   const router = useRouter();
   // مقادیر پولی در دیتابیس ریال‌اند و در فرم بر پایهٔ واحد پول فعال نمایش داده می‌شوند
   const initial = useMemo(() => {
-    const out: Record<string, string> = { currency_unit: "toman", ...values };
+    const out: Record<string, string> = { currency_unit: "toman", "repair.timer_idle_seconds":"180", ...values };
     for (const key of MONEY_KEYS) out[key] = moneyDisplayValue(Number(values[key] ?? 0));
     return out;
   }, [values]);

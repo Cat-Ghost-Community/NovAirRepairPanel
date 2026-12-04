@@ -9,11 +9,12 @@ export async function postgresTransferHttpAcceptance(c:{db:PostgresDatabase;sche
  async function read<T>(response:Response):Promise<T>{assert.equal(response.status,200,await response.clone().text());return response.json() as Promise<T>;}
  type Policy={mode:string;revision:number;supervisors:number[]};const original=await read<Policy>(await request('/api/settings/repair-workflow?branch_id=1','GET',undefined,selected));
  const money=async()=>(await db.query(`SELECT (SELECT COUNT(*) FROM ${q('payments')}) payments,(SELECT COUNT(*) FROM ${q('accounting_journals')}) journals,(SELECT COUNT(*) FROM ${q('inventory_movements')}) movements`)).rows[0],before=await money();
- await read(await request('/api/settings/repair-workflow','POST',{branch_id:1,mode:'legacy',revision:original.revision,supervisors:[]},selected,'http-transfer-legacy-mode'));
+ const legacy=await read<Policy>(await request('/api/settings/repair-workflow','POST',{branch_id:1,mode:'legacy',revision:original.revision,supervisors:[]},selected,'http-transfer-legacy-mode'));
  try{
   const intake=await read<{id:number;number:string}>(await request('/api/repairs?branch_id=1','POST',{customer_id:customerId,device_id:deviceId,problem:'Actual native HTTP transfer source'},reception,'http-transfer-intake'));
   const assigned=await read<{summary:{ok:number}}>(await request('/api/repairs/assign','POST',{ticket_id:intake.id,technician_id:5,expect:null},selected,'http-transfer-initial-assign'));assert.equal(assigned.summary.ok,1);
-  await read(await request('/api/repairs/'+intake.id+'/time','POST',{action:'start',expected_work_version:0},sender,'http-transfer-source-timer'));
+  await read(await request('/api/repairs/'+intake.id+'/start','POST',{expected_work_version:0,version:1,workflow_revision:legacy.revision},sender,'http-transfer-source-accept'));
+  await read(await request('/api/repairs/'+intake.id+'/time','POST',{action:'start',expected_work_version:1},sender,'http-transfer-source-timer'));
   const body={ticket_id:intake.id,to_user_id:6,note:'Actual HTTP original referrer',pause_timers:true},pending=await read<{id:number}>(await request('/api/repairs/transfers','POST',body,sender,'http-transfer-request'));
   assert.deepEqual(await read(await request('/api/repairs/transfers','POST',body,sender,'http-transfer-request')),pending);
   const inbox=await read<{pending:Array<{id:number;from_name:string;can_reply:boolean}>}>(await request('/api/repairs/transfers','GET',undefined,recipient));assert.equal(inbox.pending.find(row=>row.id===pending.id)?.from_name,'HTTP Technician One');assert.equal(inbox.pending.find(row=>row.id===pending.id)?.can_reply,true);

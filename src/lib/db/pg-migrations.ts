@@ -8,6 +8,7 @@ import {postgresBookPostingStatements} from './pg-book-posting-migration';
 import {postgresBranchReferralStatements} from './pg-branch-referral-migration';
 import {postgresLiveStatements} from './pg-live-migration';
 import {postgresReferralAccessStatements} from './pg-referral-access-migration';
+import {postgresRepairControlStatements} from './pg-repair-controls-migration';
 import {postgresRepairCancellationStatements,verifyPostgresRepairCancellationGuards} from './pg-repair-cancellation-guards';
 import {postgresFinancialSetupStatements,verifyPostgresFinancialSetupGuards} from './pg-financial-setup-guards';
 import {postgresDeploymentStateStatements,verifyPostgresDeploymentStateGuards} from './pg-deployment-state';
@@ -165,7 +166,9 @@ names.push('live_panel_and_required_managed_quality_control');
 checksums.push(sha(postgresLiveStatements('repaid').join('\n')));
 names.push('owner_controlled_branch_referral_access');
 checksums.push(sha(postgresReferralAccessStatements('repaid').join('\n')));
-export const POSTGRES_SCHEMA_VERSION=52;
+names.push('repair_assignment_acceptance_timer_activity_and_cancellation_rank');
+checksums.push(sha(postgresRepairControlStatements('repaid').join('\n')));
+export const POSTGRES_SCHEMA_VERSION=53;
 type Applied={version:number;name:string;checksum:string;schema_sha256:string};
 
 export async function postgresSchemaEvidence(db:PostgresDatabase,schema:string){
@@ -337,6 +340,7 @@ export async function applyPostgresMigrations(db:PostgresDatabase,schema:string,
    if(version===50)for(const statement of postgresBranchReferralStatements(schema))await db.query(statement);
    if(version===51)for(const statement of postgresLiveStatements(schema))await db.query(statement);
    if(version===52)for(const statement of postgresReferralAccessStatements(schema))await db.query(statement);
+   if(version===53)for(const statement of postgresRepairControlStatements(schema))await db.query(statement);
    const digest=await schemaFingerprint(db,schema);
    await db.query(`INSERT INTO ${q}._repaid_migrations(version,name,checksum,schema_sha256,execution_ms) VALUES($1,$2,$3,$4,$5)`,[version,names[version-1],checksums[version-1],digest,Date.now()-started]);applied.push(version);
   }

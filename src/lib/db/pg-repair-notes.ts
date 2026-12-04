@@ -15,7 +15,7 @@ function note(raw:Record<string,unknown>):PostgresRepairNote{return {id:persiste
 export class PostgresRepairNotes {
  constructor(readonly db:PostgresDatabase,readonly schema:string){}
  q(name:string){return postgresRelation(this.schema,name);}
- async canWrite(token:string|undefined,branch:number|null,ticketId:number){try{await this.db.transaction(()=>postgresRepairAccess(this.db,this.schema,token,branch,pgId(ticketId),{permission:'repairs.notes',mutation:true}));return true;}catch(error){if(error instanceof HttpError&&[403,404].includes(error.status))return false;throw error;}}
+ async canWrite(token:string|undefined,branch:number|null,ticketId:number){try{await this.db.transaction(()=>postgresRepairAccess(this.db,this.schema,token,branch,pgId(ticketId),{permission:'repairs.notes',mutation:true}));return true;}catch(error){if(error instanceof HttpError&&[403,404,409].includes(error.status))return false;throw error;}}
  async create(token:string|undefined,branch:number|null,ticketId:number,input:unknown,key:string|null){
   const id=pgId(ticketId),b=pgRecord(input);if(Object.keys(b).some(k=>!['body','kind'].includes(k)))throw new HttpError(400,'فیلد ناشناخته در شرح کار ارسال شده است.');const body=text(b.body,10000),kind=b.kind??'internal';if(!REPAIR_NOTE_KINDS.includes(kind as NoteKind))throw new HttpError(400,'نوع شرح کار معتبر نیست.');
   const initial=await postgresRepairAccess(this.db,this.schema,token,branch,id,{permission:'repairs.notes'}),target=safePostgresInteger(initial.ticket.branch_id);

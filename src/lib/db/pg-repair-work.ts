@@ -9,6 +9,7 @@ import {pgId,pgRecord,pgText} from './pg-customer-finance';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {requirePostgresIdentity} from './pg-app-auth';
 import {statusFa} from '../status-fa';
+import {canCancelRepair} from '../auth-roles';
 
 export type RepairWorkKind='diagnosis'|'checklist'|'status'|'qc'|'start'|'time.start'|'time.stop'|'time.finish'|'time.manual';
 export const repairWorkFields=['status_id','diagnosis','diagnosis_outcome','root_cause','checklist','qc_status','qc_notes','ready_at','completed_at','updated_at','work_version'] as const;
@@ -20,13 +21,39 @@ const keys:Record<RepairWorkKind,readonly string[]>={diagnosis:['diagnosis','dia
 type Effects={statuses:number[];messages:number[];times:number[]};
 type WorkResult={ok:boolean;ticket_id:number;work_id:number;work_version:number;id?:number;status?:string;timer_started?:boolean;running?:boolean;done?:boolean;minutes?:number;financial_review?:boolean};
 
+async function repairTimerIdleSeconds(db:PostgresDatabase,schema:string) {
+ const seconds=Number((await db.query(`SELECT value FROM ${postgresRelation(schema,'settings')} WHERE key='repair.timer_idle_seconds'`)).rows[0]?.value??180);
+ if(!Number.isInteger(seconds)||seconds<30||seconds>3600)throw new HttpError(409,'مهلت توقف زمان‌سنج در تنظیمات معتبر نیست.');
+ return seconds;
+}
+
+export async function renewPostgresRepairTimer(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,ticketId:number,entryId:number) {
+ return db.transaction(async()=>{
+  const {scope}=await postgresRepairAccess(db,schema,token,branch,ticketId,{permission:'repairs.notes',mutation:true,lock:true});
+  const t=(name:string)=>postgresRelation(schema,name);
+  const row=(await db.query(`UPDATE ${t('repair_timer_activity')} activity
+   SET deadline=clock_timestamp()+make_interval(secs=>activity.idle_seconds)
+   FROM ${t('time_entries')} entry
+   WHERE activity.entry_id=$1 AND entry.id=activity.entry_id AND entry.ticket_id=$2 AND entry.user_id=$3
+    AND entry.ended_at IS NULL AND activity.deadline>clock_timestamp() RETURNING activity.deadline`,
+   [pgId(entryId),ticketId,scope.session.user.id])).rows[0];
+  if(!row)throw new HttpError(409,'زمان‌سنج پیش‌تر متوقف شده یا مهلت آن پایان یافته است.');
+  return {deadline:row.deadline};
+ });
+}
 export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,ticketId:number,kind:RepairWorkKind,input:unknown,key:string|null):Promise<WorkResult>{
  const t=(name:string)=>postgresRelation(schema,name),id=pgId(ticketId),b=pgRecord(input);
  if(!Object.hasOwn(keys,kind)||Object.keys(b).some(k=>k!=='expected_work_version'&&!keys[kind].includes(k)))throw new HttpError(400,'فرمان یا فیلد عملیات تعمیر معتبر نیست.');
  if(!Number.isSafeInteger(b.expected_work_version)||Number(b.expected_work_version)<0)throw new HttpError(400,'نسخهٔ پرونده مشخص نیست؛ صفحه را تازه کنید.');
  const cancellationRequest=kind==='status'&&["cancelled",statusFa('Cancelled')].includes(String(b.status??'').trim().toLowerCase());
  const initial=await postgresRepairAccess(db,schema,token,branch,id,{permission:permission(kind)}),target=integer(initial.ticket.branch_id);
- const authorize=async(scope:Scope)=>{if(kind==='start')await requirePostgresIdentity(db,schema,token,'repairs.notes',target);return postgresRepairAccess(db,schema,token,target,id,{permission:permission(kind),mutation:true,lock:true,scope});};
+ const authorize=async(scope:Scope)=>{
+  if(cancellationRequest&&!canCancelRepair(scope.session.user))throw new HttpError(403,'لغو پذیرش فقط برای مدیر تعمیرات یا مقام بالاتر مجاز است.');
+  if(kind==='start')await requirePostgresIdentity(db,schema,token,'repairs.notes',target);
+  return postgresRepairAccess(db,schema,token,target,id,{permission:permission(kind),mutation:true,lock:true,scope,
+   allowUnaccepted:kind==='start'||kind==='time.stop'||kind==='time.finish'||cancellationRequest,
+   allowExternalCustody:kind==='time.stop'||kind==='time.finish'});
+ };
  return postgresDurableOperation(db,schema,token??'',{permission:permission(kind),branchId:target,operation:'repair.work.'+kind,...(cancellationRequest?{financialCutover:true as const}:{}),key,payload:{ticket_id:id,...b},authorizeReplay:async scope=>{await authorize(scope);}},async scope=>{
   const access=await authorize(scope),ticket=access.ticket,version=integer(ticket.work_version);
   const managedState=await assertPostgresManagedWork(db,schema,scope,ticket,kind);
@@ -34,7 +61,7 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
   if((ticket.status_name==='Cancelled'||ticket.status_name==='Delivered'||ticket.delivered_at!=null)&&!['time.stop','time.finish'].includes(kind))throw new HttpError(409,'پروندهٔ بسته از مسیر اصلاح یا گارانتی بررسی می‌شود.');
   const assigned=String(ticket.technician_id)===String(scope.session.user.id)||String(ticket.technician2_id)===String(scope.session.user.id);
   if((kind==='start'||kind.startsWith('time.'))&&access.policy.mode!=='legacy'&&!assigned)throw new HttpError(403,'ثبت زمان فقط برای تعمیرکار ارجاع‌شده مجاز است.');
-  if(kind==='start'&&access.policy.mode!=='legacy'&&(b.version!==integer(ticket.assignment_version)||b.workflow_revision!==access.policy.revision))throw new HttpError(409,'ارجاع یا مسیر تعمیر تغییر کرده است؛ کارتابل را تازه کنید.');
+  if(kind==='start'&&(access.pendingAcceptance||access.policy.mode!=='legacy')&&(b.version!==integer(ticket.assignment_version)||b.workflow_revision!==access.policy.revision))throw new HttpError(409,'ارجاع یا مسیر تعمیر تغییر کرده است؛ کارتابل را تازه کنید.');
   const effects:Effects={statuses:[],messages:[],times:[]};
   if(cancellationRequest)await db.query("SELECT set_config('repaid.cancellation_ticket',$1,true),set_config('repaid.cancellation_actor',$2,true)",[String(id),String(scope.session.user.id)]);
   const cmd=(await db.query(`INSERT INTO ${t('pg_repair_work_commands')}(ticket_id,branch_id,actor_id,kind,expected_version,before_json) SELECT id,branch_id,$2,$3,work_version,${repairWorkProjection('ticket')} FROM ${t('repair_tickets')} ticket WHERE id=$1 RETURNING id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') now`,[id,scope.session.user.id,kind])).rows[0];
@@ -80,26 +107,42 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
    const prior=(await db.query(`SELECT COALESCE(MAX(id),0) id FROM ${t('time_entries')} WHERE ticket_id=$1 AND user_id=$2`,[id,scope.session.user.id])).rows[0];
    if(b.previous_entry_id!=null&&b.previous_entry_id!==integer(prior.id))throw new HttpError(409,'زمان‌سنج تغییر کرده است؛ اطلاعات را تازه کنید.');
    const open=(await db.query(`SELECT * FROM ${t('time_entries')} WHERE ticket_id=$1 AND user_id=$2 AND ended_at IS NULL ORDER BY id LIMIT 2 FOR UPDATE`,[id,scope.session.user.id])).rows;if(open.length>1)throw new HttpError(409,'زمان‌سنج‌های قدیمیِ هم‌زمان نیازمند بررسی‌اند.');
-   if(kind==='start'||kind==='time.start'){
-    if(kind==='start'||access.policy.mode!=='legacy'){
-     if(!assigned){let authority=false;try{await requirePostgresIdentity(db,schema,token,'repairs.assign',target);authority=true;}catch(error){if(!(error instanceof HttpError))throw error;}if(!authority)throw new HttpError(403,'این دستگاه به شما ارجاع نشده است.');}
+   if(kind==='start'){
+     if(!assigned)throw new HttpError(403,'فقط تعمیرکار مسئول می‌تواند ارجاع خود را بپذیرد.');
      if(managedState?.stage==='repair'){
-      if(current!=='In Repair')await transition('In Repair','شروع تعمیر پس از تأیید هزینه');
+      if(['Approved','Parts Available','Returned for Rework'].includes(current))await transition('In Repair','شروع تعمیر پس از تأیید هزینه');
      }else{
-      if(current==='New')await transition('Received','دریافت دستگاه ارجاع‌شده توسط تعمیرکار');
+      if(current==='New'&&(await db.query(`SELECT 1 FROM ${t('repair_statuses')} source
+        JOIN ${t('repair_statuses')} target ON target.name='Received'
+        WHERE source.name='New' AND CASE WHEN pg_input_is_valid(source.allowed_next,'jsonb')
+          THEN source.allowed_next::jsonb ? target.name ELSE false END`)).rowCount)
+       await transition('Received','دریافت دستگاه ارجاع‌شده توسط تعمیرکار');
       const state=(await db.query(`SELECT allowed_next FROM ${t('repair_statuses')} WHERE name=$1`,[current])).rows[0];let next:unknown;try{next=JSON.parse(String(state?.allowed_next??'[]'));}catch{throw new HttpError(409,'تعریف گردش کار معتبر نیست.');}
       if(!Array.isArray(next))throw new HttpError(409,'تعریف گردش کار معتبر نیست.');
-      if(['Received','Waiting for Diagnosis','Returned for Rework'].includes(current)&&next.includes('Diagnosing'))
+      if(['New','Received','Waiting for Diagnosis','Returned for Rework'].includes(current)&&next.includes('Diagnosing'))
        await transition('Diagnosing','شروع عیب‌یابی از کارتابل');
       else if(!managedState&&['Received','Approved','Parts Available'].includes(current)&&next.includes('In Repair'))
        await transition('In Repair','شروع تعمیر از کارتابل');
-      else if(!technical.includes(current)||current==='Quality Control')
+      else if(!technical.includes(current)&&!access.pendingAcceptance)
        throw new HttpError(409,'شروع کار در وضعیت فعلی مجاز نیست؛ مرحلهٔ بعدی پرونده را بررسی کنید.');
      }
-    }
-    if(!open.length){const row=(await db.query(`INSERT INTO ${t('time_entries')}(ticket_id,user_id,started_at,work_created_id) VALUES($1,$2,$3,$4) RETURNING id`,[id,scope.session.user.id,now,command])).rows[0];effects.times.push(integer(row.id));result={...result,id:integer(row.id),timer_started:true};}else{if(kind==='time.start'&&access.policy.mode==='legacy')throw new HttpError(409,'زمان‌سنج این پذیرش باز است.');result={...result,id:integer(open[0].id),timer_started:false};}result={...result,status:current,running:true};
+    await db.query(`UPDATE ${t('repair_assignment_acceptances')} SET accepted_at=$4 WHERE ticket_id=$1 AND user_id=$2
+      AND version=$3 AND accepted_at IS NULL`,[id,scope.session.user.id,ticket.assignment_version,now]);
+    result={...result,status:current,running:open.length>0,timer_started:false};
+   }else if(kind==='time.start'){
+    if(open.length)throw new HttpError(409,'ابتدا زمان‌سنج قبلی این پذیرش را پایان دهید.');
+    const row=(await db.query(`INSERT INTO ${t('time_entries')}(ticket_id,user_id,started_at,work_created_id) VALUES($1,$2,$3,$4) RETURNING id`,[id,scope.session.user.id,now,command])).rows[0];
+    const idle=await repairTimerIdleSeconds(db,schema);
+    await db.query(`INSERT INTO ${t('repair_timer_activity')}(entry_id,idle_seconds,deadline) VALUES($1,$2::integer,$3::timestamptz+make_interval(secs=>$2::integer))`,[row.id,idle,now]);
+    effects.times.push(integer(row.id));result={...result,id:integer(row.id),timer_started:true,status:current,running:true};
    }else if(kind==='time.stop'||kind==='time.finish'){
-    if(!open.length)throw new HttpError(409,'زمان‌سنج بازی وجود ندارد.');const raw=String(open[0].started_at),started=Date.parse(/[zZ]|[+-]\d\d(?::?\d\d)?$/.test(raw)?raw:raw.replace(' ','T')+'Z'),end=Date.parse(now);if(!Number.isFinite(started)||started>end)throw new HttpError(409,'زمان شروع نیازمند بررسی است.');const minutes=Math.max(1,Math.round((end-started)/60000));if(!Number.isSafeInteger(minutes))throw new HttpError(409,'مدت کار خارج از محدودهٔ مجاز است.');await db.query(`UPDATE ${t('time_entries')} SET ended_at=$1,minutes_active=$2,work_closed_id=$3 WHERE id=$4`,[now,minutes,command,open[0].id]);effects.times.push(integer(open[0].id));result={...result,done:true,minutes};
+    if(!open.length)throw new HttpError(409,'زمان‌سنج بازی وجود ندارد.');
+    await db.query(`SELECT entry_id FROM ${t('repair_timer_activity')} WHERE entry_id=$1 FOR UPDATE`,[open[0].id]);
+    const entry=(await db.query(`UPDATE ${t('time_entries')} SET
+      ended_at=to_char(least($1::timestamptz,(SELECT deadline FROM ${t('repair_timer_activity')} WHERE entry_id=$3)) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      minutes_active=greatest(1,round(extract(epoch FROM (least($1::timestamptz,(SELECT deadline FROM ${t('repair_timer_activity')} WHERE entry_id=$3))-started_at::timestamptz))/60)),
+      work_closed_id=$2 WHERE id=$3 RETURNING minutes_active`,[now,command,open[0].id])).rows[0];
+    effects.times.push(integer(open[0].id));result={...result,done:true,minutes:integer(entry.minutes_active)};
    }else if(kind==='time.manual'){
     if(!Number.isSafeInteger(b.minutes)||Number(b.minutes)<=0)throw new HttpError(400,'دقیقهٔ کار باید عدد صحیح مثبت باشد.');const row=(await db.query(`INSERT INTO ${t('time_entries')}(ticket_id,user_id,started_at,ended_at,minutes_active,is_manual,note,work_created_id,work_closed_id) VALUES($1,$2,$3,$3,$4,1,$5,$6,$6) RETURNING id`,[id,scope.session.user.id,now,b.minutes,pgText(b.note,10000),command])).rows[0];effects.times.push(integer(row.id));result={...result,id:integer(row.id),minutes:Number(b.minutes)};
    }
@@ -112,8 +155,12 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
 export async function readPostgresRepairTime(db:PostgresDatabase,schema:string,token:string|undefined,branch:number|null,id:number,page=1){
  if(!Number.isSafeInteger(page)||page<1||page>100000)throw new HttpError(400,'صفحه معتبر نیست.');
  return db.transaction(async()=>{const {scope,ticket,policy}=await postgresRepairAccess(db,schema,token,branch,pgId(id)),t=(name:string)=>postgresRelation(schema,name),entries=(await db.query(`SELECT e.*,u.name user_name FROM ${t('time_entries')} e LEFT JOIN ${t('users')} u ON u.id=e.user_id WHERE e.ticket_id=$1 ORDER BY e.id DESC LIMIT 50 OFFSET $2`,[id,(page-1)*50])).rows;
-  const totals=(await db.query(`SELECT COUNT(*) n,COALESCE(SUM(minutes_active),0) minutes FROM ${t('time_entries')} WHERE ticket_id=$1`,[id])).rows[0],running=(await db.query(`SELECT * FROM ${t('time_entries')} WHERE ticket_id=$1 AND user_id=$2 AND ended_at IS NULL ORDER BY id DESC LIMIT 2`,[id,scope.session.user.id])).rows,last=(await db.query(`SELECT COALESCE(MAX(id),0) id FROM ${t('time_entries')} WHERE ticket_id=$1 AND user_id=$2`,[id,scope.session.user.id])).rows[0];if(running.length>1)throw new HttpError(409,'زمان‌سنج‌های قدیمی نیازمند بررسی‌اند.');
-  const map=(r:Record<string,unknown>)=>({...r,id:integer(r.id),ticket_id:integer(r.ticket_id),user_id:r.user_id==null?null:integer(r.user_id),minutes_active:r.minutes_active==null?null:integer(r.minutes_active),is_manual:r.is_manual==null?0:integer(r.is_manual)});
+  const totals=(await db.query(`SELECT COUNT(*) n,COALESCE(SUM(minutes_active),0) minutes FROM ${t('time_entries')} WHERE ticket_id=$1`,[id])).rows[0],running=(await db.query(`SELECT entry.*,activity.deadline,activity.idle_seconds FROM ${t('time_entries')} entry
+   LEFT JOIN ${t('repair_timer_activity')} activity ON activity.entry_id=entry.id
+   WHERE entry.ticket_id=$1 AND entry.user_id=$2 AND entry.ended_at IS NULL ORDER BY entry.id DESC LIMIT 2`,[id,scope.session.user.id])).rows,last=(await db.query(`SELECT COALESCE(MAX(id),0) id FROM ${t('time_entries')} WHERE ticket_id=$1 AND user_id=$2`,[id,scope.session.user.id])).rows[0];if(running.length>1)throw new HttpError(409,'زمان‌سنج‌های قدیمی نیازمند بررسی‌اند.');
+  const map=(r:Record<string,unknown>)=>({...r,id:integer(r.id),ticket_id:integer(r.ticket_id),user_id:r.user_id==null?null:integer(r.user_id),
+   started_at:String(r.started_at),ended_at:r.ended_at==null?null:String(r.ended_at),deadline:r.deadline==null?null:(r.deadline instanceof Date?r.deadline:new Date(String(r.deadline))).toISOString(),
+   idle_seconds:r.idle_seconds==null?null:integer(r.idle_seconds),minutes_active:r.minutes_active==null?null:integer(r.minutes_active),is_manual:r.is_manual==null?0:integer(r.is_manual)});
   return {entries:entries.map(map),totalMinutes:integer(totals.minutes),running:running[0]?map(running[0]):null,lastEntryId:integer(last.id),work_version:integer(ticket.work_version),assignment_version:integer(ticket.assignment_version),workflow_revision:policy.revision,page,total:integer(totals.n),totalPages:Math.max(1,Math.ceil(integer(totals.n)/50))};
  },{isolation:'repeatable read'});
 }

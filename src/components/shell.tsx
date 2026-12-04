@@ -43,7 +43,7 @@ const NAV: NavGroup[] = [
       { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
       { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
       { href: "/repairs/branch-referrals", label: "ارجاع بین شعب", icon: "building" },
-      { href: "/repairs/queue", label: "کارتابل من", icon: "timer", perm: "repairs.view", roles: ["technician", "repair_manager", "owner", "admin"] },
+      { href: "/repairs/queue", label: "کارتابل من", icon: "timer", perm: "workbench.view" },
       { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
       { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },
       { href: "/complaints", label: "شکایت‌ها", icon: "clipboard", perm: "complaints.view" },
@@ -185,7 +185,7 @@ export function Shell({
     })).filter((g) => g.items.length > 0);
   }, [perms, navQuery, user]);
 
-  const mobileNav = MOBILE_NAV.filter((i) => (!i.roles || hasAccountRole(user, ...i.roles)) && (!i.perm || hasPerm(perms, i.perm)));
+  const mobileNav = MOBILE_NAV.filter((i) => hasPageAccess(perms,i.href) && (!i.roles || hasAccountRole(user, ...i.roles)) && (!i.perm || hasPerm(perms, i.perm)));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

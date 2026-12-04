@@ -15,6 +15,12 @@ it('matches page permissions to the finance, staff review and intake boundaries'
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.repair_manager,'/staff-reports'),false);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/repairs/new'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/repairs/new'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/dashboard'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/workspace'),true);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/repairs/queue'),true);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/repairs/queue'),false);
+ assert.equal(hasPageAccess(ROLE_PERMISSIONS.repair_manager,'/dashboard'),true);
+ assert.equal(hasPageAccess([...ROLE_PERMISSIONS.repair_manager,'!management.overview'],'/dashboard'),false);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.inventory,'/labels'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.inventory,'/reports/iran'),false);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.accountant,'/reports/iran'),true);

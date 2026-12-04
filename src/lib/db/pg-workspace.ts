@@ -1,6 +1,7 @@
 import {accountRoles} from '../auth-roles';
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
+import {hasPageAccess} from '../page-permissions';
 import {operationHash,operationKey} from '../operation-identity';
 import {MANAGED_STAGES} from '../managed-repair-shared';
 import {DEFAULT_WORKSPACE,WORKSPACE_LINKS,workspacePreferences,type WorkspaceModel} from '../workspace-shared';
@@ -57,7 +58,7 @@ export async function postgresWorkspaceData(db:PostgresDatabase,schema:string,to
    purchaseCount=safePostgresInteger((await db.query(`SELECT COUNT(*) n FROM ${q('purchase_orders')} WHERE ${filter}`,[scope.branchId])).rows[0].n);
    purchases=(await db.query(`SELECT id,number,expected_date,status FROM ${q('purchase_orders')} WHERE ${filter} ORDER BY COALESCE(expected_date,'9999-12-31'),id LIMIT 15`,[scope.branchId])).rows.map(rowNumbers) as WorkspaceModel['purchases'];
   }
-  const links=WORKSPACE_LINKS.filter(link=>can(link.perm));
+  const links=WORKSPACE_LINKS.filter(link=>can(link.perm)&&hasPageAccess(scope.permissions,link.href));
   return {user:{name:scope.session.user.name,role:scope.session.user.role,roles:accountRoles(scope.session.user)},preferences,preferenceVersion:saved?safePostgresInteger(saved.version):0,links,pinned:preferences.pins.flatMap(pin=>links.filter(link=>link.id===pin)),repairs,repairTotal,page,pages,tasks,taskCount,notifications,notificationCount,invoices,invoiceCount,stock,stockCount,purchases,purchaseCount,access:{repairs:can('repairs.view'),finance:can('invoices.view'),inventory:can('inventory.view')||can('purchasing.view')}};
  },{isolation:'repeatable read'});
 }
