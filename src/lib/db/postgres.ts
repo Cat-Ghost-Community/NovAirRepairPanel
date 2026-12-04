@@ -18,6 +18,7 @@ export function createPostgresDatabase(options:PostgresOptions){
   // PostgreSQL timezone would shift its meaning in casts and timer arithmetic.
   statement_timeout:statement,options:`-c lock_timeout=${lock} -c idle_in_transaction_session_timeout=${idle} -c standard_conforming_strings=on -c timezone=UTC`,application_name:'repaid-database'});
  const storage=new AsyncLocalStorage<Context>();let ending=false,savepoint=0,closing:Promise<void>|undefined;
+ const listeners=new Set<()=>void>();
  pool.on('error',error=>options.onError?.({component:'postgres',code:code(error)}));
  async function query<Row extends QueryResultRow=QueryResultRow>(text:string,values:unknown[]=[]){
   const context=storage.getStore();if(ending&&!context)throw new Error('PostgreSQL pool is closing');
@@ -41,12 +42,37 @@ export function createPostgresDatabase(options:PostgresOptions){
   catch(error){if(begun)try{await client.query('ROLLBACK');}catch{discard=new Error('Discard failed PostgreSQL connection');}else discard=new Error('Discard PostgreSQL connection after failed BEGIN');throw error;}
   finally{context.closed=true;client.release(discard);}
  }
- return {query,transaction,
+ async function listen(channel:string,receive:(payload:string)=>void,disconnected:()=>void){
+  if(ending||!/^[a-z_][a-z0-9_]{0,62}$/.test(channel))throw Error('Invalid PostgreSQL notification channel');
+  const client=await pool.connect();
+  let released=false;
+  const notification=(event:{channel:string;payload?:string})=>{
+   if(event.channel===channel&&event.payload!==undefined)receive(event.payload);
+  };
+  const stop=(error?:Error)=>{
+   if(released)return;
+   released=true;listeners.delete(stop);
+   client.off('notification',notification);client.off('error',stop);
+   // Discard the connection rather than returning an active LISTEN to the pool.
+   client.release(error??true);
+   disconnected();
+  };
+  listeners.add(stop);client.on('notification',notification);client.on('error',stop);
+  try {
+   if(ending)throw Error('PostgreSQL pool is closing');
+   await client.query('LISTEN '+channel);
+  } catch(error) {
+   stop();
+   throw error;
+  }
+  return ()=>stop();
+ }
+ return {query,transaction,listen,
   /** Validate deferred foreign keys before maintenance DDL. Constraint mode is
    * transaction-wide, so savepoints and overlapping/ended work cannot change it. */
   async validateConstraints(){const context=storage.getStore();if(!context||context.closed||context.childActive||context.nested)throw Error('Constraint validation requires the active outer PostgreSQL transaction');await context.client.query('SET CONSTRAINTS ALL IMMEDIATE');},
   isTransaction:()=>{const context=storage.getStore();return !!context&&!context.closed&&!context.childActive;},metrics:()=>({total:pool.totalCount,idle:pool.idleCount,waiting:pool.waitingCount,max}),
-  async close(){if(storage.getStore())throw new Error('Cannot close PostgreSQL from a transaction');if(!closing){ending=true;closing=pool.end();}await closing;}};
+  async close(){if(storage.getStore())throw new Error('Cannot close PostgreSQL from a transaction');if(!closing){ending=true;for(const stop of listeners)stop();closing=pool.end();}await closing;}};
 }
 export type PostgresDatabase=ReturnType<typeof createPostgresDatabase>;
 /** pg intentionally returns BIGINT/NUMERIC as strings. Never globally parse financial values as floats. */

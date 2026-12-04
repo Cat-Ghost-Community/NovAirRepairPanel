@@ -1,6 +1,7 @@
 "use client";
 
 import {NotificationAnnouncements} from './notification-announcements';
+import {PanelLive} from './panel-live';
 import {NotificationBadge, NotificationInbox, type InboxFilter} from './notification-inbox';
 import {notificationLink, type NotificationItem} from '@/lib/notification-inbox';
 import Link from "next/link";
@@ -497,7 +498,7 @@ export function Shell({
         )}
 
         {/* تنها ناحیهٔ اسکرول عمودی برنامه — صفحه‌ها نباید اسکرول تودرتو بسازند */}
-        <NotificationAnnouncements userId={user.id} branch={activeBranchId}/><main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+        <PanelLive scope={notificationScope}/><NotificationAnnouncements userId={user.id} branch={activeBranchId}/><main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">{children}</main>
 
         {/* ناوبری پایین موبایل */}
         <nav className="shell-mobile-nav lg:hidden flex h-14 shrink-0 items-stretch border-t border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900" aria-label="ناوبری موبایل">

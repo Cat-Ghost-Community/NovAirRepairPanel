@@ -1,4 +1,5 @@
 'use client';
+import {usePanelLive} from '@/components/panel-live';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {EmptyState,Modal,useToast} from '@/components/ui';
 import {faNum} from '@/lib/format';
@@ -7,6 +8,7 @@ type Ticket={id:number;number:string;device_brand:string|null;device_model:strin
 type Queue={tickets:Ticket[];paging:{page:number;totalPages:number;total:number}};
 export function AvailableRepairs({onClaimed}:{onClaimed:()=>void}){
  const toast=useToast(),[data,setData]=useState<Queue|null>(null),[query,setQuery]=useState(''),[page,setPage]=useState(1),[error,setError]=useState(''),[loading,setLoading]=useState(true),[selected,setSelected]=useState<Ticket|null>(null),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
+ usePanelLive('repairs',()=>{if(!busy&&!selected)setReload(value=>value+1);});
  const operation=useRef<{payload:string;key:string}|null>(null);
  useEffect(()=>{const controller=new AbortController();const timer=setTimeout(()=>{setLoading(true);const params=new URLSearchParams({q:query,page:String(page)});fetch(`/api/repairs/available?${params}`,{signal:controller.signal}).then(async r=>{const body=await r.json();if(!r.ok)throw Error(body.error??'دریافت صف آزاد ناموفق بود.');return body;}).then(body=>{setData(body);setError('');}).catch(e=>{if(e.name!=='AbortError')setError(workflowError(e));}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});},query?250:0);return()=>{clearTimeout(timer);controller.abort();};},[query,page,reload]);
  const claim=useCallback(async()=>{

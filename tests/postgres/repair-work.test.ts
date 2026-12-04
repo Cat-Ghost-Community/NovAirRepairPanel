@@ -7,7 +7,7 @@ import {createPostgresDatabase,type PostgresDatabase} from '../../src/lib/db/pos
 import {applyPostgresMigrations,verifyPostgresMigrations} from '../../src/lib/db/pg-migrations';
 import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
 import {savePostgresWorkflow} from '../../src/lib/db/pg-repair-workflow';
-import {assignPostgresRepairs} from '../../src/lib/db/pg-repair-assignment';
+import {assignPostgresRepairs,postgresRepairQueues} from '../../src/lib/db/pg-repair-assignment';
 import {createPostgresRepairIntake} from '../../src/lib/db/pg-repair-intake';
 import {mutatePostgresRepairWork,readPostgresRepairTime,type RepairWorkKind} from '../../src/lib/db/pg-repair-work';
 import {verifyPostgresRepairWorkGuards} from '../../src/lib/db/pg-repair-work-guards';
@@ -66,6 +66,8 @@ it('diagnosis, status and QC preserve exact versioned source state and restrict 
  assert.deepEqual(await work(id,'qc',reject,'work-qc-fail'),rejected);
  assert.equal((await db.query(`SELECT count(*) n FROM ${t('notifications')} WHERE user_id=1 AND link='/repairs/assignment'`)).rows[0].n,'1');
  assert.equal((await snapshot(id)).qc_status,'failed');assert.equal((await snapshot(id)).status_id,'4');
+ const rejectedQueue=await postgresRepairQueues(db,schema,owner,1,'assignment',{phase:'qc_failed'});
+ assert.ok('assigned' in rejectedQueue&&rejectedQueue.assigned?.some(card=>card.id===id&&card.qc_failed));
  await work(id,'status',{expected_work_version:4,status:'Quality Control'},'work-to-qc-again');
  await assert.rejects(()=>work(id,'qc',{expected_work_version:5,result:'pass'},'work-no-approval-note'),status(400));
  await work(id,'qc',{expected_work_version:5,result:'pass',notes:'Verified'},'work-qc-pass');

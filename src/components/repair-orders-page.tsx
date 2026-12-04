@@ -36,10 +36,11 @@ export async function RepairOrdersPage({ searchParams, completed=false }: { sear
   const deviceCatalog=await currentDeviceCatalog();
   const cookieStore = await cookies();
   const sp = await searchParams;
+  const qc = !completed && sp.view === "qc";
   const {tickets:rawTickets,statuses,total,page,perPage,totalPages,invalidDates,permissions}=await(async()=>{
    {
     const token=cookieStore.get('repaid_session')?.value,state=await postgresShellState(token,cookieStore.get(BRANCH_COOKIE)?.value),{database,schema}=await readyApplicationPostgres();
-    return {...await listPostgresRepairs(database,schema,token,state.scope?.branchId??null,{page:Number(sp.page??1),perPage:Number(sp.perPage??50),q:sp.q,status:sp.status,mine:sp.mine==='1',delayed:sp.delayed==='1',completed,from:sp.from,to:sp.to}),permissions:state.permissions};
+    return {...await listPostgresRepairs(database,schema,token,state.scope?.branchId??null,{page:Number(sp.page??1),perPage:Number(sp.perPage??50),q:sp.q,status:qc?"Quality Control":sp.status,qcPending:qc,mine:sp.mine==='1',delayed:sp.delayed==='1',completed,from:sp.from,to:sp.to}),permissions:state.permissions};
    }
 
   })();
@@ -58,7 +59,7 @@ return (
       <div className="page-head">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
-            <h1 className="page-title">{completed?"سفارش‌های تکمیل‌شده":"پذیرش‌ها"}</h1>
+            <h1 className="page-title">{completed?"سفارش‌های تکمیل‌شده":qc?"کنترل کیفیت پذیرش‌ها":"پذیرش‌ها"}</h1>
             <p className="page-sub">
               {faNum(total)} {completed?"سفارش تحویل‌شده":"پذیرش"}
               {!completed&&sp.status ? ` · ${statusFa(sp.status)}` : ""}
@@ -69,13 +70,14 @@ return (
 
         <nav className="mt-3 flex gap-1.5 overflow-x-auto pb-0.5" aria-label="فهرست سفارش‌ها">
           <Link href={completed?"/repairs":"/repairs/completed"} className="filter-chip filter-chip-idle">{completed?"پذیرش‌های جاری":"سفارش‌های تکمیل‌شده"}</Link>
+          {!completed&&<Link href="/repairs?view=qc" aria-current={qc?"page":undefined} className={`filter-chip ${qc?"filter-chip-active":"filter-chip-idle"}`}>کنترل کیفیت</Link>}
           {!completed&&savedViews.map((v) => (
-            <Link key={v.label} href={v.href} className={`filter-chip ${v.active ? "filter-chip-active" : "filter-chip-idle"}`}>
+            <Link key={v.label} href={v.href} className={`filter-chip ${v.active&&!qc ? "filter-chip-active" : "filter-chip-idle"}`}>
               {v.label}
             </Link>
           ))}
           <span className="flex-1" />
-          {!completed&&((<button className="filter-chip border border-zinc-300 dark:border-zinc-700" disabled title="نمای تابلو در انتظار یکپارچه‌سازی است.">▦ نمای تابلو</button>))}
+          {!completed&&<Link href="/repairs/board" className="filter-chip filter-chip-idle">نمای تابلو</Link>}
         </nav>
         {completed&&<p className="mt-3 text-sm text-zinc-500">سفارش‌ها پس از تحویل به مشتری به‌صورت خودکار اینجا نمایش داده می‌شوند. سوابق، رسیدها و پروندهٔ اصلی حفظ می‌شوند.</p>}
         <OrderFilters key={JSON.stringify(sp)} completed={completed} base={base} sp={sp} statuses={statuses.map(status=>({name:String(status.name)}))}/>
@@ -86,8 +88,8 @@ return (
         <div className="card">
           <EmptyState
             icon=""
-            title={completed?"سفارش تحویل‌شده‌ای پیدا نشد":"پذیرشی پیدا نشد"}
-            body={completed?"فیلترها را تغییر دهید. سفارش‌های آمادهٔ تحویل تا زمان تحویل به مشتری در فهرست جاری می‌مانند.":"نمایه دیگری انتخاب کنید یا اولین پذیرش را ثبت کنید."}
+            title={qc?"پذیرشی در صف کنترل کیفیت پیدا نشد":completed?"سفارش تحویل‌شده‌ای پیدا نشد":"پذیرشی پیدا نشد"}
+            body={qc?"پذیرش‌ها پس از انتقال به مرحلهٔ کنترل کیفیت در اینجا دیده می‌شوند.":completed?"فیلترها را تغییر دهید. سفارش‌های آمادهٔ تحویل تا زمان تحویل به مشتری در فهرست جاری می‌مانند.":"نمایه دیگری انتخاب کنید یا اولین پذیرش را ثبت کنید."}
 
           />
         </div>
@@ -101,6 +103,7 @@ return (
                 <tr>
                   <th className="th">شماره</th>
                   <th className="th">مشتری</th>
+                  <th className="th">شمارهٔ همراه</th>
                   <th className="th">دستگاه</th>
                   <th className="th">ایراد اعلام‌شده</th>
                   <th className="th">روش دریافت</th>
@@ -118,13 +121,14 @@ return (
                   return (
                     <tr key={t.id} className="row-hover">
                       <td className="td">
-                        <Link href={`/repairs/${t.id}`} className="font-mono text-[13px] font-semibold text-brand-600 hover:underline">{t.number}</Link>
+                        <Link href={`/repairs/${t.id}${qc?"?tab=qc":""}`} className="font-mono text-[13px] font-semibold text-brand-600 hover:underline">{t.number}</Link>
                         {completed&&!postgresIntegration()&&<div><Link href={`/repairs/${t.id}/receipt`} className="text-xs text-brand-600 hover:underline">رسید پذیرش</Link></div>}
                         {t.group_receipt_id && (
                           (<span className="text-xs text-zinc-400" title="چاپ قبض گروهی در انتظار یکپارچه‌سازی است.">قبض گروهی</span>)
                         )}
                       </td>
-                      <td className="td whitespace-nowrap"><CustomerContact name={customerDisplayName(t)} mobile={t.mobile}/></td>
+                      <td className="td whitespace-nowrap">{customerDisplayName(t)}</td>
+                      <td className="td"><MobileNumber mobile={t.mobile}/></td>
                       <td className="td whitespace-nowrap">{[t.brand,t.model].filter(Boolean).join(" ")||"دستگاه"}<div className="text-xs text-zinc-400">{deviceTypeLabel(deviceCatalog,t.type)}{completed&&(t.serial||t.imei)&&<span dir="ltr" className="block font-mono">{t.serial||t.imei}</span>}</div></td>
                       <td className="td"><p className="min-w-28 max-w-56 wrap-anywhere text-xs text-zinc-500">{t.problem||"—"}</p></td>
                       <td className="td whitespace-nowrap">
@@ -153,13 +157,14 @@ return (
             {tickets.map((t) => {
               const sm = sourceMeta(t.source);
               return (
-              <Link key={t.id} href={`/repairs/${t.id}`} className="card card-pad block">
+              <Link key={t.id} href={`/repairs/${t.id}${qc?"?tab=qc":""}`} className="card card-pad block">
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[13px] font-semibold text-brand-600">{t.number}</span>
                   <StatusBadge name={t.status_name} color={t.status_color} />
                 </div>
-                <div className="text-sm"><CustomerContact name={customerDisplayName(t)} mobile={t.mobile}/></div>
                 <dl className="mt-2 grid grid-cols-2 gap-3 text-xs">
+                  <div className="min-w-0"><dt className="text-zinc-500">مشتری</dt><dd className="mt-0.5 wrap-anywhere font-medium">{customerDisplayName(t)}</dd></div>
+                  <div className="min-w-0"><dt className="text-zinc-500">شمارهٔ همراه</dt><dd className="mt-0.5"><MobileNumber mobile={t.mobile}/></dd></div>
                   <div className="min-w-0"><dt className="text-zinc-500">دستگاه</dt><dd className="mt-0.5 wrap-anywhere font-medium">{[t.brand,t.model].filter(Boolean).join(" ")||"—"}</dd></div>
                   <div className="min-w-0"><dt className="text-zinc-500">ایراد اعلام‌شده</dt><dd className="mt-0.5 wrap-anywhere">{t.problem||"—"}</dd></div>
                 </dl>
@@ -183,9 +188,6 @@ return (
   );
 }
 
-function CustomerContact({name,mobile}:{name:string;mobile?:string|null}) {
-  return <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-    <span className="wrap-anywhere">{name}</span>
-    {mobile&&<bdi dir="ltr" className="whitespace-nowrap text-xs text-zinc-500">{mobile}</bdi>}
-  </span>;
+function MobileNumber({mobile}:{mobile?:string|null}) {
+  return <bdi dir="ltr" className="wrap-anywhere text-xs text-zinc-500">{mobile?.trim()||"—"}</bdi>;
 }

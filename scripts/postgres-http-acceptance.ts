@@ -196,8 +196,11 @@ async function main(){
     await receptionCard.getByText(formattedReceptionDate,{exact:true}).waitFor();
     await page.setViewportSize({width:1440,height:900});
     const receptionRow=page.getByRole('row').filter({hasText:repair.number});
-    const customerCell=receptionRow.getByRole('cell').filter({hasText:payload.mobile});
-    assert.match(await customerCell.innerText(),/Fixture/);
+    const mobileHeader=page.getByRole('columnheader',{name:'شمارهٔ همراه',exact:true});
+    const mobileIndex=await mobileHeader.evaluate(cell=>(cell as HTMLTableCellElement).cellIndex);
+    assert.equal(await page.getByRole('columnheader').nth(mobileIndex-1).innerText(),'مشتری');
+    assert.match(await receptionRow.getByRole('cell').nth(mobileIndex-1).innerText(),/Fixture/);
+    assert.equal(await receptionRow.getByRole('cell').nth(mobileIndex).innerText(),payload.mobile);
     assert.equal(await receptionRow.getByRole('cell').first().getByText(/Actual native intake/).count(),0);
     await receptionRow.getByRole('cell',{name:formattedReceptionDate,exact:true}).waitFor();
     check('desktop and mobile admissions display the phone beside the customer, a separate fault field and the full Persian registration date');

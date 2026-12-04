@@ -8,6 +8,7 @@ import {fmtDate,toFaDigits,faQty} from '@/lib/format';
 import {accountRoles,ROLE_LABELS} from '@/lib/auth-roles';
 import {statusFa} from '@/lib/status-fa';
 import {MANAGED_STAGES} from '@/lib/managed-repair-shared';
+import {usePanelLive} from '@/components/panel-live';
 import {DEFAULT_WORKSPACE,WORKSPACE_SECTIONS,type WorkspacePreferences,type WorkspaceModel} from '@/lib/workspace-shared';
 export function WorkspaceClient({initialData}:{initialData:WorkspaceModel}){
  const [data,setData]=useState(initialData),[error,setError]=useState(''),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0);
@@ -23,7 +24,8 @@ export function WorkspaceClient({initialData}:{initialData:WorkspaceModel}){
    void fetch('/api/workspace?'+query,{signal:controller.signal,cache:'no-store'}).then(async response=>{const result=await response.json();if(!response.ok)throw Error(result.error??'کارتابل دریافت نشد.');if(!controller.signal.aborted){setData(result);setError('');}}).catch(cause=>{if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'ارتباط برقرار نشد.');});
   },q?250:0);return()=>{clearTimeout(timer);controller.abort();};
  },[q,stage,view,page,refresh]);
- useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden&&!lock.current)setRefresh(value=>value+1);},30000);return()=>clearInterval(timer);},[]);
+ usePanelLive('operations',()=>{if(!lock.current)setRefresh(value=>value+1);});
+ usePanelLive('repairs',()=>{if(!lock.current)setRefresh(value=>value+1);});
  async function write(body:Record<string,unknown>){
   if(lock.current)return false;lock.current=true;setBusy(true);
   const identity=JSON.stringify(body);let key=keys.current.get(identity);if(!key){key=crypto.randomUUID();keys.current.set(identity,key);}

@@ -11,8 +11,9 @@ import { PHASE_META, type AssignTicketCard, type TechnicianOption } from "@/lib/
 import { Checkbox } from "@/components/checkbox";
 import { reconcileAssignmentSelection, selectAssignmentRange } from "@/lib/assignment-selection";
 import { workflowError } from "@/lib/repair-workflow-shared";
+import { usePanelLive } from "@/components/panel-live";
 
-type DashboardData = {paging?:{page:number;totalPages:number;total:number}; summary?:{awaiting:number;assigned:number;in_progress:number}; awaiting: AssignTicketCard[]; assigned: AssignTicketCard[]; technicians: TechnicianOption[] };
+type DashboardData = {paging?:{page:number;totalPages:number;total:number}; summary?:{awaiting:number;assigned:number;in_progress:number;qc_failed:number}; awaiting: AssignTicketCard[]; assigned: AssignTicketCard[]; technicians: TechnicianOption[] };
 
 /**
  * کارتابل مدیر شعبه — دو ستون زنده بر اساس وضعیت ذخیره‌شده:
@@ -72,11 +73,11 @@ export function AssignmentClient({native=false}:{native?:boolean}={}) {
     [router,phase]
   );
 
-  const load = useCallback(async (opts?: { keepSelection?: boolean }) => {
+  const load = useCallback(async (opts?: { keepSelection?: boolean; background?: boolean }) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setLoading(true);
+    if(!opts?.background)setLoading(true);
     try {
       const params = new URLSearchParams({page:String(page)});
       if (q.trim()) params.set("q", q.trim());
@@ -103,6 +104,7 @@ export function AssignmentClient({native=false}:{native?:boolean}={}) {
       if (!controller.signal.aborted) setLoading(false);
     }
   }, [q, dateFrom, dateTo,page,phase,changeSelection]);
+  usePanelLive('repairs',()=>{if(!loading&&!modalItems)void load({keepSelection:true,background:true});});
 
   useEffect(() => {
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
@@ -222,7 +224,7 @@ export function AssignmentClient({native=false}:{native?:boolean}={}) {
       </div>}
 
       <nav className="flex flex-wrap gap-2" aria-label="فیلتر مرحله ارجاع">
-        {([['','همه پذیرش‌ها'],['awaiting','در انتظار ارجاع'],['assigned','شروع‌نشده'],['in_progress','در حال تعمیر']] as const).map(([value,label])=><button key={value} className={`filter-chip ${phase===value?'filter-chip-active':'filter-chip-idle'}`} aria-pressed={phase===value} onClick={()=>filterChanged(()=>setPhase(value))}>{label}{value&&data?.summary&&<span className="opacity-75">{data.summary[value].toLocaleString('fa-IR')}</span>}</button>)}
+        {([['','همه پذیرش‌ها'],['awaiting','در انتظار ارجاع'],['assigned','شروع‌نشده'],['in_progress','در حال تعمیر'],['qc_failed','رد کنترل کیفیت']] as const).map(([value,label])=><button key={value} className={`filter-chip ${phase===value?'filter-chip-active':'filter-chip-idle'}`} aria-pressed={phase===value} onClick={()=>filterChanged(()=>setPhase(value))}>{label}{value&&data?.summary&&<span className="opacity-75">{data.summary[value].toLocaleString('fa-IR')}</span>}</button>)}
       </nav>
 
       {data&&!error&&<div className="card flex min-w-0 flex-wrap items-center justify-between gap-2 px-3 py-1.5">

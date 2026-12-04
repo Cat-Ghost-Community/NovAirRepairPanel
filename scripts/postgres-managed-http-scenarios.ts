@@ -26,7 +26,11 @@ export async function postgresManagedHttpAcceptance(c:{db:PostgresDatabase;schem
   const customer=(await db.query(`SELECT mobile,phone FROM ${q('customers')} WHERE id=$1`,[customerId])).rows[0],tracked=await read<{token:string}>(await request('/api/track/verify','POST',{ticket:intake.number,phone:customer.mobile||customer.phone}));
   await read(await request('/api/payroll','POST',{action:'save_profile',user_id:8,salary_type:'percent',fixed_monthly:0,percent_repair:10,percent_parts:0,percent_only_labor:1,pay_period:'monthly',is_active:1},selected,'http-managed-payroll-profile'));
   await read(await request(path+'/handoff','POST',{action:'assign',version:(await view()).state.version,technician_id:8},manager,'http-managed-self-assign'));await read(await request(path+'/start','POST',await work(),manager,'http-managed-repair-start'));
-  await read(await request(path+'/handoff','POST',{action:'finish_repair',version:(await view()).state.version,note:'Synthetic actual repair complete',pause_timers:true},manager,'http-managed-finish'));assert.equal((await view()).state.stage,'reception');
+  const finish=async(key:string)=>request(path+'/handoff','POST',{action:'finish_repair',version:(await view()).state.version,note:'Synthetic actual repair complete',pause_timers:true},manager,key);
+  assert.equal((await finish('http-managed-finish-no-qc')).status,409);
+  await read(await request(path+'/status','POST',{status:'Quality Control',expected_work_version:(await work()).expected_work_version},manager,'http-managed-enter-qc'));
+  await read(await request(path+'/qc','POST',{result:'pass',notes:'Passed functional tests',expected_work_version:(await work()).expected_work_version},reception,'http-managed-approve-qc'));
+  await read(await finish('http-managed-finish'));assert.equal((await view()).state.stage,'reception');
   const invoice=await read<{id:number;total:number}>(await request(path+'/invoice','POST',{},reception,'http-managed-final-invoice'));assert.equal(invoice.total,100);assert.equal((await read<{id:number}>(await request(path+'/invoice','POST',{},reception,'http-managed-final-invoice'))).id,invoice.id);
   assert.equal((await request(path+'/settle','POST',{amount:100,mark_delivered:true},reception,'http-managed-forbidden-admin-delivery')).status,409);await read(await request(path+'/settle','POST',{amount:100,method:'cash'},reception,'http-managed-settlement'));
   await read(await request(path+'/postal','POST',{postal_tracking:'SYNTHETIC-12345'},selected,'http-managed-postal'));

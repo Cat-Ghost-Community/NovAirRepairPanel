@@ -48,7 +48,7 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
    if(!from||!to)throw new HttpError(409,'وضعیت معتبر در گردش کار پیدا نشد.');
    await assertPostgresManagedWork(db,schema,scope,ticket,'status',String(to.name));
    if(from.id===to.id)return;
-   if(kind==='status'&&current==='Quality Control'&&['Ready for Pickup','In Repair'].includes(String(to.name)))throw new HttpError(409,'نتیجه را از زبانهٔ کنترل کیفیت ثبت کنید.');
+   if(kind!=='qc'&&current==='Quality Control'&&to.name!=='Cancelled')throw new HttpError(409,'نتیجه را از زبانهٔ کنترل کیفیت ثبت کنید.');
    if(to.name==='Delivered')throw new HttpError(409,'تحویل نهایی باید با امضای مشتری در صفحهٔ پیگیری تأیید شود.');
    let allowed:unknown;try{allowed=JSON.parse(String(from.allowed_next??'[]'));}catch{throw new HttpError(409,'تعریف گردش کار نیازمند بررسی است.');}
    const cancellation=to.name==='Cancelled'?await preparePostgresCancellation(db,schema,scope,id,command,note,Array.isArray(allowed)&&allowed.includes(to.name)):null;

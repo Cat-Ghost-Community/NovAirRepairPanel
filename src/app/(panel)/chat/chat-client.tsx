@@ -324,13 +324,16 @@ export function ChatClient({
   useEffect(() => {
     let alive = true;
     let timer: number;
+    let active=false, rerun=false;
     const tick = async () => {
+      if(active){rerun=true;return;}
       // تب مخفی: polling را متوقف کن (نشان Shell بودجهٔ خودش را دارد) تا سرور/dev
       // با درخواست‌های بی‌مورد اشباع نشود.
       if (typeof document !== "undefined" && document.hidden) {
         if (alive) timer = window.setTimeout(tick, 10000);
         return;
       }
+      active=true;
       try {
         const url = `/api/chat/events?cursor=${cursorRef.current}${bootstrapRef.current?'&bootstrap=1':''}${activeRef.current ? `&active=${activeRef.current}` : ""}`;
         const data = await chatFetch<{
@@ -371,14 +374,22 @@ export function ChatClient({
         await handleEvents(data.events);
         if(document.hasFocus()&&activeRef.current!=null){const messages=messagesRef.current,last=messages[messages.length-1];if(last)void markRead(activeRef.current,last.id);}
       } catch {
-        setConnOk(false);
+        if(alive)setConnOk(false);
+      } finally {
+        active=false;
+        if(alive)timer=window.setTimeout(tick,rerun?0:activeRef.current==null?8000:3000);
+        rerun=false;
       }
-      if (alive) timer = window.setTimeout(tick, activeRef.current==null?8000:3000);
     };
+    const wake=()=>{clearTimeout(timer);void tick();};
+    window.addEventListener('repaid:live:chat',wake);
+    document.addEventListener('visibilitychange',wake);
     void tick();
     return () => {
       alive = false;
       clearTimeout(timer);
+      window.removeEventListener('repaid:live:chat',wake);
+      document.removeEventListener('visibilitychange',wake);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

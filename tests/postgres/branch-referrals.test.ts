@@ -6,6 +6,7 @@ import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
 import {applyPostgresMigrations,verifyPostgresMigrations,POSTGRES_SCHEMA_VERSION} from '../../src/lib/db/pg-migrations';
 import {listPostgresNotifications} from '../../src/lib/db/pg-notifications';
 import {createPostgresDatabase} from '../../src/lib/db/postgres';
+import {postgresLiveChannel} from '../../src/lib/db/pg-live-migration';
 
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database) throw Error('Disposable PostgreSQL runner required');
@@ -92,4 +93,20 @@ it('serializes competing responses and permits a fresh referral after rejection 
   assert.notEqual(pending.id,again.id);
   await assert.rejects(()=>db.query(`UPDATE ${q('branch_repair_referrals')} SET state='withdrawn',version=version+1 WHERE id=$1`,[pending.id]));
   assert.equal((await service.list(origin,1,'outbound',1,pending.id)).referrals[0].state,'pending');
+});
+
+it('broadcasts only committed invalidations across PostgreSQL connections and never includes record data',async()=>{
+  const updates:string[]=[];
+  let wake=()=>{};
+  const received=new Promise<void>(resolve=>{wake=resolve;});
+  const stop=await db.listen(postgresLiveChannel(schema),payload=>{updates.push(payload);wake();},()=>{});
+  const event=(branch:number)=>peer.query(`INSERT INTO ${q('audit_logs')}(user_id,branch_id,action,entity,entity_id)
+    VALUES(1,$1,'probe','live_verification',55)`,[branch]);
+  const timeout=AbortSignal.timeout(5000);
+  try {
+    await assert.rejects(()=>peer.transaction(async()=>{await event(1);throw Error('rollback probe');}),/rollback probe/);
+    await event(2);
+    await Promise.race([received,new Promise((_,reject)=>timeout.addEventListener('abort',()=>reject(timeout.reason),{once:true}))]);
+    assert.deepEqual(updates,['operations:2']);
+  } finally { stop(); }
 });

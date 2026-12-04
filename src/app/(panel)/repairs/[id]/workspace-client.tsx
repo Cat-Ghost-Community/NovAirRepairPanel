@@ -17,6 +17,8 @@ import {RepairServiceCard} from '@/components/repair-service-card';
 import {chargeKindLabel} from '@/lib/charge-category';
 
 type Props = {
+  initialQc?:boolean;
+  qcHistory:{id:number;result:string;note:string|null;user_name:string|null;created_at:string}[];
   quoteOnly?:boolean;
   ticket: any;
   statuses: Array<{ id: number; name: string; color: string; category: string }>;
@@ -58,7 +60,7 @@ import {postFinancial,postAttachment} from "@/lib/financial-client";
 export function RepairWorkspaceClient(p: Props) {
   const router = useRouter();
   const toast = useToast();
-  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS[0]);
+  const [tab, setTab] = useState<(typeof TABS)[number]>(p.initialQc?"کنترل کیفیت":TABS[0]);
   const [busy, setBusy] = useState(false);
   const [refreshing,startRefresh]=useTransition();
   const [revealOpen, setRevealOpen] = useState(false);
@@ -123,8 +125,19 @@ export function RepairWorkspaceClient(p: Props) {
         <section className="card card-pad space-y-3">
           <h3 className="section-title">کنترل کیفیت</h3>
           <QcSection ticket={ticket} busy={busy || refreshing} call={call}
+            statusName={p.statusName} showSaved={p.qcHistory.length===0}
             canEdit={(p.flags.canTechnical ?? p.flags.canEdit) && p.statusName !== "Cancelled"}
             canQc={p.flags.canQc ?? p.flags.canEdit} />
+          {p.qcHistory.length>0&&<div className="border-t pt-3">
+            <h4 className="font-semibold">سوابق تصمیم‌های کنترل کیفیت</h4>
+            <ol className="mt-2 space-y-3">
+              {p.qcHistory.map(decision=><li className="border-s ps-3 text-sm" key={decision.id}>
+                <strong>{decision.result==='passed'?'تأیید':'رد'}</strong>
+                <span className="ms-2 text-xs text-zinc-500">{decision.user_name||'کاربر ثبت‌شده'} · {fmtDateTime(decision.created_at)}</span>
+                <p className="whitespace-pre-wrap wrap-anywhere">{decision.note}</p>
+              </li>)}
+            </ol>
+          </div>}
         </section>
       )}
       {tab === "ثبت زمان" && (
@@ -452,7 +465,7 @@ function DiagnosisForm({ ticket, busy, onSubmit, canEdit }: any) {
   );
 }
 
-function QcSection({ ticket, busy, call, canEdit,canQc }: any) {
+function QcSection({ ticket, busy, call, canEdit,canQc,statusName,showSaved }: any) {
   const [notes, setNotes] = useState("");
   const items: any[] = ticket.checklist ?? [];
   async function decide(result: "pass" | "fail") {
@@ -482,12 +495,14 @@ function QcSection({ ticket, busy, call, canEdit,canQc }: any) {
         </div>
       )}
       <div>
-        {ticket.qc_status && (
+        {showSaved && ticket.qc_status && (
           <div className="mb-3 text-sm">
             <strong>{ticket.qc_status === "passed" ? "آخرین نتیجه: تأیید" : "آخرین نتیجه: رد"}</strong>
             <p className="whitespace-pre-wrap break-words">{ticket.qc_notes}</p>
           </div>
         )}
+        {!canQc && statusName!=='Quality Control' && <p className="text-sm text-zinc-500">برای ثبت تصمیم، ابتدا پذیرش را به مرحلهٔ کنترل کیفیت بفرستید.</p>}
+        {!canQc && statusName==='Quality Control' && !ticket.qc_status && <p className="text-sm text-zinc-500">این پذیرش در انتظار تصمیم مسئول کنترل کیفیت است.</p>}
         {canQc && <>
           <label className="label" htmlFor="qc-notes">نظر مسئول کنترل کیفیت (الزامی)</label>
           <textarea id="qc-notes" className="input min-h-16" value={notes} maxLength={10000} required

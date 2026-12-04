@@ -21,6 +21,7 @@ export function postgresIntegration(environment:Readonly<Record<string,string|un
  return {connectionString:url.toString(),schema,integrationOnly:true,allowLocalPlaintext:true,caFile:undefined};
 }
 export function postgresIntegrationRoute(path:string,method='GET'){
+ if(path==='/api/live')return method==='GET';
  if(path==='/api/auth/totp')return method==='GET'||method==='POST';
  if(path==='/api/notifications/push')return ['GET','HEAD','POST'].includes(method);
  if(path==='/notification-worker.js')return ['GET','HEAD'].includes(method);

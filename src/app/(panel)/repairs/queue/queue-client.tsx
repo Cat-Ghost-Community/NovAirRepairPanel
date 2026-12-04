@@ -2,7 +2,8 @@
 import {postFinancial} from '@/lib/financial-client';
 import {AvailableRepairs} from './available-repairs';
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {usePanelLive} from '@/components/panel-live';
 import Link from "next/link";
 import {useRouter}from 'next/navigation';
 import { EmptyState } from "@/components/ui";
@@ -34,24 +35,31 @@ export function QueueClient({ userName,allowClaim=false,native=false }: { userNa
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const request = useRef<AbortController|null>(null);
+  const load = useCallback(async (background=false) => {
+    request.current?.abort();
+    const controller=new AbortController();
+    request.current=controller;
+    if(!background)setLoading(true);
     try {
-      const res = await fetch(`/api/repairs/queue?page=${page}`);
+      const res = await fetch(`/api/repairs/queue?page=${page}`,{signal:controller.signal});
       const d = await res.json().catch(() => null);
       if (!res.ok) throw new Error(d?.error ?? "بارگذاری کارتابل ناموفق بود.");
+      if(controller.signal.aborted)return;
       setData(d);
       setError(null);
     } catch (e: any) {
-      setError(e?.message ?? "بارگذاری کارتابل ناموفق بود.");
+      if(!controller.signal.aborted)setError(e?.message ?? "بارگذاری کارتابل ناموفق بود.");
     } finally {
-      setLoading(false);
+      if(!controller.signal.aborted)setLoading(false);
     }
   }, [page]);
 
   useEffect(() => {
     void load();
+    return ()=>request.current?.abort();
   }, [load]);
+  usePanelLive('repairs',()=>{if(!loading&&busyId===null)void load(true);});
 
   const startRepair = async (card: AssignTicketCard) => {
     setBusyId(card.id);

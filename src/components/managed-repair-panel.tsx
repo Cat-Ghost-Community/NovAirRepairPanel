@@ -3,7 +3,8 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {MANAGED_STAGES,type ManagedStage} from '@/lib/managed-repair-shared';
 import {fmtDateTime,fmtMoney,toFaDigits} from '@/lib/format';
-type Model={closed:boolean;mode:string;state:{stage:ManagedStage;version:number;internal_approved_at:string|null}|null;controller:boolean;technician:boolean;approver:boolean;open_timers:number;technicians:Array<{id:number;name:string}>;approvers:Array<{id:number;name:string}>;hasMoreTechnicians?:boolean;hasMoreApprovers?:boolean;hasMoreHistory?:boolean;estimate:{number:string;status:string;total:number|null}|null;approval_url:string|null;approval_issue?:string|null;history:Array<{id:number;actor_name:string|null;actor_id:number|null;recipient_name:string|null;recipient_role:string|null;action:string;to_stage:ManagedStage;note:string|null;created_at:string}>};
+import {usePanelLive} from './panel-live';
+type Model={qcApproved:boolean;closed:boolean;mode:string;state:{stage:ManagedStage;version:number;internal_approved_at:string|null}|null;controller:boolean;technician:boolean;approver:boolean;open_timers:number;technicians:Array<{id:number;name:string}>;approvers:Array<{id:number;name:string}>;hasMoreTechnicians?:boolean;hasMoreApprovers?:boolean;hasMoreHistory?:boolean;estimate:{number:string;status:string;total:number|null}|null;approval_url:string|null;approval_issue?:string|null;history:Array<{id:number;actor_name:string|null;actor_id:number|null;recipient_name:string|null;recipient_role:string|null;action:string;to_stage:ManagedStage;note:string|null;created_at:string}>};
 export function ManagedRepairPanel({ticketId}:{ticketId:number}){
  const [data,setData]=useState<Model|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState(''),[technician,setTechnician]=useState(''),[approver,setApprover]=useState(''),[pause,setPause]=useState(false);
  const lock=useRef(false),keys=useRef(new Map<string,string>()),router=useRouter();
@@ -11,6 +12,7 @@ export function ManagedRepairPanel({ticketId}:{ticketId:number}){
   const result=await response.json();if(!response.ok)throw Error(result.error??'اطلاعات تحویل پرونده دریافت نشد.');if(!signal?.aborted){setData(result);setError('');}
  }).catch(cause=>{if(!signal?.aborted)setError(cause instanceof Error?cause.message:'ارتباط برقرار نشد.');}),[ticketId]);
  useEffect(()=>{const controller=new AbortController();void load(controller.signal);return()=>controller.abort();},[load]);
+ usePanelLive('repairs',()=>{if(!lock.current)void load();});
  async function act(action:string){
   if(lock.current)return;lock.current=true;setBusy(true);setError('');
   const body={action,version:data?.state?.version,note,technician_id:technician?Number(technician):undefined,approver_id:approver?Number(approver):undefined,pause_timers:pause},identity=JSON.stringify(body);let key=keys.current.get(identity);if(!key){key=crypto.randomUUID();keys.current.set(identity,key);}
@@ -40,7 +42,10 @@ export function ManagedRepairPanel({ticketId}:{ticketId:number}){
     {data.controller&&['owner_review','customer_approval'].includes(stage??'')&&<button className="btn-secondary" disabled={note.trim().length<5} onClick={()=>void act('recall')}>بازپس‌گیری بررسی برای اصلاح / تغییر تأییدکننده</button>}
     {data.controller&&['manager_review','approved_queue'].includes(stage??'')&&<button className="btn-secondary" disabled={note.trim().length<5} onClick={()=>void act('return_diagnosis')}>بازگشت برای اصلاح برآورد</button>}
     {stage==='owner_review'&&data.approver&&<><button className="btn-primary" onClick={()=>void act('approve_cost')}>تأیید داخلی و فعال‌سازی تأیید مشتری</button><button className="btn-secondary" disabled={note.trim().length<5} onClick={()=>void act('reject_cost')}>رد هزینه و بازگشت به مدیر تعمیرات</button></>}
-    {stage==='repair'&&data.technician&&<><button className="btn-primary" disabled={note.trim().length<5} onClick={()=>void act('finish_repair')}>تعمیر تمام شد؛ تحویل به پذیرش</button><button className="btn-secondary" disabled={note.trim().length<5} onClick={()=>void act('request_revision')}>درخواست بازبینی هزینه / کار اضافی</button></>}
+    {stage==='repair'&&data.technician&&<>
+      {'qcApproved' in data&&data.qcApproved?<button className="btn-primary" disabled={note.trim().length<5} onClick={()=>void act('finish_repair')}>تعمیر تمام شد؛ تحویل به پذیرش</button>:<p className="text-sm text-zinc-500">تحویل به پذیرش پس از تأیید کنترل کیفیت فعال می‌شود.</p>}
+      <button className="btn-secondary" disabled={note.trim().length<5} onClick={()=>void act('request_revision')}>درخواست بازبینی هزینه / کار اضافی</button>
+    </>}
    </div>
   </fieldset>
   {stage==='reception'&&<p className="text-sm text-emerald-700 dark:text-emerald-400">دستگاه به صف پذیرش برای تحویل مشتری برگشته است. امضای دریافت دستگاه از صفحهٔ پیگیری ثبت می‌شود.</p>}
