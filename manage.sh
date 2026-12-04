@@ -17,7 +17,7 @@ REQUESTED_INTERVAL=''
 usage() {
   printf '%s\n' 'Repaid - One Command setup and management' \
     'sudo bash setup.sh [--ref BRANCH_OR_SHA] [--repo GITHUB_URL] [--yes]' \
-    'sudo repaid [--smart-update|--rollback|--status|--doctor|--backup-only|--backups|--ssl|--logs|--services]' \
+    'sudo repaid [--smart-update|--rollback|--status|--schema-status|--doctor|--backup-only|--backups|--ssl|--logs|--services]' \
     'bash setup.sh --plan  (read-only; set DOMAIN and ADMIN_EMAIL, or SSL_TYPE=ip SERVER_IP=...)' \
     'sudo repaid [--clean-reinstall-plan|--clean-reinstall|--reinstall-recover]' \
     'sudo repaid [--change-address|--address-recover|--renew-ip]' \
@@ -26,6 +26,11 @@ usage() {
     'No automatic financial correction or database engine switch.'
 }
 view_status() { load_config || return 1; print_plan; systemctl --no-pager --full status "$SERVICE" || true; systemctl list-timers --no-pager 'repaid-*'; }
+schema_status() {
+  load_config || return 1
+  local release; release=$(readlink -f "$APP_DIR/current") || return 1
+  assert_release "$release" && run_app "$release" deployment schema-status
+}
 doctor() {
   load_config || return 1; assert_root_file "$APP_ENV" && assert_root_file "$BACKUP_ENV" || return 1
   local release; release=$(readlink -f "$APP_DIR/current"); assert_release "$release" && nginx -t || return 1
@@ -157,7 +162,7 @@ main() {
     case $1 in --help|-h) usage; return;; --version) printf 'Repaid management %s\n' "$WIZARD_VERSION"; return;;
       --ref) [[ $# -ge 2 ]] || return 1; REQUESTED_REF=$2; shift;; --repo) [[ $# -ge 2 ]] || return 1; REQUESTED_REPO=$2; shift;; --yes) ASSUME_YES=1;;
       --backup-interval) [[ $# -ge 2 ]] || return 1; REQUESTED_INTERVAL=$2; action=backup-interval; shift;;
-      --install-wizard|--smart-update|--rollback|--status|--doctor|--backup-only|--backups|--ssl|--logs|--services|--plan|--clean-reinstall-plan|--clean-reinstall|--reinstall-recover|--change-address|--address-recover|--renew-ip) action=${1#--};;
+      --install-wizard|--smart-update|--rollback|--status|--schema-status|--doctor|--backup-only|--backups|--ssl|--logs|--services|--plan|--clean-reinstall-plan|--clean-reinstall|--reinstall-recover|--change-address|--address-recover|--renew-ip) action=${1#--};;
       *) fail "Unknown option: $1"; return 1;; esac; shift
   done
   open_terminal
@@ -166,6 +171,6 @@ main() {
   require_root && require_linux || return 1
   export PATH=/usr/sbin:/usr/bin:/sbin:/bin
   DEPLOY_LOG=/var/log/repaid/deploy.log; install -d -o root -g root -m 0700 /var/log/repaid
-  case $action in renew-ip) renew_ip_certificate;; address-recover) address_recover;; change-address) change_address;; backup-interval) backup_interval;; clean-reinstall-plan) reinstall_plan;; clean-reinstall) clean_reinstall;; reinstall-recover) reinstall_recover;; install-wizard) fresh_install;; smart-update) smart_update;; rollback) rollback_code;; status) view_status;; doctor) doctor;; backup-only) backup_only;; backups) backup_menu;; ssl) ssl_menu;; logs) journalctl -u "$SERVICE" -n 100 --no-pager;; services) service_menu;; menu) main_menu;; esac
+  case $action in renew-ip) renew_ip_certificate;; address-recover) address_recover;; change-address) change_address;; backup-interval) backup_interval;; clean-reinstall-plan) reinstall_plan;; clean-reinstall) clean_reinstall;; reinstall-recover) reinstall_recover;; install-wizard) fresh_install;; smart-update) smart_update;; rollback) rollback_code;; status) view_status;; schema-status) schema_status;; doctor) doctor;; backup-only) backup_only;; backups) backup_menu;; ssl) ssl_menu;; logs) journalctl -u "$SERVICE" -n 100 --no-pager;; services) service_menu;; menu) main_menu;; esac
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

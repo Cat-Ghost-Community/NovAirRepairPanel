@@ -9,7 +9,7 @@ import {createPostgresDatabase,type PostgresDatabase} from '../../src/lib/db/pos
 import {bootstrapPostgresOwner,postgresOwnerInput} from '../../src/lib/db/pg-bootstrap';
 import {authenticatePostgres,requirePostgresIdentity} from '../../src/lib/db/pg-app-auth';
 import {postgresRelation} from '../../src/lib/db/postgres-auth';
-import {verifyPostgresMigrations} from '../../src/lib/db/pg-migrations';
+import {applyPostgresMigrations,POSTGRES_SCHEMA_VERSION,PostgresMigrationRequired,verifyPostgresMigrations} from '../../src/lib/db/pg-migrations';
 import {postgresDeploymentOperation} from '../../scripts/postgres-deployment';
 import {DEFAULT_STATUSES} from '../../src/lib/repair-status-definitions';
 import {readPostgresDeploymentState,recordPostgresDeploymentState} from '../../src/lib/db/pg-deployment-state';
@@ -31,7 +31,7 @@ it('atomically installs an authentic PostgreSQL owner, all real workflow default
  const token=await authenticatePostgres(db,schema,owner.email,owner.password),identity=await requirePostgresIdentity(db,schema,token,'settings.edit',setup.branch_id);assert.equal(identity.session.user.role,'owner');assert.equal(identity.session.user.name,owner.name);
  const statuses=(await db.query(`SELECT name,allowed_next,sort FROM ${q('repair_statuses')} ORDER BY sort`)).rows;assert.deepEqual(statuses.map(row=>row.name),DEFAULT_STATUSES.map(status=>status.name));assert.deepEqual(statuses.map(row=>JSON.parse(String(row.allowed_next))),DEFAULT_STATUSES.map(status=>status.next));assert.equal((await db.query(`SELECT branch_id FROM ${q('inventory_locations')} WHERE is_default=1`)).rows[0].branch_id,String(setup.branch_id));
  for(const table of ['customers','devices','repair_tickets','invoices','payments','accounting_opening_documents','accounting_journals'])assert.equal((await db.query(`SELECT count(*) n FROM ${q(table)}`)).rows[0].n,'0');
- const inspected=await postgresDeploymentOperation('inspect',['--integrity','--require-existing'],environment(schema));assert.equal(inspected?.exists,true);assert(inspected&&'integrity' in inspected);assert.equal(inspected.integrity,'validated_constraints_and_ledger');assert.equal(inspected?.users,1);await assert.rejects(()=>bootstrapPostgresOwner(db,schema,{...owner,password:'A different non-overwriting credential'}),/existing schema/);await authenticatePostgres(db,schema,owner.email,owner.password);
+ const inspected=await postgresDeploymentOperation('inspect',['--integrity','--require-existing'],environment(schema));assert(inspected&&'exists' in inspected&&'integrity' in inspected);assert.equal(inspected.exists,true);assert.equal(inspected.integrity,'validated_constraints_and_ledger');assert.equal(inspected.users,1);await assert.rejects(()=>bootstrapPostgresOwner(db,schema,{...owner,password:'A different non-overwriting credential'}),/existing schema/);await authenticatePostgres(db,schema,owner.email,owner.password);
 });
 it('rolls schema, initial identities and every migration back on a late bootstrap failure, then permits a genuine retry',async()=>{
  const schema=fresh();const fault:PostgresDatabase={...db,query:async(...args:Parameters<PostgresDatabase['query']>)=>{if(args[0].includes('INSERT INTO')&&args[0].includes('audit_logs'))throw Error('Injected original bootstrap audit failure');return db.query(...args);}};
@@ -48,4 +48,37 @@ it('bootstraps through the real private-stdin deployment command without opening
 });
 it('rejects invalid credentials, missing database integrity evidence and malformed TLS options before initialization',async()=>{
  assert.throws(()=>postgresOwnerInput({...owner,email:'not-email'}));assert.throws(()=>postgresOwnerInput({...owner,password:'short'}));assert.throws(()=>postgresOwnerInput({...owner,name:'a\0b'}));const schema=fresh();await assert.rejects(()=>postgresDeploymentOperation('inspect',['--integrity'],environment(schema)),/Missing/);await assert.rejects(()=>postgresDeploymentOperation('inspect',[],{...environment(schema),REPAID_PG_ALLOW_LOCAL_PLAINTEXT:'yes'}),/configuration/);assert.equal((await db.query('SELECT 1 FROM pg_namespace WHERE nspname=$1',[schema])).rows.length,0);
+});
+it('reports pending migration 51 and upgrades a populated installation with the bundled wizard command',async()=>{
+ const schema=fresh(),q=(name:string)=>postgresRelation(schema,name),env=environment(schema);
+ await applyPostgresMigrations(db,schema,{targetVersion:1});
+ await db.query(`INSERT INTO ${q('branches')}(id,name,code) VALUES(1,'Existing branch','EX')`);
+ await db.query(`INSERT INTO ${q('users')}(id,name,email,password_hash,role,branch_id)
+  VALUES(1,'Existing owner','upgrade@installation.invalid','unused','owner',1)`);
+ await db.query(`INSERT INTO ${q('customers')}(id,last_name,mobile,branch_id) VALUES(1,'Existing customer','09123456789',1)`);
+ await applyPostgresMigrations(db,schema,{targetVersion:50});
+ const run=(...args:string[])=>spawnSync(process.execPath,[path.join(tools,'deployment.cjs'),...args],{env,encoding:'utf8',timeout:90000,windowsHide:true});
+ const json=(...args:string[])=>{const result=run(...args);assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);};
+ const before=json('schema-status');
+ assert.equal(before.installed_version,50);
+ const pending=Array.from({length:POSTGRES_SCHEMA_VERSION-50},(_,index)=>51+index);
+ assert.deepEqual(before.pending_migrations.map(({version}:{version:number})=>version),pending);
+ await assert.rejects(()=>verifyPostgresMigrations(db,schema),error=>
+  error instanceof PostgresMigrationRequired&&error.installedVersion===50&&error.requiredVersion===POSTGRES_SCHEMA_VERSION);
+ await assert.rejects(()=>db.transaction(async()=>{
+  await db.query(`ALTER TABLE ${q('customers')} ADD COLUMN temporary_drift text`);
+  await assert.rejects(()=>verifyPostgresMigrations(db,schema),/schema drift detected/);
+  throw Error('Rollback drift probe');
+ }),/Rollback drift probe/);
+ const rejected=run('inspect','--require-existing');
+ assert.notEqual(rejected.status,0);
+ assert.match(rejected.stderr,new RegExp(`requires migration ${POSTGRES_SCHEMA_VERSION}.*sudo repaid --smart-update`));
+ assert.equal(json('schema-status').installed_version,50);
+ const migrated=json('migrate','--apply');
+ assert.equal(migrated.schema_version,POSTGRES_SCHEMA_VERSION);
+ assert.deepEqual(migrated.applied_migrations,pending);
+ assert.deepEqual(json('migrate','--apply').applied_migrations,[]);
+ assert.deepEqual(json('schema-status'),{installed_version:POSTGRES_SCHEMA_VERSION,required_version:POSTGRES_SCHEMA_VERSION,pending_migrations:[]});
+ assert.equal(json('inspect','--require-existing','--integrity').schema_sha256,migrated.schema_sha256);
+ assert.deepEqual((await db.query(`SELECT last_name,mobile FROM ${q('customers')} WHERE id=1`)).rows,[{last_name:'Existing customer',mobile:'09123456789'}]);
 });

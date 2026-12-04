@@ -225,6 +225,7 @@ smart_update() {
   before=$(run_app "$old" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
   PREVIOUS_RELEASE=$old; PREVIOUS_SCHEMA=$before; save_config || return 1
   write_update_recovery "$old" "$CANDIDATE" "$BACKUP_SET" "$before" '' || return 1
+  info 'Applying pending PostgreSQL migrations after the verified rehearsal.'
   if ! installation_deployment "$CANDIDATE" migrate --apply >> "$DEPLOY_LOG" 2>&1; then
     after=$(run_app "$old" deployment inspect | "$NODE_BIN" -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).schema_sha256') || return 1
     if [[ $after == "$before" ]]; then

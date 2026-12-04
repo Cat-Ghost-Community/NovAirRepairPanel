@@ -9,4 +9,9 @@ async function main(){
  }
  const {postgresDeploymentOperation}=await import('./postgres-deployment');return postgresDeploymentOperation(action,args);
 }
-main().then(result=>{if(result!==undefined)console.log(JSON.stringify(result));}).catch(()=>{console.error('PostgreSQL deployment operation rejected; source data and private custody retained.');process.exitCode=1;});
+main().then(result=>{if(result!==undefined)console.log(JSON.stringify(result));}).catch(async error=>{
+ const {PostgresMigrationRequired}=await import('../src/lib/db/pg-migrations');
+ if(error instanceof PostgresMigrationRequired)console.error(error.message);
+ else console.error('PostgreSQL deployment operation rejected; source data and private custody retained.');
+ process.exitCode=1;
+});

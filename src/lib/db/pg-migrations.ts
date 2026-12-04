@@ -187,6 +187,29 @@ async function history(db:PostgresDatabase,schema:string){
 function checkHistory(rows:Applied[]){
  for(let index=0;index<rows.length;index++)if(rows[index].version!==index+1||rows[index].version>POSTGRES_SCHEMA_VERSION||rows[index].name!==names[index]||rows[index].checksum!==checksums[index])throw Error('PostgreSQL migration history/version/checksum differs from this application');
 }
+
+export class PostgresMigrationRequired extends Error {
+ readonly code='POSTGRES_MIGRATION_REQUIRED';
+ constructor(readonly installedVersion:number,readonly requiredVersion:number){
+  super(`PostgreSQL schema is at migration ${installedVersion}. This release requires migration ${requiredVersion}. Run sudo repaid --smart-update on the managed Linux host.`);
+ }
+}
+
+export async function inspectPostgresMigrationStatus(db:PostgresDatabase,schema:string){
+ const rows=await history(db,schema);
+ checkHistory(rows);
+ return verifiedMigrationStatus(db,schema,rows);
+}
+async function verifiedMigrationStatus(db:PostgresDatabase,schema:string,rows:Applied[]){
+ await verifyHistoryGuard(db,schema);
+ const installed=rows.at(-1);
+ if(!installed||installed.schema_sha256!==await schemaFingerprint(db,schema))throw Error('PostgreSQL schema drift detected');
+ return {
+  installed_version:installed.version,
+  required_version:POSTGRES_SCHEMA_VERSION,
+  pending_migrations:names.slice(installed.version).map((name,index)=>({version:installed.version+index+1,name})),
+ };
+}
 export async function postgresCurrentSchemaCoverage(db:PostgresDatabase,schema:string){
  productionNamespace(schema);const baseline=productionSchemaCoverage(),names=(await db.query(`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind='r' ORDER BY c.relname`,[schema])).rows.map(row=>String(row.relname));
  const fences=(await db.query(`SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND t.tgname='repaid_unported_write' AND t.tgenabled IN ('O','A') AND c.relname=ANY($2::text[]) ORDER BY c.relname`,[schema,names])).rows.map(row=>String(row.relname));
@@ -355,7 +378,10 @@ export async function applyPostgresMigrations(db:PostgresDatabase,schema:string,
  * start only after independently applied current migrations verify. */
 export async function verifyPostgresMigrations(db:PostgresDatabase,schema:string){
  productionNamespace(schema);const rows=await history(db,schema);checkHistory(rows);
- if(rows.length!==POSTGRES_SCHEMA_VERSION)throw Error('Current PostgreSQL schema migrations must be applied before startup');
+ if(rows.length!==POSTGRES_SCHEMA_VERSION){
+  const status=await verifiedMigrationStatus(db,schema,rows);
+  throw new PostgresMigrationRequired(status.installed_version,status.required_version);
+ }
  await verifyHistoryGuard(db,schema);
  if(rows.at(-1)!.schema_sha256!==await schemaFingerprint(db,schema))throw Error('PostgreSQL schema drift detected');
  await verifyPostgresLedgerGuards(db,schema);await verifyPostgresOperationGuards(db,schema);

@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import type {QueryResultRow} from 'pg';
 import {spawnSync} from 'node:child_process';
 import {createPostgresDatabase,type PostgresDatabase} from '../../src/lib/db/postgres';
-import {applyPostgresMigrations,verifyPostgresMigrations,POSTGRES_SCHEMA_VERSION} from '../../src/lib/db/pg-migrations';
+import {applyPostgresMigrations,verifyPostgresMigrations,POSTGRES_SCHEMA_VERSION,PostgresMigrationRequired} from '../../src/lib/db/pg-migrations';
 import {productionSchemaCoverage} from '../../src/lib/db/pg-production-schema';
 import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
 import {postgresInitializeChart,postgresCreatePeriod} from '../../src/lib/db/postgres-accounting';
@@ -28,8 +28,8 @@ async function seed(schema:string){
 
 it('creates the canonical PostgreSQL schema with native exact types, constraints, views and immutable migration history',async()=>{
  const schema=namespace(),result=await applyPostgresMigrations(db,schema);assert.deepEqual(result.applied,Array.from({length:POSTGRES_SCHEMA_VERSION},(_,i)=>i+1));assert.equal(result.coverage.baseline_tables,110);assert.equal(result.coverage.read_views,10);
- const tables=await db.query('SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_type=$2',[schema,'BASE TABLE']);assert.equal(tables.rowCount,146);
- for(const name of ['pg_repair_delivery_commands','pg_service_credit_commands','pg_recovery_jobs','pg_return_commands','pg_refund_bank_links','pg_accounting_event_claims','notification_delivery_leases','notification_push_subscriptions','account_totp','book_entries','book_lines'])assert.ok(tables.rows.some(row=>row.table_name===name),name);
+ const tables=await db.query('SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_type=$2',[schema,'BASE TABLE']);assert.equal(tables.rowCount,148);
+ for(const name of ['pg_repair_delivery_commands','pg_service_credit_commands','pg_recovery_jobs','pg_return_commands','pg_refund_bank_links','pg_accounting_event_claims','notification_delivery_leases','notification_push_subscriptions','account_totp','book_entries','book_lines','branch_repair_referrals','branch_repair_referral_events'])assert.ok(tables.rows.some(row=>row.table_name===name),name);
  const frozen=JSON.parse(readFileSync('tests/fixtures/postgres-m8-checksums.json','utf8')) as {checksums:string[]};assert.equal(frozen.checksums.length,8);
  assert.deepEqual((await db.query(`SELECT checksum FROM ${table(schema,'_repaid_migrations')} WHERE version<=8 ORDER BY version`)).rows.map(row=>String(row.checksum)),frozen.checksums,'Previously verified migration1–8 identities must remain unchanged');
  const columns=(await db.query(`SELECT data_type FROM information_schema.columns WHERE table_schema=$1 AND table_name='accounting_lines' AND column_name='debit'`,[schema])).rows;assert.equal(columns[0].data_type,'bigint');
@@ -100,7 +100,7 @@ it('upgrades populated schema without changing preserved identities or Persian e
  await assert.rejects(db.query(`UPDATE ${table(schema,'inventory_stock')} SET qty=qty-0.1`),code('55000'));
  const inserted=await db.query(`INSERT INTO ${table(schema,'customers')}(code,first_name,branch_id,created_by) VALUES('NEXT','جدید',9,9001) RETURNING id`);assert.equal(inserted.rows[0].id,'7002');
  assert.equal((await db.query(`SELECT COUNT(*)::int count FROM ${table(schema,'customer_branch_access')} WHERE branch_id=9`)).rows[0].count,2);
- await assert.rejects(verifyPostgresMigrations(db,schema),/Current PostgreSQL schema migrations/);
+ await assert.rejects(verifyPostgresMigrations(db,schema),error=>error instanceof PostgresMigrationRequired&&error.installedVersion===2);
  // Enabling the new carrying engine must not invent missing movement evidence
  // for populated legacy stock. Preserve v2 and require a reviewed migration.
  await assert.rejects(applyPostgresMigrations(db,schema),/Legacy stock positions require/);
