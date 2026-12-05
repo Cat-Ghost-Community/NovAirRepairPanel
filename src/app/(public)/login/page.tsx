@@ -5,9 +5,9 @@ import { authenticate } from "@/lib/login";
 import { HttpError } from "@/lib/api";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import {postgresIntegration} from '@/lib/db/pg-integration-config';
 import {readyApplicationPostgres} from '@/lib/db/pg-application';
-import {getPostgresSessionByToken} from '@/lib/db/pg-app-auth';
+import {loadPostgresIdentity} from '@/lib/db/pg-app-auth';
+import {preferredPanelRoute} from '@/lib/page-permissions';
 
 export const dynamic = "force-dynamic";
 
@@ -24,16 +24,18 @@ async function login(formData: FormData) {
     redirect(`/login?error=${error.status === 429 ? "rate" : error.status===428?"mfa":"1"}&email=${encodeURIComponent(email)}`);
   }
   cookieStore.set(sessionCookie(token));
-  redirect(('/customers'));
+  const {database,schema}=await readyApplicationPostgres();
+  const current=await loadPostgresIdentity(database,schema,token);
+  redirect(current?preferredPanelRoute(current.permissions,'/customers')??'/':'/');
 }
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; email?: string }> }) {
   const params = await searchParams;
   // توکن کهنه/نامعتبر این‌جا به فرم ورود می‌رسد (بدون حلقه)؛ نشست معتبر مستقیم به خانه می‌رود
   const token=(await cookies()).get('repaid_session')?.value;
-  const pg=postgresIntegration(),application=(await readyApplicationPostgres());
-  const current=(await getPostgresSessionByToken(application.database,application.schema,token));
-  if (current) redirect(('/customers'));
+  const application=await readyApplicationPostgres();
+  const current=await loadPostgresIdentity(application.database,application.schema,token);
+  if(current)redirect(preferredPanelRoute(current.permissions,'/customers')??'/');
   return (
     <div className="flex min-h-dvh items-center justify-center bg-zinc-100 dark:bg-zinc-950 p-4">
       <div className="w-full max-w-sm">

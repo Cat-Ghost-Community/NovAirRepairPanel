@@ -71,6 +71,7 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(path==='/api/inventory/tools')return method==='POST';
  if(path==='/api/settings')return method==='POST';
  if(path==='/api/settings/flags')return ['GET','HEAD','POST'].includes(method);
+ if(path==='/api/settings/panel-access')return ['GET','HEAD','POST'].includes(method);
  if(['/invoices','/invoices/new'].includes(path)||/^\/invoices\/[1-9][0-9]*$/.test(path))return ['GET','HEAD'].includes(method);
  if(/^\/api\/sales\/[1-9][0-9]*$/.test(path)||/^\/api\/repairs\/[1-9][0-9]*\/invoice-preview$/.test(path))return ['GET','HEAD'].includes(method);
  if(/^\/api\/invoices\/[1-9][0-9]*\/edit$/.test(path))return method==='POST';

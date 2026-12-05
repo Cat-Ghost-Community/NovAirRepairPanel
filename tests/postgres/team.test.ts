@@ -8,6 +8,8 @@ import {PostgresTeam} from '../../src/lib/db/pg-team';
 import {operationHash} from '../../src/lib/operation-identity';
 import {hasPerm} from '../../src/lib/perms-shared';
 import {authorizePostgresScope} from '../../src/lib/db/postgres-auth';
+import {PostgresPanelAccess} from '../../src/lib/db/pg-panel-access';
+import {hasPageAccess,hasSidebarAccess} from '../../src/lib/page-permissions';
 
 const url=process.env.REPAID_PG_TEST_URL??'',name=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(name)||new URL(url).pathname!=='/'+name)throw Error('Disposable native team database required');
@@ -24,6 +26,39 @@ before(async()=>{
  await db.query(`INSERT INTO ${q('repair_statuses')}(id,name,category,is_open) VALUES(1,'New','open',1)`);
  await db.query(`INSERT INTO ${q('repair_tickets')}(id,number,branch_id,customer_id,device_id,status_id,technician_id,created_by) VALUES(1,'TEAM-FIXTURE',1,1,1,1,7,1)`);
  await applyPostgresMigrations(db,schema);for(let id=1;id<=6;id++)await db.query(`INSERT INTO ${q('sessions')}(token,user_id,expires_at) VALUES($1,$2,$3)`,[postgresSessionDigest(tokens[id]),id,new Date(Date.now()+3600000).toISOString()]);
+});
+it('persists audited owner-only sidebar rules with personal exceptions and version checks',async()=>{
+ const repo=new PostgresPanelAccess(db,schema);
+ const role={scope:'role',subject:'technician',version:0,rules:{'/dashboard':'block','/suppliers':'allow','/repairs/assignment':'allow'}};
+ await assert.rejects(()=>repo.save(admin,role,'panel-admin-denied'),status(403));
+ await assert.rejects(()=>repo.read(admin,'role','technician',null),status(403));
+ await assert.rejects(()=>repo.save(owner,{...role,subject:'owner'},'panel-owner-exempt'),status(400));
+ await assert.rejects(()=>repo.save(owner,{...role,rules:{'/unknown':'allow'}},'panel-unknown-section'),status(400));
+ const saved=await repo.save(owner,role,'panel-role-save');
+ assert.deepEqual(await repo.save(owner,role,'panel-role-save'),saved);
+ await assert.rejects(()=>repo.save(owner,role,'panel-role-stale'),status(409));
+ const permissions=async(token:string)=>(await loadPostgresIdentity(db,schema,token))?.permissions??[];
+ const defaults=await permissions(technician);
+ assert.equal(hasPageAccess(defaults,'/dashboard'),false);
+ assert.equal(hasSidebarAccess(defaults,'/suppliers'),true);
+ assert.equal(hasPerm(defaults,'suppliers.edit'),false);
+ assert.equal(hasSidebarAccess(defaults,'/repairs/assignment'),false);
+ const personal={scope:'user',subject:'5',version:0,rules:{'/dashboard':'allow','/suppliers':'hide'}};
+ await repo.save(owner,personal,'panel-personal-save');
+ const individual=await permissions(technician);
+ assert.equal(hasSidebarAccess(individual,'/dashboard'),true);
+ assert.equal(hasSidebarAccess(individual,'/suppliers'),false);
+ assert.equal(hasPageAccess(individual,'/suppliers'),true);
+ assert.equal(hasPageAccess(individual,'/dashboard'),true);
+ assert.equal(hasPageAccess(await permissions(foreign),'/dashboard'),false);
+ assert.equal(hasPageAccess(await permissions(owner),'/dashboard'),true);
+ assert.equal((await repo.read(owner,'role','technician',null) as {version:number}).version,1);
+ const search=await repo.read(owner,'search',null,'team5@fixture.invalid') as {users:{id:number}[]};
+ assert.deepEqual(search.users.map(user=>user.id),[5]);
+ assert.equal((await db.query(`SELECT count(*) n FROM ${q('audit_logs')} WHERE entity='panel_access'`)).rows[0].n,'2');
+ await repo.save(owner,{...role,version:1,rules:{}},'panel-role-reset');
+ await repo.save(owner,{...personal,version:1,rules:{}},'panel-personal-reset');
+ assert.equal(hasSidebarAccess(await permissions(technician),'/dashboard'),true);
 });
 it('requires reassignment before disabling or moving a single-role technician',async()=>{
  await assert.rejects(()=>team.patch(owner,7,{is_active:false},'team-disable-assigned'),status(409));

@@ -6,6 +6,7 @@ import {PostgresCustomersRepository,DuplicatePostgresCustomer,requestedPostgresB
 import {loadPostgresIdentity} from './pg-app-auth';
 import {postgresCookieBranch} from './pg-branch';
 import {readRequestJson} from '../request-json';
+import {requirePanelApiAccess} from './pg-financial-http';
 
 const availabilityCodes=new Set(['40001','40P01','55P03','57014','57P01','57P02','57P03','53300','08000','08001','08003','08006','08007','ECONNREFUSED','ECONNRESET','ETIMEDOUT','EPIPE','EHOSTUNREACH','ENETUNREACH','EAI_AGAIN','POOL_TIMEOUT']);
 export function postgresFailure(error:unknown){
@@ -26,6 +27,7 @@ export async function postgresCustomersHttp(req:NextRequest,id?:number){
   if(!isSameOriginMutation(req))throw new HttpError(403,'درخواست از منبع غیرمجاز رد شد.');
   const {database,schema}=await readyApplicationPostgres(),repository=new PostgresCustomersRepository(database,schema),token=req.cookies.get('repaid_session')?.value;
   const identity=await loadPostgresIdentity(database,schema,token);if(!identity)throw new HttpError(401,'نشست معتبر نیست.');
+  requirePanelApiAccess(req,identity.permissions);
   const cookie=req.cookies.get('repaid_branch')?.value;
   const explicit=req.nextUrl.searchParams.get('branch_id'),branch=explicit!=null?requestedPostgresBranch(explicit):await postgresCookieBranch(database,schema,identity.session,cookie);
   if(req.method==='GET'||req.method==='HEAD'){

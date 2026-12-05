@@ -9,12 +9,14 @@ import {readyApplicationPostgres} from './pg-application';
 import {postgresFailure} from './pg-http';
 import {PostgresChat,chatId} from './pg-chat';
 import {requirePostgresIdentity} from './pg-app-auth';
+import {requirePanelApiAccess} from './pg-financial-http';
 type Endpoint='conversations'|'conversation'|'messages'|'message'|'summary'|'events'|'search'|'users'|'upload'|'attachment';
 function page(value:string|null,fallback=1){if(value==null||value==='')return fallback;const parsed=Number(value);if(!Number.isSafeInteger(parsed)||parsed<0||parsed>1000000000)throw new HttpError(400,'پارامتر عددی معتبر نیست.');return parsed;}
 async function boundedForm(req:NextRequest){if(!req.body)throw new HttpError(400,'فایلی ارسال نشده است.');const reader=req.body.getReader(),chunks:Uint8Array[]=[];let bytes=0;try{while(true){const result=await reader.read();if(result.done)break;bytes+=result.value.byteLength;if(bytes>52*1024*1024){await reader.cancel();throw new HttpError(413,'حجم درخواست بیش از حد مجاز است.');}chunks.push(result.value);}return new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers.get('content-type')??''}}).formData();}finally{reader.releaseLock();}}
 export async function postgresChatHttp(req:NextRequest,endpoint:Endpoint,id?:number){try{
  if(!isSameOriginMutation(req))throw new HttpError(403,'منبع درخواست مجاز نیست.');const {database,schema}=await readyApplicationPostgres(),token=req.cookies.get('repaid_session')?.value,chat=new PostgresChat(database,schema),query=req.nextUrl.searchParams,key=req.headers.get('idempotency-key'),number=(name:string)=>query.has(name)?chatId(Number(query.get(name))):undefined,reply=(value:unknown)=>Response.json(value,{headers:{'Cache-Control':'no-store'}});
- await requirePostgresIdentity(database,schema,token,'chat.view');
+ const identity=await requirePostgresIdentity(database,schema,token,'chat.view');
+ requirePanelApiAccess(req,identity.permissions);
  if(req.method==='GET'||req.method==='HEAD'){
   if(endpoint==='conversations')return reply(await chat.list(token,{filter:query.get('filter')??'all',q:query.get('q')??'',page:page(query.get('page')),limit:query.has('limit')?page(query.get('limit')):200}));
   if(endpoint==='conversation')return reply(await chat.details(token,chatId(id)));

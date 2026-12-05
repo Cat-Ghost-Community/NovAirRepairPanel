@@ -11,11 +11,12 @@ import { Avatar, ThemeToggle, ThemeInitEffect } from "@/components/ui";
 import { Icon } from "@/components/icon";
 import { BranchSelect } from "@/components/select";
 import { hasPerm } from "@/lib/perms-shared";
-import {hasPageAccess} from '@/lib/page-permissions';
+import {PANEL_NAV as NAV,type NavItem} from '@/lib/panel-nav';
+import {hasPageAccess,hasSidebarAccess} from '@/lib/page-permissions';
 import { ChangePasswordModal } from "@/app/(panel)/team/change-password";
 import * as Dialog from "@radix-ui/react-dialog";
 
-import {accountRoles, hasAccountRole} from '@/lib/auth-roles';
+import {accountRoles} from '@/lib/auth-roles';
 
 export type SessionUser = { id: number; name: string; email: string; role: string; roles?: readonly string[]; branch_id: number | null; avatar_color: string };
 
@@ -25,83 +26,9 @@ const ROLE_FA: Record<string, string> = {
   technician: "تعمیرکار", inventory: "انباردار", accountant: "حسابدار", sales: "فروشنده",
 };
 
-type NavItem = { href: string; label: string; icon: string; perm?: string; roles?: string[] };
-type NavGroup = { section: string; items: NavItem[] };
 type NotificationSummary = {unread:number;chatUnread:number;read:number;sections:{area:string;unread:number}[]};
 
 /** منو با مجوز هر آیتم — آیتم بدون دسترسی هرگز رندر نمی‌شود */
-const NAV: NavGroup[] = [
-  {
-    section: "مرور کلی",
-    items: [{href:'/dashboard',label:'نمای مدیریتی',icon:'board',perm:'dashboard.view'},{href:'/workspace',label:'کارتابل شخصی',icon:'dashboard',perm:'dashboard.view'}],
-  },
-  {
-    section: "عملیات",
-    items: [
-      { href: "/repairs", label: "پذیرش‌ها", icon: "wrench", perm: "repairs.view" },
-      { href: "/repairs/completed", label: "سفارش‌های تکمیل‌شده", icon: "check", perm: "repairs.view" },
-      { href: "/repairs/board", label: "تابلوی وضعیت", icon: "board", perm: "repairs.view" },
-      { href: "/repairs/assignment", label: "داشبورد عمومی تعمیرات", icon: "clipboard", perm: "repairs.assign" },
-      { href: "/repairs/branch-referrals", label: "ارجاع بین شعب", icon: "building" },
-      { href: "/repairs/queue", label: "کارتابل من", icon: "timer", perm: "workbench.view" },
-      { href: "/chat", label: "گفتگوی داخلی", icon: "chat", perm: "chat.view" },
-      { href: "/estimates", label: "برآوردها", icon: "clipboard", perm: "estimates.view" },
-      { href: "/complaints", label: "شکایت‌ها", icon: "clipboard", perm: "complaints.view" },
-      { href: "/tariffs", label: "تعرفه تعمیرات", icon: "calculator", perm: "repairs.view" },
-    ],
-  },
-  {
-    section: "اشخاص",
-    items: [
-      { href: "/customers", label: "مشتریان", icon: "user", perm: "customers.view" },
-      { href: "/devices", label: "دستگاه‌ها", icon: "phone", perm: "devices.view" },
-    ],
-  },
-  {
-    section: "انبار و فروش",
-    items: [
-      { href: "/parts", label: "قطعات و موجودی", icon: "package", perm: "inventory.view" },
-      { href: "/labels", label: "چاپ برچسب و بارکد", icon: "tags", perm: "inventory.view" },
-      { href: "/inventory-tools", label: "ابزارهای انبار", icon: "sliders", perm: "inventory.edit" },
-      { href: "/suppliers", label: "تأمین‌کنندگان", icon: "factory", perm: "suppliers.view" },
-      { href: "/purchase-orders", label: "سفارش‌های خرید", icon: "truck", perm: "purchasing.view" },
-    ],
-  },
-  {
-    section: "امور مالی",
-    items: [
-      { href: "/finance", label: "مرکز مالی", icon: "trending-up", perm: "finance.view" },
-      { href: "/finance/accounting", label: "دفتر حسابداری", icon: "list", perm: "finance.view" },
-      { href: "/invoices", label: "فاکتورها", icon: "receipt", perm: "invoices.view" },
-      { href: '/returns',label:'مرجوعی و اعتبارنامه',icon:'receipt',perm:'invoices.view' },
-      { href: "/payments", label: "دریافت و پرداخت", icon: "banknote", perm: "payments.view" },
-      { href: "/expenses", label: "هزینه‌ها", icon: "banknote-down", perm: "expenses.view" },
-      { href: "/checks", label: "چک‌ها", icon: "bank", perm: "finance.view" },
-      { href: "/installments", label: "اقساط", icon: "calendar", perm: "finance.view" },
-      { href: "/bank", label: "حساب‌های بانکی", icon: "landmark", perm: "finance.view" },
-      { href: "/sales", label: "سوابق فروش صندوق", icon: "cart", perm: "sales.view" },
-    ],
-  },
-  {
-    section: "سایر",
-    items: [
-      { href: "/warranty", label: "گارانتی", icon: "shield", perm: "warranty.view" },
-      { href: "/communication", label: "ارتباطات", icon: "chat", perm: "communication.view" },
-      { href: "/outbox", label: "صف ارسال پیام", icon: "send", perm: "communication.send" },
-      { href: "/report-builder", label: "گزارش‌ساز", icon: "calculator", perm: "reports.view" },
-      { href: "/daily-report", label: "گزارش پایان روز", icon: "notebook-pen", perm: "dashboard.view" },
-      { href: "/staff-reports", label: "گزارش‌های کارکنان", icon: "clipboard", perm: "daily_reports.review" },
-      { href: "/calendar", label: "تقویم سررسید", icon: "calendar-days", perm: "finance.view" },
-      { href: "/reports", label: "گزارش‌ها", icon: "bar-chart", perm: "reports.view" },
-      { href: "/reports/iran", label: "گزارش‌های مالی", icon: "trending-up", perm: "reports.view" },
-      { href: "/team", label: "کارکنان", icon: "users", perm: "team.view" },
-      { href: "/payroll", label: "حقوق و دستمزد", icon: "hand-coins", perm: "team.view" },
-      { href: "/settings", label: "تنظیمات", icon: "settings", perm: "settings.view" },
-      { href: "/audit", label: "گزارش رخدادها", icon: "clock", perm: "audit.view" },
-    ],
-  },
-];
-
 const MOBILE_NAV: NavItem[] = [
   { href: "/", label: "خانه", icon: "home" },
   { href: "/repairs", label: "پذیرش", icon: "wrench", perm: "repairs.view" },
@@ -178,14 +105,14 @@ export function Shell({
   // منوی دسترسی‌محور: آیتم‌های بدون مجوز حذف می‌شوند و گروه خالی نمایش داده نمی‌شود
   const navGroups = useMemo(() => {
     const q = navQuery.trim();
-    const roleOk = (i: NavItem) => !i.roles || hasAccountRole(user, ...i.roles);
+
     return NAV.map((g) => ({
       ...g,
-      items: g.items.filter((i) => roleOk(i) && hasPageAccess(perms, i.href) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
+      items: g.items.filter((i) => hasSidebarAccess(perms, i.href) && (!i.perm || hasPerm(perms, i.perm)) && (!q || i.label.includes(q))),
     })).filter((g) => g.items.length > 0);
   }, [perms, navQuery, user]);
 
-  const mobileNav = MOBILE_NAV.filter((i) => hasPageAccess(perms,i.href) && (!i.roles || hasAccountRole(user, ...i.roles)) && (!i.perm || hasPerm(perms, i.perm)));
+  const mobileNav = MOBILE_NAV.filter((i) => hasSidebarAccess(perms,i.href) && (!i.perm || hasPerm(perms, i.perm)));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -198,7 +125,7 @@ export function Shell({
         setNotifOpen(false);
         setUserMenu(false);
       }
-      if (e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey && !e.altKey && hasPerm(perms, "repairs.create")) {
+      if (e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey && !e.altKey && hasPageAccess(perms, "/repairs/new")) {
         const el = document.activeElement;
         if (el && ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return;
         e.preventDefault();
@@ -422,7 +349,7 @@ export function Shell({
           {!online && <span className="badge-red">آفلاین — تغییرات ممکن است ذخیره نشوند</span>}
 
           <div className="mr-auto flex items-center gap-1.5">
-            {hasPerm(perms, "repairs.create") && (
+            {hasPageAccess(perms, "/repairs/new") && (
               <Link href="/repairs/new" className="btn-primary btn-sm hidden sm:inline-flex">+ پذیرش جدید</Link>
             )}
 
@@ -477,10 +404,10 @@ export function Shell({
                       {myBranchName && <span className="badge-gray">{myBranchName}</span>}
                     </div>
                   </div>
-                  {hasPerm(perms, "settings.view") && (
+                  {hasSidebarAccess(perms, "/settings") && (
                     <Link href="/settings" className="menu-item"><Icon name="settings" size={15} /> تنظیمات</Link>
                   )}
-                  {hasPerm(perms, "team.view") && (
+                  {hasSidebarAccess(perms, "/team") && (
                     <Link href="/team" className="menu-item"><Icon name="users" size={15} /> کارکنان و دسترسی‌ها</Link>
                   )}
                   <ChangePasswordModal onDone={() => setUserMenu(false)} />

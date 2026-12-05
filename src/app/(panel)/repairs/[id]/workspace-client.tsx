@@ -47,7 +47,7 @@ type Props = {
   financialReview?:{notes:string[];basis:string};
 };
 
-const TABS = ["چک‌این", "کنترل کیفیت", "ثبت زمان", "قطعات و اجرت", "یادداشت‌ها", "فایل‌ها", "مالی", "ارسال پستی", "گاه‌شمار"] as const;
+const TABS = ["چک‌این", "کنترل کیفیت", "ثبت زمان", "قطعات و اجرت", "یادداشت‌ها", "فایل‌ها", "مالی", "ارسال پستی", "پیگیری عملکرد"] as const;
 
 const SECURITY_TYPE_FA: Record<string, string> = {
   password: "رمز عبور", pattern: "الگوی قفل", pin: "رمز عددی (PIN)", none: "بدون قفل",
@@ -367,7 +367,7 @@ export function RepairWorkspaceClient(p: Props) {
 
       {tab === "ارسال پستی" && <PostalSection ticket={ticket} busy={busy} call={call} canEdit={p.flags.canTechnical??p.flags.canEdit} />}
 
-      {tab === "گاه‌شمار" && (
+      {tab === "پیگیری عملکرد" && (
         <div className="space-y-4">
           {/* گزارش کار تعمیرکار — پنل مستقل، با فیلتر و خروجی */}
           <WorkLogPanel rows={p.workLog} ticketNumber={ticket.number} />

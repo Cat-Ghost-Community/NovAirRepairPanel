@@ -25,7 +25,7 @@ export async function nextPostgresNumber(db:PostgresDatabase,schema:string,key:s
  const settings=key==='ticket'||key==='invoice'||key.startsWith('invoice:')?Object.fromEntries((await db.query(`SELECT key,value FROM ${postgresRelation(schema,'settings')} WHERE key IN ('ticket_prefix','ticket_suffix','invoice_prefix','invoice_suffix')`)).rows.map(row=>[String(row.key),String(row.value)])):{};
  return documentNumber(key,prefix,safePostgresInteger(counter.value),4,settings);
 }
-export async function postgresFinancialAudit(db:PostgresDatabase,schema:string,scope:PgFinancialActor,action:string,entity:string,id:number,after:unknown){await db.query(`INSERT INTO ${postgresRelation(schema,'audit_logs')}(user_id,action,entity,entity_id,"after",branch_id) VALUES($1,$2,$3,$4,$5,$6)`,[scope.session.user.id,action,entity,id,JSON.stringify(after),scope.branchId]);}
+export async function postgresFinancialAudit(db:PostgresDatabase,schema:string,scope:PgFinancialActor,action:string,entity:string,id:number|null,after:unknown){await db.query(`INSERT INTO ${postgresRelation(schema,'audit_logs')}(user_id,action,entity,entity_id,"after",branch_id) VALUES($1,$2,$3,$4,$5,$6)`,[scope.session.user.id,action,entity,id,JSON.stringify(after),scope.branchId]);}
 export function requirePostgresTransaction(db:PostgresDatabase){if(!db.isTransaction())throw Error('Financial helper requires its authoritative local transaction');}
 export async function lockPostgresCustomerFunds(db:PostgresDatabase,schema:string,customer:number){requirePostgresTransaction(db);pgId(customer);await db.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[schema,'customer-funds:'+customer]);}
 /** Unlocked ownership hints never authorize a mutation. Funds precede every

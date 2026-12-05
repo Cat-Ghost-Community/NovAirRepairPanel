@@ -6,6 +6,8 @@ import {hasPerm} from '../perms-shared';
 import {HttpError} from '../http-error';
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {postgresSessionExpiry} from './pg-session-expiry';
+import {panelRoleKey,panelUserKey,readSectionPolicy,resolveSectionRules} from '../panel-access-policy';
+import {sectionMarker,sectionViewGrants} from '../page-permissions';
 export type Scope={session:Session;branchId:number|null};
 export function postgresRelation(schema:string,name:string){if(!/^(?:repaid|repaid_(?:snapshot|integration)_[a-f0-9]{24})$/.test(schema)||!/^[_a-z][_a-z0-9]{0,62}$/.test(name))throw new Error('Identified PostgreSQL application or rehearsal schema and valid relation required');return '"'+schema+'"."'+name+'"';}
 export function postgresRowRoles(role:string,additional:unknown):string[]{
@@ -20,6 +22,18 @@ export async function postgresEffectivePermissions(db:PostgresDatabase,schema:st
  if(supervisor.rowCount){permissions.add('repairs.assign');permissions.add('repairs.view');}
  const overrides=await db.query<{perm:string;effect:string}>(`SELECT perm,effect FROM ${table('user_permissions')} WHERE user_id=$1`,[userId]);
  for(const row of overrides.rows){if(row.effect==='deny')permissions.add('!'+row.perm);else if(row.effect==='allow')permissions.add(row.perm);}
+ if(role!=='owner'){
+  const keys=memberships.map(panelRoleKey),personalKey=panelUserKey(userId);
+  const rows=(await db.query(`SELECT key,value FROM ${table('settings')} WHERE key=ANY($1::text[])`,[[...keys,personalKey]])).rows;
+  if(rows.length){
+   const rules=new Map(rows.map(row=>[String(row.key),readSectionPolicy(row.value).rules]));
+   const effective=resolveSectionRules(keys.map(key=>rules.get(key)??{}),rules.get(personalKey)??{});
+   for(const {section,decision,grantView} of effective){
+    permissions.add(sectionMarker(section,decision));
+    if(grantView)for(const perm of sectionViewGrants(section))permissions.add(perm);
+   }
+  }
+ }
  return [...permissions];
 }
 /** Resolve CURRENT employment and personal denies from the target DB, never caller-supplied role/branch claims. */

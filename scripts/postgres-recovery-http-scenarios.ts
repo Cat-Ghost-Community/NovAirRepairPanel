@@ -55,10 +55,10 @@ export async function postgresRecoveryBrowserAcceptance(c:{page:Page;origin:stri
  const fieldBox=await gateway.boundingBox(),sectionBox=await sms.boundingBox();
  assert.ok(fieldBox&&sectionBox&&fieldBox.x-sectionBox.x>=16&&sectionBox.x+sectionBox.width-fieldBox.x-fieldBox.width>=16,'SMS form touches its card edges');
  check('mobile settings summary links open accessible sections, long branch and print text wrap, and print alignment updates live');
- for(const title of ['نمایه کسب‌وکار و مالیات','چاپ و ظاهر اسناد','شعبه‌ها','مسیر پذیرش و ارجاع','وضعیت‌های گردش کار تعمیر','سوالات سفارشی پذیرش','انواع دستگاه','فهرست خدمات','دسترسی‌های ریز','گفتگوی داخلی','لیست سیاه دستگاه‌ها','پشتیبان‌گیری']){
+ for(const title of ['نمایه کسب‌وکار و مالیات','چاپ و ظاهر اسناد','شعبه‌ها','مسیر پذیرش و ارجاع','وضعیت‌های گردش کار تعمیر','سوالات سفارشی پذیرش','انواع دستگاه','فهرست خدمات','دسترسی‌های ریز','دسترسی بخش‌های پنل','گفتگوی داخلی','لیست سیاه دستگاه‌ها','پشتیبان‌گیری']){
   await page.getByRole('tab',{name:title,exact:true}).click();
   const section=page.getByRole('tabpanel').locator('section').first();
-  await section.getByRole('heading',{name:title,exact:true}).waitFor();
+  await section.locator(':scope > header').getByRole('heading',{name:title,exact:true}).waitFor();
   assert.equal(await section.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true,`Settings card overflow at 320 px: ${title}`);
   if(title==='فهرست خدمات'){
    await section.getByRole('button',{name:'+ خدمت جدید',exact:true}).click();

@@ -78,6 +78,16 @@ export async function postgresProductionHttpAcceptance(options:{app:string;work:
   const stored=(await migration.query('SELECT role,additional_roles,role_revision FROM repaid.users WHERE id=$1',[accountId])).rows[0];
   assert.deepEqual(stored,{role:'accountant',additional_roles:['technician'],role_revision:'1'});
   options.check('production HTTPS account creation and role update pass PostgreSQL checks under the restricted web role');
+  const policyRoute='/api/settings/panel-access';
+  const policy=await request(policyRoute,'POST',{scope:'role',subject:'technician',version:0,rules:{'/customers':'block'}},session,'production-panel-role');
+  assert.equal(policy.status,200,policy.text);
+  const staffLogin=await request('/api/auth/login','POST',{email:'production.roles@fixture.invalid',password});
+  assert.equal(staffLogin.status,200,staffLogin.text);
+  const staff=staffLogin.headers['set-cookie']?.[0]?.split(';')[0];
+  assert.ok(staff);
+  assert.equal((await request('/api/customers','GET',undefined,staff)).status,403);
+  assert.equal((await request('/dashboard','GET',undefined,staff)).status,200);
+  options.check('the production web role persists owner rules and enforces them for a multi-role employee over HTTPS');
   if(options.browser){const {chromium}=await import('playwright-core'),chrome=process.env.CHROME_PATH??['C:/Program Files/Google/Chrome/Application/chrome.exe','D:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/google-chrome','/usr/bin/chromium'].find(file=>fs.existsSync(file));if(!chrome)throw Error('Existing Chromium required');const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--no-sandbox']});try{const context=await browser.newContext({ignoreHTTPSErrors:true}),page=await context.newPage(),errors:string[]=[];page.on('pageerror',error=>errors.push(error.name));await page.goto(plan.origin+'/login');await page.locator('input[name=email]').fill('production@fixture.invalid');await page.locator('input[name=password]').fill(password);await page.locator('button[type=submit]').click();await page.waitForURL('**/customers');await page.goto(plan.origin+'/workspace');await page.setViewportSize({width:1440,height:900});await page.locator('aside a[href="/settings"]').first().click();await page.waitForURL('**/settings');await page.getByRole('heading',{name:'تنظیمات',exact:true}).waitFor({state:'visible'});options.check('production sidebar opens full Settings without migration redirects');await page.goto(plan.origin+'/workspace');for(const width of [320,375,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);}assert.equal(errors.length,0);await page.screenshot({path:path.join(privateRoot,'production-workspace.png'),fullPage:true});await context.close();options.check('actual production HTTPS browser login and workspace at four viewport sizes');}finally{await browser.close();}}
  }finally{
   if(gateway){gateway.closeAllConnections();await new Promise<void>((resolve,reject)=>gateway!.close(error=>error?reject(error):resolve()));}

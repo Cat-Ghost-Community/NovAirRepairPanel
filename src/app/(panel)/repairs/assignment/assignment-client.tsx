@@ -171,7 +171,7 @@ export function AssignmentClient({native=false}:{native?:boolean}={}) {
       <div className="card min-w-0 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="page-title">کارتابل ارجاع</h1>
+            <h1 className="page-title">کارتابل مدیر ارجاع</h1>
             <p className="mt-1 text-sm leading-6 text-zinc-500">پذیرش‌ها را اولویت‌بندی کنید؛ انتخاب تکی یا گروهی، ارجاع کنترل‌شده و پیگیری مسئول هر دستگاه.</p>
           </div>
           <div className="flex items-center gap-2">

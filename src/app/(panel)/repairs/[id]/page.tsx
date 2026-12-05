@@ -221,7 +221,7 @@ export default async function RepairDetailPage({ params,searchParams }: { params
         nativeTimeSnapshot={timeSnapshot}
         financialReview={({notes:financialNotes,basis:costBasis})}
       />
-      {pagination&&pagination.totalPages>1&&<div className="card overflow-hidden mt-4"><p className="px-4 pt-3 text-xs text-zinc-500">هر صفحه، بخش متناظر سوابق، یادداشت‌ها، اقلام، فایل‌ها و گاه‌شمار را نمایش می‌دهد.</p><Pagination base={`/repairs/${ticketId}`} sp={sp} page={pagination.page} perPage={pagination.perPage} total={pagination.total} totalPages={pagination.totalPages} unit="ردیف در هر بخش" /></div>}
+      {pagination&&pagination.totalPages>1&&<div className="card overflow-hidden mt-4"><p className="px-4 pt-3 text-xs text-zinc-500">هر صفحه، بخش متناظر سوابق، یادداشت‌ها، اقلام، فایل‌ها و پیگیری عملکرد را نمایش می‌دهد.</p><Pagination base={`/repairs/${ticketId}`} sp={sp} page={pagination.page} perPage={pagination.perPage} total={pagination.total} totalPages={pagination.totalPages} unit="ردیف در هر بخش" /></div>}
     </div>
   );
 }

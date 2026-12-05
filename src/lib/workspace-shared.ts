@@ -2,7 +2,7 @@ import type {ManagedStage} from './managed-repair-shared';
 
 export const WORKSPACE_SECTIONS={repairs:'پرونده‌ها و ارجاع‌های من',tasks:'کارهای شخصی',notifications:'اعلان‌های من',finance:'پیگیری مالی',inventory:'انبار و خرید'} as const;
 export const WORKSPACE_LINKS=[
- {id:'general',href:'/repairs/assignment',label:'داشبورد عمومی تعمیرات',perm:'repairs.assign'},
+ {id:'general',href:'/repairs/assignment',label:'کارتابل مدیر ارجاع',perm:'repairs.assign'},
  {id:'intake',href:'/repairs/new',label:'پذیرش دستگاه',perm:'repairs.create'},
  {id:'queue',href:'/repairs/queue',label:'کارهای فنی من',perm:'workbench.view'},
  {id:'repairs',href:'/repairs',label:'پرونده‌های تعمیر',perm:'repairs.view'},
@@ -11,7 +11,7 @@ export const WORKSPACE_LINKS=[
  {id:'payments',href:'/payments',label:'دریافت و پرداخت',perm:'payments.view'},
  {id:'parts',href:'/parts',label:'موجودی قطعات',perm:'inventory.view'},
  {id:'purchasing',href:'/purchase-orders',label:'سفارش خرید',perm:'purchasing.view'},
- {id:'reports',href:'/dashboard',label:'نمای مدیریتی',perm:'management.overview'},
+ {id:'reports',href:'/dashboard',label:'داشبورد',perm:'dashboard.view'},
  {id:'team',href:'/team',label:'کارکنان',perm:'team.view'},
 ] as const;
 export type WorkspacePreferences={sections:string[];pins:string[];density:'comfortable'|'compact';sort:'priority'|'oldest'|'recent'};

@@ -10,7 +10,7 @@ type RunningTimer={id:number;started_at:string;deadline?:string|null;idle_second
 
 /**
  * شمارندهٔ زندهٔ «در حال کار ۰۴:۱۲» برای زمان‌سنج‌های باز.
- * در گزارش کار تعمیرکار (تب گاه‌شمار) استفاده میشود.
+ * در گزارش کار تعمیرکار (تب پیگیری عملکرد) استفاده میشود.
  */
 export function LiveElapsed({ startedAt }: { startedAt: string }) {
   const [sec, setSec] = useState<number | null>(null);

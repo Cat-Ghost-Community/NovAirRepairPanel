@@ -4,7 +4,34 @@ import {NextRequest} from 'next/server';
 import {postgresIntegration,postgresIntegrationRoute} from '../src/lib/db/pg-integration-config';
 import {readRequestJson} from '../src/lib/request-json';
 import {ROLE_PERMISSIONS} from '../src/lib/auth-roles';
-import {hasPageAccess} from '../src/lib/page-permissions';
+import {hasPageAccess,hasSidebarAccess,panelApiSection,preferredPanelRoute,sectionMarker,sectionViewGrants} from '../src/lib/page-permissions';
+import {readSectionPolicy,resolveSectionRules} from '../src/lib/panel-access-policy';
+
+it('panel rules distinguish navigation, section access and ordinary capabilities',()=>{
+ const receptionist=ROLE_PERMISSIONS.reception;
+ const hidden=[...receptionist,sectionMarker('/customers','hide')];
+ assert.equal(hasSidebarAccess(hidden,'/customers'),false);
+ assert.equal(hasPageAccess(hidden,'/customers/4'),true);
+ assert.equal(preferredPanelRoute(hidden,'/customers'),'/dashboard');
+ const blocked=[...receptionist,sectionMarker('/repairs','block')];
+ assert.equal(hasPageAccess(blocked,'/repairs/4'),false);
+ assert.equal(hasPageAccess(blocked,'/repairs/new'),false);
+ assert.equal(hasPageAccess(blocked,'/repairs/board'),true);
+ assert.equal(panelApiSection('/api/repairs/assign'),'/repairs/assignment');
+ assert.equal(panelApiSection('/api/repairs/4/time'),'/repairs');
+ assert.deepEqual(sectionViewGrants('/repairs/branch-referrals'),[]);
+ assert.deepEqual(sectionViewGrants('/suppliers'),['suppliers.view']);
+ assert.deepEqual(readSectionPolicy('{"version":3,"rules":{"/retired":"block","/customers":"hide"}}'),{version:3,rules:{'/customers':'hide'}});
+ const competing=[{'/customers':'allow','/devices':'hide'},{'/customers':'block','/devices':'allow'}] as const;
+ assert.deepEqual(resolveSectionRules([...competing],{}),[
+  {section:'/customers',decision:'block',grantView:false},
+  {section:'/devices',decision:'allow',grantView:true},
+ ]);
+ assert.deepEqual(resolveSectionRules([...competing],{'/customers':'hide','/devices':'hide'}),[
+  {section:'/customers',decision:'hide',grantView:false},
+  {section:'/devices',decision:'hide',grantView:true},
+ ]);
+});
 it('matches page permissions to the finance, staff review and intake boundaries',()=>{
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.accountant,'/calendar'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/calendar'),false);
@@ -15,12 +42,12 @@ it('matches page permissions to the finance, staff review and intake boundaries'
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.repair_manager,'/staff-reports'),false);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/repairs/new'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/repairs/new'),false);
- assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/dashboard'),false);
+ for(const perms of Object.values(ROLE_PERMISSIONS))assert.equal(hasPageAccess(perms,'/dashboard'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/workspace'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.technician,'/repairs/queue'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.reception,'/repairs/queue'),false);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.repair_manager,'/dashboard'),true);
- assert.equal(hasPageAccess([...ROLE_PERMISSIONS.repair_manager,'!management.overview'],'/dashboard'),false);
+ assert.equal(hasPageAccess([...ROLE_PERMISSIONS.repair_manager,'!dashboard.view'],'/dashboard'),false);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.inventory,'/labels'),true);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.inventory,'/reports/iran'),false);
  assert.equal(hasPageAccess(ROLE_PERMISSIONS.accountant,'/reports/iran'),true);

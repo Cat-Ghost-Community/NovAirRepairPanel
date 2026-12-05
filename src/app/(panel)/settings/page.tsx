@@ -23,6 +23,7 @@ import { BranchManager } from "./branch-manager";
 import { AccountTotp } from "./account-totp";
 import { ServicesManager } from "./services-manager";
 import { ChatSettings } from "./chat-settings";
+import {PanelAccessEditor} from './panel-access-editor';
 
 import { cookies } from "next/headers";
 
@@ -41,6 +42,7 @@ const SECTIONS: ShellItem[] = [
   { id: "devices", title: "انواع دستگاه", icon: "package", group: "گردش کار تعمیر", keywords: "دستگاه، موبایل، لپ‌تاپ، فیلدهای اختصاصی، IMEI" },
   { id: "services", title: "فهرست خدمات", icon: "tags", group: "کاتالوگ", keywords: "خدمت، اجرت، قیمت، مدت، گارانتی" },
   { id: "access", title: "دسترسی‌های ریز", icon: "shield", group: "دسترسی و محدودیت‌ها", keywords: "دسترسی، مخفی‌کردن قیمت، تعمیرکار، بهای تمام‌شده" },
+  { id: "panel-access", title: "دسترسی بخش‌های پنل", icon: "shield", group: "دسترسی و محدودیت‌ها", keywords: "نقش کارمند مجوز استثنا نمایش نوار کناری منو" },
   { id: "chat", title: "گفتگوی داخلی", icon: "chat", group: "دسترسی و محدودیت‌ها", keywords: "چت، گفتگو، فایل، پیوست، ویرایش پیام، حجم فایل، پسوند" },
   { id: "blacklist", title: "لیست سیاه دستگاه‌ها", icon: "circle-x", group: "دسترسی و محدودیت‌ها", keywords: "لیست سیاه، بلک‌لیست، سریال، IMEI، سرقت" },
   { id: "backup", title: "پشتیبان‌گیری", icon: "database", group: "داده‌ها", keywords: "پشتیبان، بکاپ، دانلود، دیتابیس" },
@@ -52,6 +54,7 @@ export default async function SettingsPage() {
   const data=(await readPostgresSettingsPage(app.database,app.schema,cookieStore.get('repaid_session')?.value,cookieStore.get(BRANCH_COOKIE)?.value));
   const {session,values,printValues,statuses,statusCounts,deviceTypes,canEdit,canAccessFlags,branchCount,serviceCount,flagCount,branches,sms,chat}=data;
   const currencyFa = (values.currency_unit || "toman") === "rial" ? "ریال" : "تومان";
+  const canManagePanelAccess=session.user.role==='owner'&&canEdit;
 
   return (
     <div className="mx-auto max-w-6xl p-4 sm:p-6">
@@ -75,8 +78,11 @@ export default async function SettingsPage() {
       </div>
 
       <SettingsShell
-        items={SECTIONS}
+        items={SECTIONS.filter(item=>item.id!=='panel-access'||canManagePanelAccess)}
         panes={Object.fromEntries([
+          <SettingsSection key="panel-access" id="panel-access" index={14} icon="shield" title="دسترسی بخش‌های پنل" desc="نمایش منو و ورود به هر بخش را برای نقش‌ها و حساب‌های کارکنان تنظیم کنید.">
+            {canManagePanelAccess&&<PanelAccessEditor/>}
+          </SettingsSection>,
           <SettingsSection key="sms" id="sms" index={13} icon="chat" title="درگاه و ارسال خودکار پیامک" desc="اتصال sms.ir، کلید امن و ارسال خودکار صف پیامک.">
             <div className="px-4 py-4 sm:px-5">
               {['owner','admin'].includes(session.user.role)?<SmsSettings canEdit={canEdit} keyConfigured={sms.keyConfigured} values={sms.values}/>:<p className="text-sm text-zinc-500">تنظیم درگاه سراسری توسط مالک یا مدیر سیستم انجام می‌شود.</p>}

@@ -3,7 +3,7 @@ import {readyApplicationPostgres} from '@/lib/db/pg-application';
 import {postgresCookieBranch} from '@/lib/db/pg-branch';
 import {postgresDashboard} from '@/lib/db/pg-dashboard';
 import {hasPerm} from '@/lib/perms-shared';
-import {pagePermission} from '@/lib/page-permissions';
+import {hasPageAccess} from '@/lib/page-permissions';
 import { requirePageAccess } from "@/lib/page-access";
 import {TehranGreeting} from '@/components/tehran-greeting';
 
@@ -90,7 +90,7 @@ export default async function Dashboard() {
     { href: "/payments/new", label: "ثبت پرداخت", icon: "banknote", perm: "payments.create" },
     { href: "/expenses/new", label: "هزینه جدید", icon: "banknote-down", perm: "expenses.manage" },
     { href: "/purchase-orders/new", label: "سفارش خرید", icon: "truck", perm: "purchasing.manage" },
-  ].filter((a) => can(a.perm));
+  ].filter(a=>can(a.perm)&&hasPageAccess(data.permissions,a.href));
 
   // چیدمان ثابت و نقش‌محور — شخصی‌سازی داشبورد حذف شده است
   const layout = DASHBOARD_LAYOUT[role] ?? DASHBOARD_LAYOUT.default;
@@ -284,7 +284,7 @@ export default async function Dashboard() {
 
       {/* شاخص‌های نقش */}
       <div className="panel-field-grid items-stretch gap-3">
-        {kpis.filter(k=>!app||can(pagePermission(k.href.split("?")[0]))).map((k) => (
+        {kpis.filter(k=>hasPageAccess(data.permissions,k.href)).map((k) => (
           <KpiTile key={k.label} href={k.href} icon={k.icon} label={k.label} value={k.value} tone={k.tone} alert={k.alert} />
         ))}
       </div>

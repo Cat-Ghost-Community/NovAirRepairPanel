@@ -37,7 +37,9 @@ async function main(){
  const url=new URL(source);if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))throw Error('HTTP acceptance requires a loopback disposable service');
  const suffix=randomBytes(12).toString('hex'),name='repaid_phase01_'+suffix,schema='repaid_integration_'+suffix,admin=createPostgresDatabase({connectionString:source,allowLocalPlaintext:true,statementTimeoutMs:120000});
  const root=fs.realpathSync('.'),work=fs.mkdtempSync(path.join(os.tmpdir(),'repaid-pg-http-')),app=path.join(work,'application'),data=path.join(work,'unexpected-local-data');fs.chmodSync(work,0o700);fs.mkdirSync(app);fs.mkdirSync(data);console.log('Private isolated evidence: '+work);
- const log=fs.openSync(path.join(work,'application.log'),'a'),checks:string[]=[],password=randomBytes(24).toString('hex'),origin='http://127.0.0.1:3044';let child:ChildProcess|undefined,db:ReturnType<typeof createPostgresDatabase>|undefined,created=false;
+ const port=process.env.PG_HTTP_PORT??'3044';
+ assert(/^\d{4,5}$/.test(port)&&Number(port)<=65535,'Use a valid local acceptance port');
+ const log=fs.openSync(path.join(work,'application.log'),'a'),checks:string[]=[],password=randomBytes(24).toString('hex'),origin='http://127.0.0.1:'+port;let child:ChildProcess|undefined,db:ReturnType<typeof createPostgresDatabase>|undefined,created=false;
  const check=(label:string)=>{checks.push(label);console.log('PASS '+label);};
  try{
   await admin.query('CREATE DATABASE "'+name+'"');created=true;url.pathname='/'+name;db=createPostgresDatabase({connectionString:url.toString(),allowLocalPlaintext:true});await applyPostgresMigrations(db,schema,{targetVersion:1});const table=(n:string)=>postgresRelation(schema,n);
@@ -68,7 +70,7 @@ async function main(){
     const build=spawn(process.execPath,[path.join(app,'node_modules/next/dist/bin/next'),'build','--webpack'],{cwd:app,env:environment,windowsHide:true,stdio:['ignore',log,log]});const [code]=await once(build,'exit');assert.equal(code,0,'Isolated production build failed; inspect private application log');check('isolated production build');
    }
   }
-  const args=process.env.PG_HTTP_DEV==='1'?['dev','--webpack']:['start'];child=spawn(process.execPath,[path.join(app,'node_modules/next/dist/bin/next'),...args,'--hostname','127.0.0.1','--port','3044'],{cwd:app,env:{...environment,NODE_ENV:process.env.PG_HTTP_DEV==='1'?'development':'production'},windowsHide:true,stdio:['ignore',log,log]});
+  const args=process.env.PG_HTTP_DEV==='1'?['dev','--webpack']:['start'];child=spawn(process.execPath,[path.join(app,'node_modules/next/dist/bin/next'),...args,'--hostname','127.0.0.1','--port',port],{cwd:app,env:{...environment,NODE_ENV:process.env.PG_HTTP_DEV==='1'?'development':'production'},windowsHide:true,stdio:['ignore',log,log]});
   let healthy=false;for(let i=0;i<120;i++){if(child.exitCode!=null||child.signalCode!=null)throw Error('Isolated Next process exited');try{const response=await fetch(origin+'/api/health',{signal:AbortSignal.timeout(2000)});const body=await response.json();if(response.ok&&body.engine==='postgres'&&body.integration_only===true){healthy=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,500));}assert.ok(healthy,'PostgreSQL application never became healthy');check('actual PostgreSQL website health');
   const scenarioCoverage=process.env.PG_HTTP_ROUTE_AUDIT==='1'?trackPostgresHttpScenarios():undefined;
   const request=async(route:string,method='GET',body?:unknown,cookie?:string,key?:string)=>{
@@ -79,6 +81,24 @@ async function main(){
   const login=async(email:string)=>{const response=await request('/api/auth/login','POST',{email,password});assert.equal(response.status,200);const raw=response.headers.get('set-cookie')??'';assert.match(raw,/HttpOnly/i);assert.match(raw,/SameSite=lax/i);return raw.split(';')[0];};
   assert.equal((await request('/api/customers')).status,401);assert.equal((await request('/api/customers','GET',undefined,'repaid_session='+'a'.repeat(48))).status,401);check('unauthorized and forged sessions denied');
   const owner=await login('owner@pg.invalid'),one=await login('one@pg.invalid'),two=await login('two@pg.invalid'),reviewer=await login('reviewer@pg.invalid');
+  const technicianDashboard=await request('/dashboard','GET',undefined,await login('tech-one@pg.invalid'));
+  assert.equal(technicianDashboard.status,200);
+  assert.equal((await request('/dashboard','GET',undefined,one)).status,200);
+  const panelAccess='/api/settings/panel-access';
+  assert.equal((await request(panelAccess+'?scope=role&subject=reception','GET',undefined,reviewer)).status,403);
+  const saveAccess=async(scope:string,subject:string,version:number,rules:Record<string,string>)=>{
+   const response=await request(panelAccess,'POST',{scope,subject,version,rules},owner,'http-panel-'+scope+'-'+version);
+   assert.equal(response.status,200,await response.text());
+  };
+  await saveAccess('role','reception',0,{'/customers':'block','/dashboard':'hide'});
+  assert.equal((await request('/api/customers','GET',undefined,one)).status,403);
+  assert.equal((await request('/dashboard','GET',undefined,one)).status,200);
+  await saveAccess('user','2',0,{'/customers':'allow'});
+  assert.equal((await request('/api/customers','GET',undefined,one)).status,200);
+  assert.equal((await request('/api/customers','GET',undefined,two)).status,403);
+  await saveAccess('role','reception',1,{});
+  await saveAccess('user','2',1,{});
+  check('staff dashboards load and owner sidebar rules distinguish hidden links, blocked APIs and per-user access');
   const routeAudit=process.env.PG_HTTP_ROUTE_AUDIT==='1'?await auditPostgresHttpRoutes(origin,owner):undefined;
   if(routeAudit){
    fs.writeFileSync(path.join(work,'route-audit.json'),JSON.stringify(routeAudit,null,2));
@@ -153,6 +173,30 @@ async function main(){
     assert.equal(await passwordToggle.getAttribute('aria-pressed'),'true');assert.equal(await passwordInput.inputValue(),password);
     await passwordToggle.click();assert.equal(await passwordInput.getAttribute('type'),'password');
     await page.locator('button[type=submit]').click();await page.waitForURL('**/customers');assert.match(await page.locator('html').getAttribute('dir')??'',/rtl/);assert.equal(/\bnull\b/.test(await page.locator('tbody').innerText()),false);await page.screenshot({path:path.join(work,'customers-desktop.png'),fullPage:true});
+    await page.goto(origin+'/settings#panel-access');
+    await page.getByLabel('نقش',{exact:true}).selectOption('reception');
+    const policyChoice=page.getByRole('combobox',{name:'داشبورد',exact:true});
+    await policyChoice.selectOption('hide');
+    await page.getByRole('button',{name:'ذخیرهٔ دسترسی‌ها',exact:true}).click();
+    await page.getByText('دسترسی‌ها ذخیره شد.',{exact:true}).waitFor();
+    const staffContext=await browser.newContext({viewport:{width:1440,height:1000}});
+    try{
+     await staffContext.addCookies([{name:'repaid_session',value:one.slice('repaid_session='.length),url:origin}]);
+     const staffPage=await staffContext.newPage();
+     assert.equal((await staffPage.goto(origin+'/dashboard'))?.status(),200);
+     await staffPage.locator('aside a[href="/workspace"]').first().waitFor({state:'visible'});
+     assert.equal(await staffPage.locator('aside a[href="/dashboard"]').count(),0);
+    }finally{await staffContext.close();}
+    await page.reload();
+    await page.getByLabel('نقش',{exact:true}).selectOption('reception');
+    await policyChoice.locator('option:checked').filter({hasText:'پنهان از منو'}).waitFor({state:'attached'});
+    await policyChoice.selectOption('');
+    await page.getByRole('button',{name:'ذخیرهٔ دسترسی‌ها',exact:true}).click();
+    await page.getByText('دسترسی‌ها ذخیره شد.',{exact:true}).waitFor();
+    await page.setViewportSize({width:375,height:900});
+    assert.equal(await page.locator('#main-content').evaluate(main=>main.scrollWidth<=main.clientWidth+1),true);
+    await page.setViewportSize({width:1440,height:1000});
+    check('owner settings work on desktop and mobile, and a hidden sidebar link keeps its direct page accessible');
     check('login password visibility toggles by keyboard and pointer while preserving the original login form submission');
     await page.goto(origin+'/');await page.waitForURL('**/workspace');check('native home browser follows the server redirect to the real personal workspace');
     await page.locator('aside a[href="/staff-reports"]').first().waitFor({state:'visible'});
