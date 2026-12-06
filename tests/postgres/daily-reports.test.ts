@@ -21,7 +21,11 @@ before(async()=>{
 after(async()=>{try{await db.query('DROP SCHEMA "'+schema+'" CASCADE');}finally{await peer.close();await db.close();}});
 it('reads actual activity and scoped monthly overviews without exposing another author private notes',async()=>{
  const activity=await repo.activity(employee,1,2,today);assert.equal(activity.workedMinutes,30);assert.equal(activity.ticketCount,1);assert.equal(activity.tickets[0].minutes,30);assert.equal(activity.tickets[0].estimated,false);assert.equal(activity.deliveries,1);assert.equal(activity.notes.length,2);
- const reviewed=await repo.activity(reviewer,1,2,today);assert.equal(reviewed.notes.length,1);assert.equal(reviewed.notes[0].body,'Shared daily note');const overview=await repo.overview(employee,1,2,today,today);assert.deepEqual(overview.get(today),{minutes:30,tickets:1});await assert.rejects(()=>repo.activity(foreign,2,2,today),status(403));
+ for(const viewer of [reviewer,owner]){
+  const reviewed=await repo.activity(viewer,1,2,today);
+  assert.deepEqual(reviewed.notes.map(note=>note.body),['Shared daily note']);
+ }
+ const overview=await repo.overview(employee,1,2,today,today);assert.deepEqual(overview.get(today),{minutes:30,tickets:1});await assert.rejects(()=>repo.activity(foreign,2,2,today),status(403));
 });
 it('saves once as the author and rejects stale concurrent edits and attempts to sign for a coworker',async()=>{
  const input={report_date:today,summary:'Actual documented daily work',status:'draft',mood:4},saved=await repo.save(employee,1,input,'daily-save-once');assert.equal(saved.report.revision,0);assert.equal(saved.report.worked_minutes,30);assert.equal(saved.report.ticket_count,1);assert.deepEqual(await repo.save(employee,1,input,'daily-save-once'),saved);

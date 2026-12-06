@@ -1,6 +1,5 @@
 import {postgresCancellationPosition} from '@/lib/db/pg-repair-cancellation';
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
-import {ManagedRepairPanel} from '@/components/managed-repair-panel';
 import {RepairAssignmentAcceptance} from '@/components/repair-assignment-acceptance';
 import {canCancelRepair} from '@/lib/auth-roles';
 
@@ -166,9 +165,9 @@ export default async function RepairDetailPage({ params,searchParams }: { params
       {data.acceptance&&<RepairAssignmentAcceptance ticketId={ticketId} {...data.acceptance}/>}
       {data.inOtherBranch&&<p role="status" className="card card-pad text-sm">عملیات پرونده پس از تأیید دریافت دستگاه در شعبهٔ مبدأ فعال می‌شود.</p>}
       {(data.canCancel||t.status_name==='Cancelled')&&<RepairCancellation ticketId={t.id} version={Number(t.work_version)} cancelled={t.status_name==='Cancelled'} canCancel={data.canCancel} requiresReview={data.cancellationReview}/>}
-      {((('showManaged' in data&&data.showManaged)))&&<ManagedRepairPanel ticketId={ticketId}/>}
       <RepairWorkspaceClient
         initialQc={sp.tab==='qc'}
+        showManaged={data.showManaged}
         qcHistory={data.qcHistory}
         quoteOnly={(('managedStage' in data&&data.managedStage==='diagnosis'))}
         key={t.id}

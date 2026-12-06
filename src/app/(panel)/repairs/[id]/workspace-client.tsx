@@ -14,10 +14,12 @@ import { statusFa, sourceFa } from "@/lib/status-fa";
 import type { WorkLogRow } from "@/lib/worklog-shared";
 import { WorkLogPanel } from "./worklog-panel";
 import {RepairServiceCard} from '@/components/repair-service-card';
+import {ManagedRepairPanel} from '@/components/managed-repair-panel';
 import {chargeKindLabel} from '@/lib/charge-category';
 
 type Props = {
   initialQc?:boolean;
+  showManaged?:boolean;
   qcHistory:{id:number;result:string;note:string|null;user_name:string|null;created_at:string}[];
   quoteOnly?:boolean;
   ticket: any;
@@ -47,7 +49,17 @@ type Props = {
   financialReview?:{notes:string[];basis:string};
 };
 
-const TABS = ["چک‌این", "کنترل کیفیت", "ثبت زمان", "قطعات و اجرت", "یادداشت‌ها", "فایل‌ها", "مالی", "ارسال پستی", "پیگیری عملکرد"] as const;
+const TABS = [
+  "چک‌این",
+  "ثبت زمان",
+  "یادداشت‌ها",
+  "قطعات و اجرت",
+  "فایل‌ها",
+  "مالی",
+  "پیگیری عملکرد",
+  "کنترل کیفیت",
+  "ارسال پستی",
+] as const;
 
 const SECURITY_TYPE_FA: Record<string, string> = {
   password: "رمز عبور", pattern: "الگوی قفل", pin: "رمز عددی (PIN)", none: "بدون قفل",
@@ -209,10 +221,18 @@ export function RepairWorkspaceClient(p: Props) {
 
       {tab === "چک‌این" && (
         <div className="grid lg:grid-cols-2 gap-4">
-          <section className="card card-pad space-y-3">
+          <section className="card card-pad min-w-0 space-y-4">
             <h3 className="section-title">ایراد و عیب‌یابی</h3>
-            <InfoRow label="ایراد اعلام‌شده" value={ticket.problem} />
-            <InfoRow label="نوع تعمیر" value={ticket.repair_type} />
+            <dl className="space-y-2">
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/60">
+                <dt className="text-sm font-semibold">ایراد اعلام‌شده</dt>
+                <dd className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm leading-7">{ticket.problem?.trim() || 'ثبت نشده'}</dd>
+              </div>
+              <div className="rounded-lg border border-zinc-200 px-3 py-2 dark:border-zinc-700">
+                <dt className="text-xs font-medium text-zinc-600 dark:text-zinc-300">نوع تعمیر</dt>
+                <dd className="mt-1 whitespace-pre-wrap wrap-anywhere text-sm font-medium">{ticket.repair_type?.trim() || 'ثبت نشده'}</dd>
+              </div>
+            </dl>
             <DiagnosisForm ticket={ticket} busy={busy} onSubmit={(body: any) => call(`/api/repairs/${ticket.id}/diagnosis`, body, "عیب‌یابی ذخیره شد")} canEdit={p.flags.canTechnical??p.flags.canEdit} />
           </section>
           <section className="card card-pad space-y-3">
@@ -301,6 +321,8 @@ export function RepairWorkspaceClient(p: Props) {
           </Modal>
         </div>
       )}
+
+      {p.showManaged&&<div className="mt-4" hidden={tab!=="چک‌این"}><ManagedRepairPanel ticketId={ticket.id}/></div>}
 
       {tab === "یادداشت‌ها" && <NotesSection ticketId={ticket.id} notes={p.notes} busy={busy} call={call} canEdit={p.flags.canNotes??p.flags.canEdit} />}
 

@@ -5,6 +5,7 @@ import {createPostgresDatabase} from '../../src/lib/db/postgres';
 import {applyPostgresMigrations} from '../../src/lib/db/pg-migrations';
 import {postgresSessionDigest} from '../../src/lib/db/pg-app-auth';
 import {PostgresRepairNotes} from '../../src/lib/db/pg-repair-notes';
+import {PostgresOfficePages} from '../../src/lib/db/pg-office-pages';
 import {postgresRepairNotesStatements,verifyPostgresRepairNotesGuards} from '../../src/lib/db/pg-repair-notes-guards';
 const url=process.env.REPAID_PG_TEST_URL??'',database=process.env.REPAID_PG_TEST_DATABASE??'';if(!/^repaid_test_[a-f0-9]{24}$/.test(database)||new URL(url).pathname!=='/'+database)throw Error('Disposable PostgreSQL fixture required');
 const db=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),other=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),schema='repaid_integration_'+randomBytes(12).toString('hex'),t=(name:string)=>'"'+schema+'"."'+name+'"',tokens=Array.from({length:5},()=>randomBytes(24).toString('hex')),service=new PostgresRepairNotes(db,schema),parallel=new PostgresRepairNotes(other,schema),status=(n:number)=>(e:unknown)=>(e as {status?:number}).status===n;
@@ -40,9 +41,10 @@ it('enforces strict kinds/text, current assignment, branch scope and personal pe
  await assert.rejects(service.list(tokens[4],2,1),status(404));await assert.rejects(service.create(tokens[4],2,1,{body:'Foreign'},'notes_foreign'),status(404));
  await db.query(`INSERT INTO ${t('user_permissions')}(user_id,perm,effect) VALUES(3,'repairs.notes','deny')`);try{await assert.rejects(service.create(tokens[2],1,1,{body:'Denied'},'notes_denied'),status(403));assert.equal(await service.canWrite(tokens[2],1,1),false);}finally{await db.query(`DELETE FROM ${t('user_permissions')} WHERE user_id=3 AND perm='repairs.notes'`);}
 });
-it('lists private notes only for author or privileged staff and similar search is scoped and paginated',async()=>{
+it('lists private notes only for the author and keeps similar search scoped and paginated',async()=>{
  assert.equal((await service.list(tokens[2],1,1)).notes.some(n=>n.body==='Original private legacy evidence'),true);
- assert.equal((await service.list(tokens[1],1,2)).notes.some(n=>n.body==='Similar private hidden experience'),true);
+ assert.equal((await service.list(tokens[1],1,2)).notes.some(n=>n.body==='Similar private hidden experience'),false);
+ assert.equal((await service.list(tokens[0],null,1)).notes.some(n=>n.body==='Original private legacy evidence'),false);
  const found=await service.list(tokens[2],1,1,{q:'Similar',perPage:1});assert.equal(found.total,1);assert.equal(found.notes[0].body,'Similar internal experience');assert.equal(found.notes[0].ticket_number,'NOTE-TWO');assert.equal(found.hasMore,false);
  assert.equal((await service.list(tokens[0],null,1,{q:'Similar'})).total,3);assert.equal((await service.list(tokens[0],1,1,{q:'Similar'})).total,2);
  for(let i=0;i<23;i++)await service.create(tokens[2],1,2,{body:'Paginated similar note '+i,kind:'internal'},'notes_paged_'+i);
@@ -53,6 +55,14 @@ it('two independent pools replay one durable identity and reject changed payload
  const payload={body:'Concurrent real note',kind:'private'},results=await Promise.all([service.create(tokens[2],1,1,payload,'notes_parallel_once'),parallel.create(tokens[2],1,1,payload,'notes_parallel_once')]);assert.deepEqual(results[0],results[1]);assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('repair_notes')} WHERE body=$1`,[payload.body])).rows[0].n,'1');assert.equal((await db.query(`SELECT COUNT(*) n FROM ${t('audit_logs')} WHERE entity='repair_note' AND entity_id=$1`,[results[0].id])).rows[0].n,'1');await assert.rejects(service.create(tokens[2],1,1,{body:'Changed',kind:'private'},'notes_parallel_once'),status(409));
  await db.query(`UPDATE ${t('users')} SET branch_id=2 WHERE id=3`);try{await assert.rejects(service.create(tokens[2],1,1,payload,'notes_parallel_once'),status(403));}finally{await db.query(`UPDATE ${t('users')} SET branch_id=1 WHERE id=3`);}
  assert.deepEqual(await service.create(tokens[2],1,1,payload,'notes_parallel_once'),results[0]);
+});
+it('retains the audit event while redacting the private note from the owner audit feed',async()=>{
+ const created=await service.create(tokens[2],1,1,{body:'Private audit fixture body',kind:'private'},'notes_private_audit');
+ const audit=await new PostgresOfficePages(db,schema).audit(tokens[0],1,{action:'create'});
+ const entry=audit.logs.find(log=>log.entity==='repair_note'&&log.entity_id===created.id);
+ assert.equal(entry?.user_id,3);
+ assert.equal(entry?.before,null);
+ assert.equal(entry?.after,null);
 });
 it('database audit failure rolls back the note and operation receipt and a safe retry succeeds',async()=>{
  await db.query(`CREATE FUNCTION ${t('note_audit_fault')}() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN IF NEW.entity='repair_note' THEN RAISE EXCEPTION 'injected note audit failure';END IF;RETURN NEW;END$$`);await db.query(`CREATE TRIGGER note_audit_fault BEFORE INSERT ON ${t('audit_logs')} FOR EACH ROW EXECUTE FUNCTION ${t('note_audit_fault')}()`);

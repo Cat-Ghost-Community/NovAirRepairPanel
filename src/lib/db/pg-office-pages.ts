@@ -17,7 +17,12 @@ export class PostgresOfficePages{
    const scope=await requirePostgresIdentity(this.db,this.schema,token,'audit.view',branch);if(!['owner','admin'].includes(scope.session.user.role))throw new HttpError(403,'دسترسی به رخدادهای سراسری مجاز نیست.');
    const action=sp.action??'';if(action.length>100||action.includes('\0'))throw new HttpError(400,'عملیات معتبر نیست.');
    const values=[scope.branchId,action],where="($1::bigint IS NULL OR a.branch_id=$1) AND ($2='' OR a.action=$2)",total=safePostgresInteger((await this.db.query(`SELECT count(*) n FROM ${this.q('audit_logs')} a WHERE ${where}`,values)).rows[0].n),paging=resolvePaging(sp,total);
-   const logs=(await this.db.query(`SELECT a.*,u.name user_name FROM ${this.q('audit_logs')} a LEFT JOIN ${this.q('users')} u ON u.id=a.user_id WHERE ${where} ORDER BY a.created_at DESC,a.id DESC LIMIT $3 OFFSET $4`,[...values,paging.perPage,paging.offset])).rows.map(row=>({...postgresTextFields(row,['created_at','user_name','before','after']),action:String(row.action),entity:String(row.entity),id:safePostgresInteger(row.id),entity_id:row.entity_id==null?null:safePostgresInteger(row.entity_id),user_id:row.user_id==null?null:safePostgresInteger(row.user_id),branch_id:row.branch_id==null?null:safePostgresInteger(row.branch_id)}));
+   const logs=(await this.db.query(`SELECT a.id,a.action,a.entity,a.entity_id,a.user_id,a.branch_id,a.created_at,u.name user_name,
+    CASE WHEN a.entity='repair_note' AND n.id IS NULL THEN NULL ELSE a."before" END AS "before",
+    CASE WHEN a.entity='repair_note' AND n.id IS NULL THEN NULL ELSE a."after" END AS "after"
+    FROM ${this.q('audit_logs')} a LEFT JOIN ${this.q('users')} u ON u.id=a.user_id
+    LEFT JOIN ${this.q('repair_notes')} n ON a.entity='repair_note' AND n.id=a.entity_id AND n.kind IN ('internal','public','customer')
+    WHERE ${where} ORDER BY a.created_at DESC,a.id DESC LIMIT $3 OFFSET $4`,[...values,paging.perPage,paging.offset])).rows.map(row=>({...postgresTextFields(row,['created_at','user_name','before','after']),action:String(row.action),entity:String(row.entity),id:safePostgresInteger(row.id),entity_id:row.entity_id==null?null:safePostgresInteger(row.entity_id),user_id:row.user_id==null?null:safePostgresInteger(row.user_id),branch_id:row.branch_id==null?null:safePostgresInteger(row.branch_id)}));
    const actions=(await this.db.query(`SELECT DISTINCT action FROM ${this.q('audit_logs')} WHERE ($1::bigint IS NULL OR branch_id=$1) ORDER BY action`,[scope.branchId])).rows;
    return {logs,actions,...paging};
   },{isolation:'repeatable read',readOnly:true});
