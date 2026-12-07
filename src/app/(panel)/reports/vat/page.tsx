@@ -13,6 +13,7 @@ import { BRANCH_COOKIE } from "@/lib/branch";
 import { fmtDate, fmtMoney, toFaDigits, toGregorian, todayJalaali } from "@/lib/format";
 import { Breadcrumb } from "@/components/breadcrumb";
 import { PrintButton } from "@/app/(panel)/customers/[id]/statement/print-button";
+import {PrintProfileHeader,PrintProfileFooter} from '@/components/document-profile';
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +74,8 @@ const sp = await searchParams;
         </div>
       </div>
 
-      <div className="card card-pad print-area document-sheet space-y-4">
+      <div className="card card-pad print-area document-sheet space-y-4" data-document="vat-report">
+        <PrintProfileHeader document="vat-report"/>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="text-base font-bold">گزارش ارزش افزوده — {JALALI_MONTHS[jm - 1]} {toFaDigits(jy)}</div>
@@ -179,6 +181,7 @@ const sp = await searchParams;
           این گزارش برای تهیهٔ اظهارنامه و کنترل داخلی است؛ مبالغ به {""}
           {""}واحد پول فعال سیستم نمایش داده می‌شوند و در دیتابیس ریال ذخیره شده‌اند.
         </p>
+        <PrintProfileFooter document="vat-report"/>
       </div>
     </div>
   );

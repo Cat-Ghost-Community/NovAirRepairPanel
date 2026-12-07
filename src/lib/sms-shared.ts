@@ -23,3 +23,11 @@ export function smsIrDeliveryLabel(state:number|null|undefined){
  const labels:Record<number,string>={1:'تحویل به گوشی',2:'عدم تحویل به گوشی',3:'در حال پردازش اپراتور',4:'عدم تحویل به اپراتور',5:'پذیرش توسط اپراتور',6:'خطای تحویل',7:'مسدود توسط فهرست سیاه'};
  return labels[state]??'وضعیت ثبت‌شده در درگاه';
 }
+export type SmsAccountStatus={
+ credit:number;
+ lines:string[];
+ sender:string;
+ senderReady:boolean;
+ automatic:boolean;
+ checkedAt:string;
+};

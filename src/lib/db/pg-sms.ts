@@ -4,8 +4,8 @@ import {HttpError} from '../http-error';
 import {customerDisplayName} from '../customer-identity';
 import {fmtMoney,toEnDigits} from '../format';
 import {statusFa} from '../status-fa';
-import {renderSms,smsMobile,smsTemplateError,SMS_DEFAULT_BODY,SMS_IR_FINAL_DELIVERY_STATES,type SmsParameters} from '../sms-shared';
-import {sendSmsWithSettings,smsIrRequestWithSettings,type SmsResult} from '../sms-provider';
+import {renderSms,smsMobile,smsTemplateError,SMS_DEFAULT_BODY,SMS_IR_FINAL_DELIVERY_STATES,type SmsParameters,type SmsAccountStatus} from '../sms-shared';
+import {sendSmsWithSettings,smsIrIdentifier,smsIrRequestWithSettings,type SmsResult} from '../sms-provider';
 import {requirePostgresIdentity} from './pg-app-auth';
 import {pgId,pgRecord,pgText} from './pg-customer-finance';
 import {postgresRelation,type Scope} from './postgres-auth';
@@ -175,6 +175,17 @@ export class PostgresSms{
    await this.db.transaction(async()=>{await this.context('report');await this.db.query(`UPDATE ${this.q('messages')} SET delivery_checked_at=$2 WHERE id=$1 AND provider='smsir' AND status='sent' AND provider_message_id IS NOT NULL`,[pgId(row.id),Date.now()]);await this.audit(null,null,'sms_report_unavailable',pgId(row.id),{retry_after_ms:300000});});console.error(JSON.stringify({event:'sms_report_unavailable',message_id:pgId(row.id)}));
   }
  }
- async account(token:string|undefined){const actor=await requirePostgresIdentity(this.db,this.schema,token,'settings.edit');senior(actor);const settings=await this.settings();if(settings.sms_provider!=='smsir')throw new HttpError(409,'ابتدا درگاه sms.ir را ذخیره کنید.');const reader=(key:string)=>settings[key]??'',credit=await smsIrRequestWithSettings(reader,'credit'),lines=await smsIrRequestWithSettings(reader,'line');return {credit:credit.data,lines:lines.data};}
+ async account(token:string|undefined):Promise<SmsAccountStatus>{
+  const actor=await requirePostgresIdentity(this.db,this.schema,token,'settings.edit');
+  senior(actor);
+  const settings=await this.settings();
+  if(settings.sms_provider!=='smsir')throw new HttpError(409,'ابتدا درگاه sms.ir را ذخیره کنید.');
+  const reader=(key:string)=>settings[key]??'';
+  const [creditResponse,linesResponse]=await Promise.all([smsIrRequestWithSettings(reader,'credit'),smsIrRequestWithSettings(reader,'line')]);
+  const credit=creditResponse.data,lines=Array.isArray(linesResponse.data)?linesResponse.data.map(smsIrIdentifier):null;
+  if(typeof credit!=='number'||!Number.isFinite(credit)||credit<0||!lines||lines.some(line=>line===null))throw new HttpError(502,'اعتبار یا فهرست خطوط sms.ir پاسخ معتبر ندارد.');
+  const sender=toEnDigits(settings.sms_sender??'').trim();
+  return {credit,lines:[...new Set(lines.filter((line):line is string=>line!==null))],sender,senderReady:lines.includes(sender),automatic:settings.sms_auto_send==='1',checkedAt:new Date().toISOString()};
+ }
  async pageSettings(token:string|undefined,branch:number|null){return this.read(async()=>{const actor=await requirePostgresIdentity(this.db,this.schema,token,'communication.send',branch),canConfigure=['owner','admin'].includes(actor.session.user.role)&&hasPerm(actor.permissions,'settings.edit'),stored=await this.settings(),values:Record<string,string>={sms_provider:stored.sms_provider??'none',sms_sender:stored.sms_sender??'',has_sms_api_key:stored.sms_api_key?'1':'0'};if(canConfigure)values.sms_webhook_url=stored.sms_webhook_url??'';return {values,canConfigure};});}
 }

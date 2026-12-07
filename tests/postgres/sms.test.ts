@@ -91,3 +91,37 @@ it('verifies forward guards and detects altered SMS evidence functions',async()=
  assert.equal((await verifyPostgresMigrations(db,schema)).verified,true);const original=(await db.query(`SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND p.proname='repaid_sms_catalog_guard'`,[schema])).rows[0].prosrc;
  await db.query(`CREATE OR REPLACE FUNCTION ${q('repaid_sms_catalog_guard')}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$BEGIN RETURN NEW;END$$`);await assert.rejects(()=>verifyPostgresSmsGuards(db,schema),/missing or altered/);await db.query(`CREATE OR REPLACE FUNCTION ${q('repaid_sms_catalog_guard')}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $restore$${original}$restore$`);assert.equal((await verifyPostgresSmsGuards(db,schema)).verified,true);
 });
+it('validates the live account response and confirms the configured line against the provider account',async()=>{
+ const previous=globalThis.fetch;
+ try{
+  globalThis.fetch=async(input,init)=>{
+   const url=new URL(String(input));
+   assert.equal(url.origin,'https://api.sms.ir');
+   assert.equal(init?.method,'GET');
+   assert.equal(new Headers(init?.headers).get('X-API-KEY'),'synthetic-test-key');
+   return Response.json({status:1,data:url.pathname==='/v1/credit'?165.3:[3000000000,'3000000001']});
+  };
+  await assert.rejects(()=>sms.account(staff),status(403));
+  const account=await sms.account(owner);
+  assert.equal(account.credit,165.3);
+  assert.deepEqual(account.lines,['3000000000','3000000001']);
+  assert.equal(account.senderReady,true);
+  globalThis.fetch=async input=>Response.json({status:1,data:new URL(String(input)).pathname.endsWith('/credit')?0:[3000000001]});
+  assert.equal((await sms.account(owner)).senderReady,false);
+  globalThis.fetch=async input=>Response.json({status:1,data:new URL(String(input)).pathname.endsWith('/credit')?null:[]});
+  await assert.rejects(()=>sms.account(owner),status(502));
+ }finally{globalThis.fetch=previous;}
+});
+it('sends the documented immediate bulk shape and quarantines gateway timeouts from retries',async()=>{
+ const previous=globalThis.fetch,queued=await sms.queue(owner,1,{customer_id:1,body:'Synthetic gateway timeout'},'sms-http-timeout-queue');
+ try{
+  globalThis.fetch=async (input,init)=>{
+   assert.equal(String(input),'https://api.sms.ir/v1/send/bulk');
+   assert.deepEqual(JSON.parse(String(init?.body)),{lineNumber:3000000000,messageText:'Synthetic gateway timeout',mobiles:['09123456789'],sendDateTime:null});
+   return new Response('',{status:408});
+  };
+  assert.equal((await sms.action(owner,1,{id:queued.id,action:'send_now'},'sms-http-timeout-send')).sent,false);
+  assert.equal((await sms.list(owner,1,'unknown')).messages.some(row=>row.id===queued.id),true);
+  await assert.rejects(()=>sms.action(owner,1,{id:queued.id,action:'retry'},'sms-http-timeout-retry'),status(409));
+ }finally{globalThis.fetch=previous;}
+});

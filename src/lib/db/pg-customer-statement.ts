@@ -1,6 +1,6 @@
 import {readPostgresPartyStatement} from './pg-party-statement';
 import {HttpError} from '../http-error';
-import {parsePrintSettings,PRINT_SETTING_KEYS} from '../print-settings';
+import {parsePrintSettings,printProfile,PRINT_SETTING_KEYS} from '../print-settings';
 import {requirePostgresIdentity} from './pg-app-auth';
 import {pgDay,pgId} from './pg-customer-finance';
 import {postgresRelation} from './postgres-auth';
@@ -14,6 +14,6 @@ export async function postgresCustomerStatement(db:PostgresDatabase,schema:strin
   const statement=await readPostgresPartyStatement(db,schema,'customer',id,actor.branchId,from,to,page);
   const installments=(await db.query(`SELECT id,seq,amount,paid_amount,due_date FROM ${q('effective_installments')} WHERE customer_id=$1 AND legacy_review=0 AND status!='paid' AND ($2::bigint IS NULL OR branch_id=$2) ORDER BY due_date,id LIMIT 200`,[id,actor.branchId])).rows.map(row=>({id:pgId(row.id),seq:safePostgresInteger(row.seq),amount:safePostgresInteger(row.amount),paid_amount:safePostgresInteger(row.paid_amount),due_date:String(row.due_date)}));
   const stats=(await db.query(`SELECT count(*) n,COALESCE(SUM(amount-paid_amount),0)::text remaining,count(*) FILTER(WHERE due_date<$3) overdue FROM ${q('effective_installments')} WHERE customer_id=$1 AND legacy_review=0 AND status!='paid' AND ($2::bigint IS NULL OR branch_id=$2)`,[id,actor.branchId,new Date().toISOString().slice(0,10)])).rows[0],installmentStats={n:safePostgresInteger(stats.n),remaining:BigInt(stats.remaining),overdue:safePostgresInteger(stats.overdue)};
-  const settings=Object.fromEntries((await db.query(`SELECT key,value FROM ${q('settings')} WHERE key=ANY($1::text[])`,[[...PRINT_SETTING_KEYS,'business_name']])).rows.map(row=>[String(row.key),row.value]));return {customer,statement,installments,installmentStats,installmentDue:installmentStats.remaining,documentSettings:parsePrintSettings(settings),businessName:String(settings.business_name??'تعمیرگاه')};
+  const settings=Object.fromEntries((await db.query(`SELECT key,value FROM ${q('settings')} WHERE key=ANY($1::text[])`,[[...PRINT_SETTING_KEYS,'business_name']])).rows.map(row=>[String(row.key),row.value]));return {customer,statement,installments,installmentStats,installmentDue:installmentStats.remaining,documentSettings:printProfile(parsePrintSettings(settings),'statement'),businessName:String(settings.business_name??'تعمیرگاه')};
  },{isolation:'repeatable read',readOnly:true});
 }

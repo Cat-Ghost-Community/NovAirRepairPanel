@@ -27,7 +27,9 @@ export class PostgresSettings{
   let values:Record<string,string>;
   if(flag){if(!['owner','admin'].includes(identity.session.user.role))throw new HttpError(403,'تغییر دسترسی فقط توسط مدیر ارشد مجاز است.');if(!ACCESS_FLAGS.includes(body.flag as typeof ACCESS_FLAGS[number])||typeof body.value!=='boolean')throw new HttpError(400,'فلگ و وضعیت معتبر لازم است.');values={['flag:'+body.flag]:body.value?'1':'0'};}
   else values=validateSettingValues(body.values,identity.session.user.role);
-  const request=flag?body:{values:settingsOperationPayload(values)},permission=flag?'team.manage':'settings.edit';
+  const expectedProfiles=body.expected_print_profiles;
+  if(expectedProfiles!==undefined&&(!Object.hasOwn(values,'print_profiles')||typeof expectedProfiles!=='string'||expectedProfiles.length>24000))throw new HttpError(400,'نسخهٔ پروفایل‌های چاپ معتبر نیست.');
+  const request=flag?body:{values:settingsOperationPayload(values),...(expectedProfiles===undefined?{}:{expected_print_profiles:expectedProfiles})},permission=flag?'team.manage':'settings.edit';
   return this.db.transaction(async()=>{
    await this.db.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[this.schema,'company-settings']);
    const branch=(await this.db.query(`SELECT id FROM ${this.q('branches')} WHERE is_active=1 AND ($1::bigint IS NULL OR id=$1) ORDER BY id LIMIT 1`,[['owner','admin'].includes(identity.session.user.role)?null:identity.branchId])).rows[0];if(!branch)throw new HttpError(409,'یک شعبهٔ فعال لازم است.');
@@ -36,6 +38,7 @@ export class PostgresSettings{
     privilege(actor.session.user.role);const before:Record<string,string>={},after:Record<string,string>={};
     for(const [name,canonical]of Object.entries(values).sort(([a],[b])=>a.localeCompare(b))){
      const previous=(await this.db.query(`SELECT value FROM ${this.q('settings')} WHERE key=$1 FOR UPDATE`,[name])).rows[0],value=name==='sms_api_key'?encryptCredential(canonical):canonical;
+     if(name==='print_profiles'&&expectedProfiles!==undefined&&String(previous?.value??'{}')!==expectedProfiles)throw new HttpError(409,'پروفایل‌های چاپ تغییر کرده‌اند؛ صفحه را تازه‌سازی کنید.');
      before[name]=sensitive.has(name)?'[redacted]':String(previous?.value??'');after[name]=sensitive.has(name)?'[redacted]':canonical;
      await this.db.query(`INSERT INTO ${this.q('settings')}(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`,[name,value]);
     }

@@ -1,4 +1,6 @@
 import {TableScroll} from '@/components/table-scroll';
+import {PrintProfileHeader,PrintProfileFooter} from '@/components/document-profile';
+import {PrintButton} from '@/app/(panel)/customers/[id]/statement/print-button';
 import { requirePageAccess } from "@/lib/page-access";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -39,7 +41,8 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
   const receivable = ["received", "partially_received"].includes(String(po.status)) && !needsReview;
 
   return (
-    <div className="mx-auto max-w-4xl p-4 sm:p-6 space-y-4">
+    <div className="mx-auto max-w-4xl p-4 sm:p-6 space-y-4 document-sheet print-area" data-document="purchase-order">
+      <PrintProfileHeader document="purchase-order"/>
       <div className="card card-pad">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -49,6 +52,7 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
               {" · "}ثبت {fmtDate(po.date)}{" · "}تحویل مورد انتظار {po.expected_date?fmtDate(po.expected_date):'تعیین نشده'}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <PrintButton label="چاپ / PDF"/>
               {linkedInvoice ? (
                 <Link href={`/invoices/${linkedInvoice.id}`} className="badge-blue no-underline">فاکتور خرید {linkedInvoice.number}</Link>
               ) : canInvoice && receivable ? (
@@ -63,7 +67,7 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
             <div className="text-xs text-zinc-400">{PO_STATUS_FA[po.status??''] ?? po.status}</div>
           </div>
         </div>
-        {canInvoice && <PoActions poId={po.id} status={po.status} openItems={JSON.parse(JSON.stringify(open.map((i) => ({ id: i.id, name: i.part_name ?? i.name, remaining: addQuantity(i.qty, -i.received_qty) }))))} />}
+        {canInvoice && <div className="no-print"><PoActions poId={po.id} status={po.status} openItems={JSON.parse(JSON.stringify(open.map((i) => ({ id: i.id, name: i.part_name ?? i.name, remaining: addQuantity(i.qty, -i.received_qty) }))))} /></div>}
       </div>
 
       <section className="card card-pad space-y-2 text-sm"><p>ثبت‌کننده: <strong>{po.creator_display_name??'حساب تاریخی'}</strong>{po.creator_account&&<bdi dir="ltr" className="ms-2 text-xs text-zinc-500">{po.creator_account}</bdi>}</p><p>درخواست‌کننده: {po.requester_name??po.creator_display_name??'—'}</p><p>فوریت: <strong>{({normal:'معمولی',high:'مهم',urgent:'فوری'} as Record<string,string>)[po.urgency??'']??'معمولی'}</strong></p>{po.requirements&&<p className="whitespace-pre-wrap break-words leading-7">شرح نیاز خرید: {po.requirements}</p>}{po.notes&&<p className="whitespace-pre-wrap break-words leading-7">یادداشت: {po.notes}</p>}</section>
@@ -106,6 +110,7 @@ export default async function PODetailPage({ params }: { params: Promise<{ id: s
           </div>
         </section>
       )}
+      <PrintProfileFooter document="purchase-order"/>
     </div>
   );
 }

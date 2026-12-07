@@ -15,7 +15,7 @@ import PrintControls from "./print-controls";
 
 import {DocumentBrand,DocumentFooter,DocumentPrintStyles} from '@/components/document-print';
 
-import {printPaper} from '@/lib/print-settings';
+import {printPaper,printProfile} from '@/lib/print-settings';
 import {currentDeviceCatalog} from '@/lib/current-device-catalog';
 import {deviceTypeLabel} from '@/lib/device-catalog';
 import {HttpError} from '@/lib/http-error';
@@ -41,7 +41,7 @@ export default async function ReceiptPage({
    if(error instanceof HttpError && [403,404].includes(error.status)) notFound();
    throw error;
   });
-  const {t,position,documentSettings,shop,trackingBase}=data,catalog=await currentDeviceCatalog(),paper=printPaper(sp.paper,documentSettings.print_receipt_paper),showPrice=sp.price!=='0'&&!data.hidePrices,deposit=position.review?null:position.net;
+  const {t,position,shop,trackingBase}=data,documentSettings=printProfile(data.documentSettings,'receipt'),catalog=await currentDeviceCatalog(),paper=printPaper(sp.paper,documentSettings.print_receipt_paper),showPrice=sp.price!=='0'&&!data.hidePrices,deposit=position.review?null:position.net;
   const fmtMoney=(value:number|bigint|string|null|undefined)=>formatMoney(value,data.currencyUnit);
 
   const rows: Array<[string, string]> = [
@@ -61,7 +61,7 @@ export default async function ReceiptPage({
 
   return (
     <div className="overflow-x-auto print:overflow-visible">
-    <DocumentPrintStyles settings={documentSettings} paper={paper}/>
+    <DocumentPrintStyles settings={documentSettings} paper={paper} document="receipt"/>
     <div className={`receipt mx-auto w-full p-4 ${paper === "roll" ? "max-w-[8cm]" : "max-w-[21cm]"} bg-white text-black`}>
       <PrintControls paper={paper} priceHidden={!showPrice} />
 

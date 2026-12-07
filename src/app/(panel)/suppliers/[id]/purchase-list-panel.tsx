@@ -185,7 +185,7 @@ export function SupplierPurchaseList({
           `<td>${escapeHtml(PRIORITY_FA[i.priority]?.label ?? "")}</td><td>${escapeHtml(i.note)}</td></tr>`
       )
       .join("");
-    printDocumentWindow(w,'لیست خرید',
+    printDocumentWindow(w,'purchase-list','لیست خرید',
       `<h1>لیست خرید${supplierName ? ` — ${escapeHtml(supplierName)}` : ""}</h1>` +
       `<h2>تاریخ چاپ: ${new Date().toLocaleDateString("fa-IR")} · ${faQty(openItems.length)} قلم</h2>` +
       `<table><thead><tr><th>کالا</th><th>تعداد</th><th>اولویت</th><th>یادداشت</th></tr></thead><tbody>${rows}</tbody></table>`

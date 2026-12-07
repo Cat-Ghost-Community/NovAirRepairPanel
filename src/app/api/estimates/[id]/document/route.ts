@@ -10,7 +10,7 @@ import { escapeHtml } from "@/lib/html";
 
 import { fmtMoney, fmtDate, fmtDateTime, toFaDigits } from "@/lib/format";
 import {PRINT_FONT_ROOT} from '@/lib/network-policy';
-import {documentPrintCss} from '@/lib/print-settings';
+import {documentPrintCss,printProfile} from '@/lib/print-settings';
 
 import {customerDisplayName} from '@/lib/customer-identity';
 
@@ -61,7 +61,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 <div class="noprint" style="margin-bottom:18px"><button id="document-print" type="button">چاپ / ذخیره PDF</button><p>برای خروجی تمیز، سربرگ و پابرگ مرورگر را در پنجرهٔ چاپ خاموش کنید.</p></div>
 <div class="head">
   <div class="document-brand" style="flex:1">
-    <strong style="font-size:17px">${shop}</strong>
+    <strong class="document-brand-name">${documentSettings.print_brand?escapeHtml(documentSettings.print_brand):shop}</strong>
+    ${documentSettings.print_registration?`<div class="document-contact">${escapeHtml(documentSettings.print_registration)}</div>`:''}
     ${documentSettings.business_phone?`<div class="document-contact" dir="ltr">${escapeHtml(documentSettings.business_phone)}</div>`:''}
     ${documentSettings.business_address?`<div class="document-contact">${escapeHtml(documentSettings.business_address)}</div>`:''}
     <div class="muted">برآورد هزینه تعمیرات</div>
@@ -120,6 +121,6 @@ ${documentSettings.print_footer?`<footer class="document-footer">${escapeHtml(do
 }
 
 async function loadDocument(req:NextRequest,id:string){
- {const ctx=await postgresFinancialRequest(req,"estimates.view"),bundle=await new PostgresEstimates(ctx.database,ctx.schema).detail(ctx.token,ctx.branchId,Number(id)),settings=Object.fromEntries((await ctx.database.query(`SELECT key,value FROM ${postgresRelation(ctx.schema,"settings")} WHERE key IN ('business_name','public_base_url','currency_unit')`)).rows.map(row=>[String(row.key),String(row.value??"")]));return {...bundle,documentSettings:await currentPrintSettings(),shop:escapeHtml(settings.business_name||"تعمیرگاه"),origin:escapeHtml(new URL(settings.public_base_url||process.env.APP_ORIGIN||req.nextUrl.origin).origin),currencyUnit:settings.currency_unit==="rial"?"rial" as const:"toman" as const};}
+ {const ctx=await postgresFinancialRequest(req,"estimates.view"),bundle=await new PostgresEstimates(ctx.database,ctx.schema).detail(ctx.token,ctx.branchId,Number(id)),settings=Object.fromEntries((await ctx.database.query(`SELECT key,value FROM ${postgresRelation(ctx.schema,"settings")} WHERE key IN ('business_name','public_base_url','currency_unit')`)).rows.map(row=>[String(row.key),String(row.value??"")]));return {...bundle,documentSettings:printProfile(await currentPrintSettings(),'estimate'),shop:escapeHtml(settings.business_name||"تعمیرگاه"),origin:escapeHtml(new URL(settings.public_base_url||process.env.APP_ORIGIN||req.nextUrl.origin).origin),currencyUnit:settings.currency_unit==="rial"?"rial" as const:"toman" as const};}
 
 }

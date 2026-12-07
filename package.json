@@ -50,7 +50,7 @@
     "recharts": "^3.10.1",
     "sonner": "^2.0.8",
     "web-push": "3.6.7",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+    "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

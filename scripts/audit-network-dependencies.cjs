@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),ts=require('typescript'),crypto=require('node:crypto');
-const domestic=new Set(['tracking.post.ir','api.kavenegar.com','rest.payamak-panel.com','api.ghasedak.me','gateway.ghasedak.me']);
+const domestic=new Set(['tracking.post.ir','api.kavenegar.com','rest.payamak-panel.com','api.ghasedak.me','gateway.ghasedak.me','api.sms.ir']);
 const external=value=>/^(?:https?:)?\/\//i.test(value.trim());
 function auditSource(file,source){
  const findings=[],violations=[],client=/^[\s\S]{0,150}["']use client["']/.test(source),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,file.endsWith('tsx')?ts.ScriptKind.TSX:ts.ScriptKind.TS);
@@ -38,6 +38,10 @@ function auditSource(file,source){
 function inventory(){const files=[];function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const name=path.join(dir,e.name);if(e.isDirectory())walk(name);else if(/\.(ts|tsx|js|jsx|css|scss|html|svg)$/.test(name))files.push(name.replaceAll('\\','/'));}}for(const root of ['src','public'])walk(root);
  const results=files.map(file=>auditSource(file,fs.readFileSync(file,'utf8'))),findings=results.flatMap(x=>x.findings),violations=results.flatMap(x=>x.violations),assets=JSON.parse(fs.readFileSync('docs/network-independence/assets.json','utf8'));
  for(const asset of assets.files){const filename='public/fonts/vazirmatn/33.003/'+asset.name,bytes=fs.readFileSync(filename);if(bytes.length!==asset.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==asset.sha256)violations.push({file:filename,kind:'asset_integrity'});if(asset.name.endsWith('.woff2')&&bytes.subarray(0,4).toString()!=='wOF2')violations.push({file:filename,kind:'invalid_font'});}
+ const manifest=JSON.parse(fs.readFileSync('package.json','utf8')),lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+ const sheet=lock.packages['node_modules/xlsx'],archive='vendor/xlsx-0.20.3.tgz';
+ if(manifest.dependencies.xlsx!=='file:'+archive||sheet?.resolved!=='file:'+archive||!fs.existsSync(archive)||
+    sheet.integrity!=='sha512-'+crypto.createHash('sha512').update(fs.readFileSync(archive)).digest('base64'))violations.push({file:archive,kind:'spreadsheet_archive_integrity'});
  return {files:files.length,findings,violations};
 }
 if(require.main===module){const result=inventory();if(process.argv.includes('--report')){fs.mkdirSync('docs/network-independence',{recursive:true});fs.writeFileSync('docs/network-independence/source-inventory.json',JSON.stringify(result,null,2)+'\n');}console.log(JSON.stringify({files:result.files,findings:result.findings.length,violations:result.violations}));if(result.violations.length)process.exitCode=1;}

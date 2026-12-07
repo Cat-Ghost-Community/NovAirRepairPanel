@@ -13,15 +13,16 @@ function enabled(user:number,channel:Channel){
 }
 async function registerDesktopPush(existingOnly=false){
  if(!('serviceWorker' in navigator)||!('PushManager' in window))return false;
+ const configuration=await fetch('/api/notifications/push',{cache:'no-store'});
+ if(!configuration.ok)throw Error('Push configuration unavailable');
+ const {publicKey}=await configuration.json();
+ if(!publicKey)return false;
  if(existingOnly){
   const registration=await navigator.serviceWorker.getRegistration();
   const subscription=await registration?.pushManager.getSubscription();
   if(!subscription)return false;
   return saveDesktopPush(subscription);
  }
- const configuration=await fetch('/api/notifications/push',{cache:'no-store'});
- if(!configuration.ok)throw Error('Push configuration unavailable');
- const {publicKey}=await configuration.json();
  await navigator.serviceWorker.register('/notification-worker.js');
  const registration=await navigator.serviceWorker.ready;
  const subscription=await registration.pushManager.getSubscription()??

@@ -166,6 +166,13 @@ async function main(){
   if(process.env.PG_HTTP_BROWSER!=='0'){
    const {chromium}=await import('playwright-core');const chrome=process.env.CHROME_PATH??['C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Google/Chrome/Application/chrome.exe','/usr/bin/google-chrome','/usr/bin/chromium'].find(file=>fs.existsSync(file));if(!chrome)throw Error('Browser requested but no approved Chromium executable found');
    const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--no-sandbox']});try{const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage(),errors:string[]=[];page.setDefaultTimeout(60000);page.setDefaultNavigationTimeout(120000);page.on('pageerror',error=>errors.push(error.name));
+    const externalOrigins=new Set<string>(),fontFiles=new Set<string>();
+    await context.route('**/*',route=>{
+     const url=new URL(route.request().url());
+     if(['http:','https:'].includes(url.protocol)&&url.origin!==origin){externalOrigins.add(url.origin);return route.abort('blockedbyclient');}
+     return route.continue();
+    });
+    context.on('response',response=>{if(response.request().resourceType()==='font'&&response.ok())fontFiles.add(new URL(response.url()).pathname);});
     await page.goto(origin+'/login');await page.locator('input[name=email]').fill('owner@pg.invalid');
     const passwordInput=page.locator('input[name=password]'),passwordToggle=page.getByRole('button',{name:'نمایش گذرواژه'});
     await passwordInput.fill(password);assert.equal(await passwordInput.getAttribute('type'),'password');
@@ -173,6 +180,35 @@ async function main(){
     assert.equal(await passwordToggle.getAttribute('aria-pressed'),'true');assert.equal(await passwordInput.inputValue(),password);
     await passwordToggle.click();assert.equal(await passwordInput.getAttribute('type'),'password');
     await page.locator('button[type=submit]').click();await page.waitForURL('**/customers');assert.match(await page.locator('html').getAttribute('dir')??'',/rtl/);assert.equal(/\bnull\b/.test(await page.locator('tbody').innerText()),false);await page.screenshot({path:path.join(work,'customers-desktop.png'),fullPage:true});
+    await page.goto(origin+'/settings#print');
+    await page.getByLabel('پروفایل چاپ',{exact:true}).selectOption('receipt');
+    await page.getByLabel('جهت کاغذ',{exact:true}).selectOption('landscape');
+    await page.getByLabel('نام نمایشی روی اسناد',{exact:true}).fill('سربرگ نمونهٔ رسید');
+    await page.getByLabel('متن پایانی روی اسناد',{exact:true}).fill('شرایط تحویل نمونه');
+    await page.getByRole('button',{name:'ذخیره تنظیمات چاپ',exact:true}).click();
+    await page.getByText('تنظیمات چاپ ذخیره شد.',{exact:true}).waitFor();
+    const storedProfiles=(await db.query(`SELECT value FROM ${table('settings')} WHERE key='print_profiles'`)).rows[0].value;
+    assert.equal(JSON.parse(storedProfiles).receipt.print_orientation,'landscape');
+    assert.equal((await request('/api/settings','POST',{values:{print_profiles:'{}'},expected_print_profiles:'{}'},owner,'print-stale-profile')).status,409);
+    await page.goto(origin+'/repairs/'+repair.ticketId+'/receipt');
+    const printable=page.locator('[data-document="receipt"]');
+    await printable.getByText('سربرگ نمونهٔ رسید',{exact:true}).waitFor();
+    await printable.getByText('شرایط تحویل نمونه',{exact:true}).waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+    const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
+    const mediaBox=/\/MediaBox\s*\[0\s+0\s+([\d.]+)\s+([\d.]+)\]/.exec(pdf.toString('latin1'));
+    assert.ok(mediaBox,'Receipt PDF has a page size');
+    assert.ok(Math.abs(Number(mediaBox[1])-595)<3&&Math.abs(Number(mediaBox[2])-420)<3,'Receipt profile must produce landscape A5');
+    const invoice=(await db.query(`SELECT id FROM ${table('invoices')} ORDER BY id LIMIT 1`)).rows[0];
+    await page.goto(origin+'/invoices/'+invoice.id);
+    await page.locator('[data-document="invoice"]').waitFor();
+    assert.equal(await page.getByText('سربرگ نمونهٔ رسید',{exact:true}).count(),0);
+    const estimate=(await db.query(`SELECT id FROM ${table('estimates')} ORDER BY id LIMIT 1`)).rows[0];
+    await page.goto(origin+'/api/estimates/'+estimate.id+'/document');
+    await page.locator('[data-document="estimate"]').waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+    assert.equal((await request('/api/settings','POST',{values:{print_profiles:'{}'},expected_print_profiles:storedProfiles},owner,'print-profile-reset')).status,200);
+    check('per-document settings persist, reject stale writes, and produce the configured Persian PDF size without changing invoices');
     await page.goto(origin+'/settings#panel-access');
     await page.getByLabel('نقش',{exact:true}).selectOption('reception');
     const policyChoice=page.getByRole('combobox',{name:'داشبورد',exact:true});
@@ -384,7 +420,12 @@ async function main(){
     await branchList.getByRole('button',{name:'صفحهٔ بعد',exact:true}).click();
     await branchList.getByText('Pagination fixture 101',{exact:true}).waitFor();
     check('branch settings reaches and renders branches beyond the first 100 through the real API');
-    assert.equal(errors.length,0,'Browser runtime errors');const real=(await db.query(`SELECT id FROM ${table('customers')} WHERE mobile='09120010005'`)).rows[0];assert.ok(real);check('real server-action login, browser form/create/profile, RTL, 320/375/768/1440 and both themes');await context.close();
+    assert.equal(errors.length,0,'Browser runtime errors');const real=(await db.query(`SELECT id FROM ${table('customers')} WHERE mobile='09120010005'`)).rows[0];assert.ok(real);check('real server-action login, browser form/create/profile, RTL, 320/375/768/1440 and both themes');
+    assert.deepEqual([...externalOrigins],[]);
+    assert.ok([...fontFiles].some(file=>file.startsWith('/_next/static/')));
+    assert.ok([...fontFiles].some(file=>file.startsWith('/fonts/vazirmatn/')));
+    check('tested browser flows render with external requests blocked and UI and print fonts served locally');
+    await context.close();
    }finally{await browser.close();}
   }
   assert.equal((await request('/api/auth/logout','GET',undefined,owner)).status,303);assert.equal((await request('/api/customers','GET',undefined,owner)).status,200);assert.equal((await request('/api/auth/logout','POST',{},owner)).status,303);assert.equal((await request('/api/customers','GET',undefined,owner)).status,401);check('safe GET logout; POST revokes actual PostgreSQL session');

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { fmtMoney,toFaDigits,fmtDate } from "@/lib/format";
 import {printWhenReady} from '@/lib/print-ready';
+import {PrintProfileHeader,PrintProfileFooter} from '@/components/document-profile';
 
 type Tab = "pl" | "ar_ap" | "journal" | "stock_value";
 
@@ -32,21 +33,22 @@ export default function IranReportsClient() {
   }, [tab, days,stockAfter,reload,requestKey]);
 
   return (
-    <div className="document-sheet mx-auto max-w-6xl p-4 sm:p-6 space-y-4">
+    <div className="document-sheet mx-auto max-w-6xl p-4 sm:p-6 space-y-4" data-document="financial-report">
+      <PrintProfileHeader document="financial-report"/>
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-xl font-bold tracking-tight"> گزارش‌های مالی</h1>
-        <div className="flex gap-1">
+        <div className="flex gap-1 no-print">
           {RANGES.map((r) => (
             <button key={r.days} onClick={() => setDays(r.days)}
               className={`rounded-lg px-2.5 py-1 text-xs font-medium ${days === r.days ? "bg-brand-600 text-white" : "bg-zinc-100 dark:bg-zinc-800"}`}>
               {r.label}
             </button>
           ))}
-          <button className="btn-secondary btn-sm mr-2" onClick={() => void printWhenReady()}> چاپ</button>
+          <button className="btn-secondary btn-sm mr-2" disabled={loading||!data} onClick={() => void printWhenReady()}> چاپ</button>
         </div>
       </div>
 
-      <div className="flex gap-1.5 flex-wrap">
+      <div className="no-print flex gap-1.5 flex-wrap">
         {TABS.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${tab === t.id ? "bg-brand-600 text-white" : "card hover:border-brand-300"}`}>
@@ -55,6 +57,7 @@ export default function IranReportsClient() {
         ))}
       </div>
 
+      <p className="hidden print:block">{TABS.find(item=>item.id===tab)?.label} · بازهٔ {toFaDigits(days)} روزه</p>
       {loading ? (
         <div className="card card-pad text-sm text-zinc-400">در حال بارگذاری…</div>
       ) : !data ? (
@@ -68,8 +71,9 @@ export default function IranReportsClient() {
       ) : (
         <StockReport d={data} />
       )}
-      {tab==='stock_value'&&!loading&&data&&<div className="flex flex-wrap gap-2"><button className="btn-secondary" disabled={!stockAfter} onClick={()=>setStockAfter(0)}>ابتدای موجودی</button><button className="btn-secondary" disabled={!data.next} onClick={()=>setStockAfter(data.next)}>کالاهای بعدی</button></div>}
+      {tab==='stock_value'&&!loading&&data&&<div className="flex flex-wrap gap-2 no-print"><button className="btn-secondary" disabled={!stockAfter} onClick={()=>setStockAfter(0)}>ابتدای موجودی</button><button className="btn-secondary" disabled={!data.next} onClick={()=>setStockAfter(data.next)}>کالاهای بعدی</button></div>}
       {tab==='ar_ap'&&!loading&&data?.truncated&&<p className="text-sm text-amber-700 dark:text-amber-400" role="status">در هر گروه حداکثر ۱۰۰ طرف حساب نمایش داده می‌شود؛ برای ادامه، دفتر کامل حسابداری را بررسی کنید.</p>}
+      <PrintProfileFooter document="financial-report"/>
     </div>
   );
 }

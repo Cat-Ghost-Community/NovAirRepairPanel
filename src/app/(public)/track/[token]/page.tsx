@@ -14,15 +14,15 @@ import {fetchPostalEventsWithSettings} from "@/lib/postal";
 
 export const dynamic = "force-dynamic";
 
-export default async function TrackPage({ params }: { params: Promise<{ token: string }> }) {
+export default async function TrackPage({ params,searchParams }: { params: Promise<{ token: string }>;searchParams:Promise<{postal?:string}> }) {
  const {token}=await params, native=postgresIntegration();
  const data=(await (async()=>{const app=await readyApplicationPostgres();return new PostgresTracking(app.database,app.schema).detail(token);})());
  if(!data)notFound();
  if(!data.visible)return <Centered><h1 className="text-lg font-bold">این پذیرش در حال پردازش است</h1><p className="text-sm text-zinc-500 mt-1">ردیابی تفصیلی برای این وضعیت در دسترس نیست. لطفاً با تعمیرگاه تماس بگیرید.</p></Centered>;
  const {t,deliveryRequest,statuses,history,estimate,estimateItems,invoice,warranty,publicNotes,shop,deviceLabel}=data;
  const money=(value:Parameters<typeof fmtMoney>[0])=>fmtMoney(value,data.currencyUnit);
-  // تاریخچه وضعیت مرسوله پستی (در صورت ثبت کد رهگیری) — با کش و timeout امن
-  const postalEvents = t.postal_tracking ? await ((fetchPostalEventsWithSettings(t.postal_tracking,data.postalUrl??''))).catch(() => []) : [];
+  const postalRequested=(await searchParams).postal==='1';
+  const postalEvents=t.postal_tracking&&postalRequested?await fetchPostalEventsWithSettings(t.postal_tracking,data.postalUrl??''):[];
 
   const currentIndex = statuses.findIndex((s) => s.name === t.status_name);
   const progress = currentIndex >= 0 ? Math.round(((currentIndex + 1) / statuses.length) * 100) : 0;
@@ -106,8 +106,8 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
                 <div className="mt-1 text-sm">کد رهگیری: <strong dir="ltr" className="font-mono">{t.postal_tracking}</strong></div>
                 {t.postal_sent_at && <div className="text-xs text-zinc-400">تاریخ ارسال: {fmtDate(t.postal_sent_at)}</div>}
               </div>
-              <a href={`https://tracking.post.ir/?id=${encodeURIComponent(t.postal_tracking)}`} target="_blank" rel="noopener noreferrer" className="btn-primary btn-sm">
-                رهگیری مرسوله ↗
+              <a href="?postal=1" className="btn-primary btn-sm">
+                دریافت وضعیت مرسوله
               </a>
             </div>
             {postalEvents.length > 0 && (
@@ -124,6 +124,7 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
                 </ol>
               </div>
             )}
+            {postalRequested&&postalEvents.length===0&&<p role="status" className="mt-3 text-sm text-zinc-500">سرویس پست جزئیاتی برنگرداند. کد رهگیری بالا همچنان در دسترس است.</p>}
           </div>
         )}
 

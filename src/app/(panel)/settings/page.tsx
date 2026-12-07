@@ -89,7 +89,7 @@ export default async function SettingsPage() {
             </div>
           </SettingsSection>,
           <SettingsSection key="print" id="print" index={12} icon="settings" title="چاپ و ظاهر اسناد" desc="سربرگ، کاغذ، حاشیه، قلم و متن پایانی فاکتور، رسید و برآورد.">
-            <fieldset disabled={!canEdit} className="min-w-0"><PrintSettingsForm key={JSON.stringify(printValues)} values={{...printValues}} name={values.business_name??''}/></fieldset>
+            <fieldset disabled={!canEdit} className="min-w-0"><PrintSettingsForm values={printValues} name={values.business_name??''}/></fieldset>
           </SettingsSection>,
           <SettingsSection
             key="biz"

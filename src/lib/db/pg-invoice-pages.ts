@@ -3,7 +3,7 @@ import type {PostgresReadTables} from './pg-read-types';
 import {HttpError} from '../http-error';
 import {hasPerm} from '../perms-shared';
 import {resolvePaging} from '../pagination';
-import {parsePrintSettings,PRINT_SETTING_KEYS} from '../print-settings';
+import {parsePrintSettings,printProfile,PRINT_SETTING_KEYS} from '../print-settings';
 import {requirePostgresIdentity} from './pg-app-auth';
 import {pgDay,pgId,postgresInvoicePosition} from './pg-customer-finance';
 import {postgresRelation} from './postgres-auth';
@@ -37,7 +37,7 @@ export class PostgresInvoicePages{
    const settings=Object.fromEntries((await this.db.query(`SELECT key,value FROM ${this.q('settings')} WHERE key=ANY($1::text[])`,[[...PRINT_SETTING_KEYS,'business_name']])).rows.map(r=>[String(r.key),r.value]));
    const can=(permission:string)=>hasPerm(actor.permissions,permission);
    const checkedItems=items.map(row=>{requirePostgresReadFields(row,['kind','qty','unit_price']);return row;});
-   return {inv:{...inv,paid:position.net_paid},items:checkedItems,payments,checks,refunds,installments,documentSettings:parsePrintSettings(settings),shop:String(settings.business_name??'RePaird'),obligation:{credit_total:position.credit_total,effective_total:position.effective_total},canRefund:can('payments.refund'),canEdit:can('invoices.edit'),canPay:can('payments.create'),canConfirm:can(position.type==='purchase'?'purchasing.manage':'invoices.create'),canManage:can('finance.manage'),canViewHistory:can('finance.view'),canViewSale:can('sales.view')};
+   return {inv:{...inv,paid:position.net_paid},items:checkedItems,payments,checks,refunds,installments,documentSettings:printProfile(parsePrintSettings(settings),'invoice'),shop:String(settings.business_name??'RePaird'),obligation:{credit_total:position.credit_total,effective_total:position.effective_total},canRefund:can('payments.refund'),canEdit:can('invoices.edit'),canPay:can('payments.create'),canConfirm:can(position.type==='purchase'?'purchasing.manage':'invoices.create'),canManage:can('finance.manage'),canViewHistory:can('finance.view'),canViewSale:can('sales.view')};
   },{isolation:'repeatable read',readOnly:true});
  }
 }

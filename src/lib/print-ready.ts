@@ -1,5 +1,6 @@
 import {escapeHtml} from './html';
 import {PRINT_FONT_ROOT} from './network-policy';
+import {documentPrintCss,parsePrintSettings,printProfile,type PrintDocument} from './print-settings';
 
 /** Print after local fonts and document images settle; failed images never block printing. */
 export async function printWhenReady(){
@@ -9,11 +10,12 @@ export async function printWhenReady(){
 }
 
 /** Callers open synchronously and escape data cells before passing their table markup. */
-export function printDocumentWindow(target:Window,title:string,content:string){
-  const settings=document.querySelector<HTMLElement>('[data-print-settings]')?.dataset;
-  const styles=document.querySelector('[data-document-print]')?.textContent??'';
-  const footer=settings?.footer?`<footer class="document-footer">${escapeHtml(settings.footer)}</footer>`:'';
-  const contact=settings?.phone||settings?.address?`<div class="document-brand document-contact">${escapeHtml(settings.phone??'')}<br>${escapeHtml(settings.address??'')}</div>`:'';
+export function printDocumentWindow(target:Window,kind:PrintDocument,title:string,content:string){
+  const saved=document.querySelector<HTMLElement>('[data-print-settings]')?.dataset.printSettings;
+  const settings=printProfile(parsePrintSettings(saved?JSON.parse(saved):{}),kind);
+  const styles=documentPrintCss(settings),footer=settings.print_footer?`<footer class="document-footer">${escapeHtml(settings.print_footer)}</footer>`:'';
+  const identity=[settings.print_registration,settings.business_phone,settings.business_address].filter(Boolean);
+  const contact=settings.print_brand||identity.length?`<div class="document-brand"><div class="document-brand-name">${escapeHtml(settings.print_brand)}</div><div class="document-contact">${identity.map(escapeHtml).join('<br>')}</div></div>`:'';
   target.document.write(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
 @font-face{font-family:Vazirmatn;src:url('${PRINT_FONT_ROOT}/Vazirmatn-Regular.woff2') format('woff2');font-weight:400}
 @font-face{font-family:Vazirmatn;src:url('${PRINT_FONT_ROOT}/Vazirmatn-Bold.woff2') format('woff2');font-weight:700}

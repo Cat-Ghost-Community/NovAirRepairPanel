@@ -121,7 +121,7 @@ export function ReportBuilderClient({ saved: initialSaved }: { saved: Saved[] })
     }).join("")}</tr>`).join("");
     const w = window.open("", "_blank");
     if(!w){toast('پنجرهٔ چاپ باز نشد؛ اجازهٔ بازشدن پنجره را در مرورگر بدهید.','error');return;}
-    printDocumentWindow(w,'گزارش',`<h1>گزارش ${escapeHtml(sources.find((s)=>s.key===source)?.label??'')}</h1><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`);
+    printDocumentWindow(w,'custom-report','گزارش',`<h1>گزارش ${escapeHtml(sources.find((s)=>s.key===source)?.label??'')}</h1><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`);
   };
 
   const cell = (c: Col, v: any) => {

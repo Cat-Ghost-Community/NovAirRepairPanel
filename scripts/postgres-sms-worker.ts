@@ -6,6 +6,7 @@ import {verifyPostgresRuntimeRole,assertPostgresRuntimeActivation} from '../src/
 import {PostgresSms} from '../src/lib/db/pg-sms';
 import {PostgresTracking} from '../src/lib/db/pg-tracking';
 import {dispatchPostgresWebPush} from '../src/lib/db/pg-notification-push';
+import {externalWebPushEnabled} from '../src/lib/network-policy';
 
 async function main(){
  const config=postgresIntegration(),{schema}=config;
@@ -19,7 +20,8 @@ async function main(){
   let cleanedAt=0;
   while(!done.signal.aborted){
    if(!config.integrationOnly)await assertPostgresRuntimeActivation(database,schema);
-   const work:Promise<unknown>[]=[sms.worker(),dispatchPostgresWebPush(database,schema)];
+   const work:Promise<unknown>[]=[sms.worker()];
+   if(externalWebPushEnabled())work.push(dispatchPostgresWebPush(database,schema));
    if(Date.now()-cleanedAt>=60000){cleanedAt=Date.now();work.push(tracking.cleanup());}
    for(const result of await Promise.allSettled(work)){
     if(result.status==='rejected')console.error(JSON.stringify({event:'delivery_worker_operation_failed',code:failureCode(result.reason)}));

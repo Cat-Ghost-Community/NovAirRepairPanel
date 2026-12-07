@@ -46,7 +46,8 @@ export function postgresIntegrationRoute(path:string,method='GET'){
  if(/^\/api\/repairs\/[1-9][0-9]*\/items(?:\/[1-9][0-9]*\/remove)?$/.test(path))return method==='POST';
  if(/^\/api\/repairs\/[1-9][0-9]*\/attachments$/.test(path))return method==='POST';
  if(path==='/track')return ['GET','HEAD'].includes(method);
- if(path==='/api/track/verify'||path==='/api/track/delivery'||/^\/api\/repairs\/[1-9][0-9]*\/(delivery-request|postal)$/.test(path))return method==='POST';
+ if(/^\/api\/repairs\/[1-9][0-9]*\/postal$/.test(path))return ['GET','HEAD','POST'].includes(method);
+ if(path==='/api/track/verify'||path==='/api/track/delivery'||/^\/api\/repairs\/[1-9][0-9]*\/delivery-request$/.test(path))return method==='POST';
  if(path==='/payroll'||path==='/payroll/corrections')return ['GET','HEAD'].includes(method);
  if(path==='/api/payroll'||path==='/api/commission-corrections')return ['GET','HEAD','POST'].includes(method);
  if(path==='/report-builder')return ['GET','HEAD'].includes(method);

@@ -20,7 +20,7 @@ import Link from 'next/link';
 import {EmptyState} from '@/components/ui';
 import {DocumentPrintStyles,DocumentFooter,DocumentBrand} from '@/components/document-print';
 
-import {printPaper} from '@/lib/print-settings';
+import {printPaper,printProfile} from '@/lib/print-settings';
 
 export const dynamic = "force-dynamic";
 
@@ -50,12 +50,12 @@ export default async function GroupReceiptPage({ params,searchParams }: { params
   const receiptReview=[...amounts.values()].some(p=>p.review);
   const groupCash=nativeData.groupCash;
 
-  const documentSettings=nativeData.documentSettings,query=await searchParams,paper=printPaper(query.paper,documentSettings.print_receipt_paper);
+  const documentSettings=printProfile(nativeData.documentSettings,'group-receipt'),query=await searchParams,paper=printPaper(query.paper,documentSettings.print_receipt_paper);
   const showPrices = !nativeData?.hidePrices&&(query.price==null?!store.get("repaid_receipt_hide_prices"):query.price!=='0');
 
   return (
     <div className="min-h-dvh bg-zinc-100 dark:bg-zinc-950 print:bg-white" dir="rtl">
-      <DocumentPrintStyles settings={documentSettings} paper={paper}/>
+      <DocumentPrintStyles settings={documentSettings} paper={paper} document="group-receipt"/>
       <PrintControls paper={paper} priceHidden={!showPrices} />
       <div id="print-area" data-document="group-receipt" className={`document-sheet mx-auto w-full bg-white p-4 text-zinc-900 shadow-lg print:shadow-none ${paper==='roll'?'max-w-[80mm]':'max-w-[210mm] sm:p-[10mm]'}`}>
         {/* سربرگ */}

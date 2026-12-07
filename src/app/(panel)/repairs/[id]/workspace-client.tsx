@@ -16,6 +16,7 @@ import { WorkLogPanel } from "./worklog-panel";
 import {RepairServiceCard} from '@/components/repair-service-card';
 import {ManagedRepairPanel} from '@/components/managed-repair-panel';
 import {chargeKindLabel} from '@/lib/charge-category';
+import type {PostalEvent} from '@/lib/postal';
 
 type Props = {
   initialQc?:boolean;
@@ -710,6 +711,19 @@ function AddPartCard({ ticketId, parts, busy, call,quoteOnly=false }: any) {
 
 function PostalSection({ ticket, busy, call, canEdit }: any) {
   const [code, setCode] = useState(ticket.postal_tracking ?? "");
+  const [lookup,setLookup]=useState<{code:string;events:PostalEvent[];error?:string}>();
+  const [looking,setLooking]=useState(false);
+  async function checkPostal(){
+    if(looking)return;
+    const code=String(ticket.postal_tracking);
+    setLooking(true);setLookup(undefined);
+    try{
+      const response=await fetch(`/api/repairs/${ticket.id}/postal`,{cache:'no-store'}),data=await response.json();
+      if(!response.ok)throw Error(data.error||'دریافت وضعیت مرسوله انجام نشد.');
+      setLookup({code,events:data.events});
+    }catch(error){setLookup({code,events:[],error:error instanceof Error?error.message:'دریافت وضعیت مرسوله انجام نشد.'});}
+    finally{setLooking(false);}
+  }
   return (
     <section className="card card-pad space-y-3">
       <h3 className="section-title">ارسال پستی دستگاه</h3>
@@ -728,9 +742,10 @@ function PostalSection({ ticket, busy, call, canEdit }: any) {
         <div className="rounded-lg bg-emerald-50/60 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-3 py-2 text-sm">
           <span className="text-emerald-700 dark:text-emerald-400 font-medium">ارسال‌شده</span>
           <span dir="ltr" className="font-mono mr-2">{ticket.postal_tracking}</span>
-          <a href={`https://tracking.post.ir/?id=${encodeURIComponent(ticket.postal_tracking)}`} target="_blank" rel="noopener noreferrer" className="text-xs text-brand-600 hover:underline mr-2">
-            رهگیری در سایت پست ↗
-          </a>
+          <button type="button" className="btn-secondary btn-sm ms-2" disabled={looking} onClick={()=>void checkPostal()}>{looking?'در حال بررسی…':'دریافت وضعیت مرسوله'}</button>
+          {lookup&&lookup.code===ticket.postal_tracking&&(lookup.events.length>0?<ol className="mt-2 space-y-1">
+            {lookup.events.map((event,index)=><li key={index} className="wrap-anywhere">{event.title} · {event.date}{event.location?' · '+event.location:''}</li>)}
+          </ol>:<p className="mt-2 text-sm" role={lookup.error?'alert':'status'}>{lookup.error||'سرویس پست جزئیاتی برنگرداند.'}</p>)}
         </div>
       )}
     </section>
