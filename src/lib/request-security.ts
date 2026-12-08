@@ -2,7 +2,9 @@
 export function isSameOriginMutation(request: Request): boolean {
   if (["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase())) return true;
   const origin = request.headers.get("origin");
-  if (!origin) return request.headers.get("sec-fetch-site") !== "cross-site";
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "cross-site" || site === "same-site") return false;
+  if (!origin) return site === "same-origin";
   try {
     const supplied = new URL(origin);
     const expected = new URL(process.env.APP_ORIGIN || request.url);

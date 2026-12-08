@@ -1,6 +1,6 @@
 "use client";
 import { printWhenReady } from '@/lib/print-ready';
-import {PrintProfileHeader,PrintProfileFooter} from '@/components/document-profile';
+import {PrintProfileSections} from '@/components/document-profile';
 
 import { useMemo, useState } from "react";
 import { Avatar } from "@/components/ui";
@@ -100,7 +100,7 @@ export function WorkLogPanel({ rows, ticketNumber }: { rows: WorkLogRow[]; ticke
 
   return (
     <section className="card card-pad space-y-4 print-area document-sheet" data-document="work-log">
-      <PrintProfileHeader document="work-log"/>
+      <PrintProfileSections document="work-log" blocks={{content:<>
       {ticketNumber&&<p className="hidden print:block">شمارهٔ پذیرش <bdi>{ticketNumber}</bdi></p>}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -284,7 +284,7 @@ export function WorkLogPanel({ rows, ticketNumber }: { rows: WorkLogRow[]; ticke
           )}
         </>
       )}
-      <PrintProfileFooter document="work-log"/>
+      </>}}/>
     </section>
   );
 }

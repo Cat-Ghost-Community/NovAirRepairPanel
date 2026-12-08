@@ -35,6 +35,14 @@ it('commits failed public authentication counters and normalizes Persian phone d
  assert.equal(await tracking.resolve(publicToken),1);assert.equal(await tracking.resolve('bad-token'),null);
  const stored=(await db.query(`SELECT token_hash FROM ${q('tracking_tokens')}`)).rows;assert.ok(stored.some(row=>row.token_hash===createHash('sha256').update(publicToken).digest('hex')));assert.ok(stored.every(row=>row.token_hash!==publicToken));
 });
+it('bounds public tracking verification across distinct tickets from the same verified client',async()=>{
+ for(let index=0;index<60;index++){
+  await assert.rejects(()=>tracking.verify({ticket:'OTHER-TEST-'+index,phone:'09123456789'},'192.0.2.60'),status(403));
+ }
+ await assert.rejects(()=>tracking.verify({ticket:'delivery-1',phone:'09123456789'},'192.0.2.60'),status(429));
+ assert.match((await tracking.verify({ticket:'delivery-1',phone:'09123456789'},'192.0.2.61')).token,/^[a-f0-9]{64}$/);
+});
+
 it('keeps request identity stable and commits one customer signature with full provenance',async()=>{
  const request=await delivery.request(owner,1,1);assert.match(request.tracking_url,/^https:\/\/delivery\.fixture\.invalid\/track\/[a-f0-9]{64}$/);
  await delivery.request(owner,1,1);assert.equal(Number((await db.query(`SELECT revision FROM ${q('repair_delivery_requests')} WHERE ticket_id=1`)).rows[0].revision),0);

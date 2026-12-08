@@ -14,7 +14,9 @@ export function proxy(req: NextRequest) {
   response.headers.set('Content-Security-Policy',csp);
   response.headers.set('X-Content-Type-Options','nosniff');
   response.headers.set('X-Frame-Options','DENY');
-  response.headers.set('Referrer-Policy','strict-origin-when-cross-origin');
+  const pathname=req.nextUrl.pathname;
+  const tracking=pathname==='/track'||pathname.startsWith('/track/')||pathname.startsWith('/api/track/');
+  response.headers.set('Referrer-Policy',tracking?'no-referrer':'strict-origin-when-cross-origin');
   if(!isPublicFont(req.nextUrl.pathname)&&!req.nextUrl.pathname.startsWith('/_next/'))response.headers.set('Cache-Control','private, no-store');
   return response;
 }

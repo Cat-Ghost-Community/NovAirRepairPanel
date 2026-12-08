@@ -149,4 +149,11 @@ describe('real PostgreSQL application authentication and current branch authoriz
   assert.equal((await db.query(`SELECT count(*) n FROM ${table('audit_logs')} WHERE action IN ('rotate_totp','operator_reset_totp')`)).rows[0].n,'2');
   assert.ok(await authenticatePostgres(db,schema,'owner@auth.invalid',password));
  });
+ it('bounds authenticated password verification across independent PostgreSQL pools',async()=>{
+  const token=await authenticatePostgres(db,schema,'staff@auth.invalid',password);
+  const results=await Promise.all(Array.from({length:7},(_,index)=>
+   changePostgresPassword(index%2?db:other,schema,token,'incorrect','Valid length fixture password').then(()=>0,error=>(error as {status:number}).status)));
+  assert.deepEqual(results.sort(),[400,400,400,400,400,400,429]);
+  assert.equal((await getPostgresSessionByToken(db,schema,token))?.user.id,2);
+ });
 });

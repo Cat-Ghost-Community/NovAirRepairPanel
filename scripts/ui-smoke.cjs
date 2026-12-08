@@ -66,7 +66,7 @@ const PAGES = [
   }
   const browser = await chromium.launch({ executablePath: exe });
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: "fa-IR" });
-  const login = await ctx.request.post(`${BASE}/api/auth/login`, { data: { email: EMAIL, password: PASSWORD } });
+  const login = await ctx.request.post(`${BASE}/api/auth/login`, { headers:{Origin:new URL(BASE).origin}, data: { email: EMAIL, password: PASSWORD } });
   if (login.status() !== 200) {
     console.log(`اجرای تست شکست خورد: ورود با ${EMAIL} ناموفق بود (${login.status()})`);
     await browser.close();

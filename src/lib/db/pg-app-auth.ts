@@ -8,6 +8,7 @@ import {postgresEffectivePermissions,postgresRelation,postgresRowRoles} from './
 import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {consumeAccountTotp} from './pg-account-totp';
 import {postgresSessionExpiry} from './pg-session-expiry';
+import {reserveReauthentication} from './pg-reauthentication';
 
 const WINDOW_MS=5*60*1000,SESSION_MS=7*24*60*60*1000;
 type UserRow={id:string|number;name:string;email:string;role:string;additional_roles?:string[];branch_id:string|number|null;avatar_color:string|null;current_session:boolean|null;branch_active:string|number|null};
@@ -102,6 +103,7 @@ export async function changePostgresPassword(db:PostgresDatabase,schema:string,t
  if(typeof currentInput!=='string'||currentInput.length>1024)throw new HttpError(400,'گذرواژه فعلی معتبر نیست.');
  if(typeof nextInput!=='string'||nextInput.length<12||nextInput.length>1024)throw new HttpError(400,'گذرواژه جدید باید بین ۱۲ تا ۱۰۲۴ نویسه باشد.');
  const identity=await requirePostgresIdentity(db,schema,token),table=(name:string)=>postgresRelation(schema,name);
+ await reserveReauthentication(db,schema,identity.session.user.id,'password');
  const user=(await db.query<{password_hash:string}>(`SELECT password_hash FROM ${table('users')} WHERE id=$1 AND is_active=1`,[identity.session.user.id])).rows[0];
  const modern=/^scrypt\$([a-f0-9]{32})\$([a-f0-9]{64})$/.exec(user?.password_hash??''),legacy=/^[a-f0-9]{64}$/.test(user?.password_hash??'');
  const actual=await deriveLoginHash(currentInput,modern?modern[1]:legacy?'repaid-static-salt':'00000000000000000000000000000000',!legacy),expected=Buffer.from(modern?modern[2]:legacy?user!.password_hash:'0'.repeat(64),'hex');

@@ -26,11 +26,12 @@ export class PostgresTracking{
   await this.db.query(`INSERT INTO ${this.q('tracking_tokens')}(token_hash,ticket_id,expires_at) VALUES($1,$2,floor(extract(epoch FROM clock_timestamp())*1000)::bigint+86400000)`,[digest(token).toString('hex'),ticket]);return token;
  }
  async staffToken(scope:Scope,ticket:number){pgId(ticket);return this.issue(ticket,'staff',scope.session.user.id);}
- async verify(payload:unknown){
+ async verify(payload:unknown,clientAddress:string|null=null){
   const b=pgRecord(payload),ticket=typeof b.ticket==='string'?b.ticket.trim():'';if(!ticket||ticket.length>80||ticket.includes('\0'))throw new HttpError(400,'شماره پذیرش و موبایل را بررسی کنید.');
   // Rate-limit failures must commit, rather than rolling the counter back with
   // the public authentication error that is returned to the caller.
   const result=await this.db.transaction(async()=>{
+   if(clientAddress&&await this.rate('verify-client:'+clientAddress,60))return {error:429 as const};
    if(await this.rate('verify:'+ticket.toUpperCase(),10))return {error:429 as const};
    const rows=(await this.db.query(`SELECT t.id,t.number,c.mobile,c.phone FROM ${this.q('repair_tickets')} t JOIN ${this.q('customers')} c ON c.id=t.customer_id WHERE upper(t.number)=upper($1) LIMIT 2 FOR SHARE OF t,c`,[ticket])).rows,row=rows.length===1?rows[0]:null,stored=trackingPhone(row?.mobile||row?.phone),phone=trackingPhone(b.phone);
    if(!row||!stored||!timingSafeEqual(digest(phone),digest(stored)))return {error:403 as const};return {token:await this.issue(pgId(row.id),'verified'),number:String(row.number)};

@@ -6,6 +6,7 @@ import {decryptCredential,encryptCredential} from '../secrets';
 import {postgresRelation} from './postgres-auth';
 import type {PostgresDatabase} from './postgres';
 import {postgresSessionExpiry} from './pg-session-expiry';
+import {reserveReauthentication} from './pg-reauthentication';
 
 const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 function base32(value:Buffer){
@@ -52,6 +53,7 @@ export async function configureAccountTotp(db:PostgresDatabase,schema:string,use
  const q=(name:string)=>postgresRelation(schema,name);
  const password=body.password,action=body.action;
  if(typeof password!=='string'||!password||password.length>1024||!['begin','rotate','confirm'].includes(String(action)))throw new HttpError(400,'درخواست تأیید دومرحله‌ای معتبر نیست.');
+ await reserveReauthentication(db,schema,userId,'totp');
  const current=(await db.query(`SELECT password_hash FROM ${q('users')} WHERE id=$1 AND is_active=1`,[userId])).rows[0];
  const hash=/^scrypt\$([a-f0-9]{32})\$([a-f0-9]{64})$/.exec(String(current?.password_hash));
  if(!hash||!timingSafeEqual(await deriveLoginHash(password,hash[1],true),Buffer.from(hash[2],'hex')))throw new HttpError(403,'گذرواژه فعلی درست نیست.');

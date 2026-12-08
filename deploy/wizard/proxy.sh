@@ -14,32 +14,44 @@ write_nginx() {
     printf 'map $repaid_login_client $repaid_login_site { "" ""; default repaid; }\n'
     printf 'limit_req_zone $repaid_login_client zone=repaid_login_ip:10m rate=10r/m;\n'
     printf 'limit_req_zone $repaid_login_site zone=repaid_login_global:1m rate=3r/s;\n'
+    cat <<'NGINX'
+map $uri $repaid_tracking_client { default ""; ~^/(api/)?track(/|$) $binary_remote_addr; }
+map $uri $repaid_log_path { default $uri; ~^/track/.+$ /track/[private]; }
+limit_req_zone $repaid_tracking_client zone=repaid_tracking_ip:10m rate=60r/m;
+log_format repaid_privacy '$remote_addr [$time_local] "$request_method $repaid_log_path $server_protocol" $status $body_bytes_sent';
+NGINX
     printf 'server {\n listen 80;\n listen [::]:80;\n server_name %s;\n' "$host"
     printf ' location ^~ /.well-known/acme-challenge/ { root /var/lib/repaid-acme; default_type text/plain; }\n'
-    if [[ $mode == tls ]]; then printf ' location / { return 308 https://$host$request_uri; }\n}\nserver {\n listen 443 ssl;\n listen [::]:443 ssl;\n server_name %s;\n' "$host"
+    if [[ $mode == tls ]]; then printf ' access_log /var/log/nginx/access.log repaid_privacy;\n location / { return 308 https://%s$request_uri; }\n}\nserver {\n listen 443 ssl;\n listen [::]:443 ssl;\n server_name %s;\n' "$host" "$host"
       if [[ $SSL_TYPE == domain ]]; then printf ' ssl_certificate /etc/letsencrypt/live/%s/fullchain.pem;\n ssl_certificate_key /etc/letsencrypt/live/%s/privkey.pem;\n' "$DOMAIN" "$DOMAIN"
       else printf ' ssl_certificate /etc/repaid/tls/cert.pem;\n ssl_certificate_key /etc/repaid/tls/key.pem;\n'; fi
       cat <<EOF
  ssl_protocols TLSv1.2 TLSv1.3;
  client_max_body_size 25m;
+ access_log /var/log/nginx/access.log repaid_privacy;
+ add_header Strict-Transport-Security "max-age=31536000" always;
  add_header X-Content-Type-Options nosniff always;
  add_header Referrer-Policy strict-origin-when-cross-origin always;
  add_header X-Repaid-Managed "1" always;
  location = /api/health {
    proxy_pass http://127.0.0.1:$APP_PORT;
    proxy_set_header Host \$host;
+   proxy_set_header X-Forwarded-Host \$host;
    proxy_set_header X-Forwarded-Proto \$scheme;
  }
  location / {
    if (-f $MAINTENANCE_FILE) { return 503; }
    limit_req zone=repaid_login_ip burst=10 nodelay;
    limit_req zone=repaid_login_global burst=15 nodelay;
+   limit_req zone=repaid_tracking_ip burst=30 nodelay;
    limit_req_status 429;
    proxy_pass http://127.0.0.1:$APP_PORT;
    proxy_http_version 1.1;
    proxy_set_header Host \$host;
+   proxy_set_header X-Forwarded-Host \$host;
+   proxy_set_header X-Forwarded-Port \$server_port;
    proxy_set_header X-Real-IP \$remote_addr;
-   proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+   proxy_set_header X-Forwarded-For \$remote_addr;
    proxy_set_header X-Forwarded-Proto \$scheme;
    proxy_set_header Upgrade \$http_upgrade;
    proxy_set_header Connection \$repaid_connection_upgrade;

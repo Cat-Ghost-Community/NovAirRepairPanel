@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { fmtMoney,toFaDigits,fmtDate } from "@/lib/format";
 import {printWhenReady} from '@/lib/print-ready';
-import {PrintProfileHeader,PrintProfileFooter} from '@/components/document-profile';
+import {PrintProfileSections} from '@/components/document-profile';
 
 type Tab = "pl" | "ar_ap" | "journal" | "stock_value";
 
@@ -34,7 +34,7 @@ export default function IranReportsClient() {
 
   return (
     <div className="document-sheet mx-auto max-w-6xl p-4 sm:p-6 space-y-4" data-document="financial-report">
-      <PrintProfileHeader document="financial-report"/>
+      <PrintProfileSections document="financial-report" blocks={{content:<>
       <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="text-xl font-bold tracking-tight"> گزارش‌های مالی</h1>
         <div className="flex gap-1 no-print">
@@ -73,7 +73,7 @@ export default function IranReportsClient() {
       )}
       {tab==='stock_value'&&!loading&&data&&<div className="flex flex-wrap gap-2 no-print"><button className="btn-secondary" disabled={!stockAfter} onClick={()=>setStockAfter(0)}>ابتدای موجودی</button><button className="btn-secondary" disabled={!data.next} onClick={()=>setStockAfter(data.next)}>کالاهای بعدی</button></div>}
       {tab==='ar_ap'&&!loading&&data?.truncated&&<p className="text-sm text-amber-700 dark:text-amber-400" role="status">در هر گروه حداکثر ۱۰۰ طرف حساب نمایش داده می‌شود؛ برای ادامه، دفتر کامل حسابداری را بررسی کنید.</p>}
-      <PrintProfileFooter document="financial-report"/>
+      </>}}/>
     </div>
   );
 }

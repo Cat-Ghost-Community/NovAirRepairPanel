@@ -3,6 +3,7 @@ import {BLOCKED_EXT} from './chat-shared';
 import {assertOutboundUrl} from './outbound';
 import {validDocumentAffix} from './document-number';
 import {PRINT_SETTING_KEYS,printSettingError,type PrintSettingKey} from './print-settings';
+import {signatureValidationError} from './signature-validation';
 /** کلیدهای مجاز تنظیمات — از نوشتن کلیدهای نامعتبر/ناشناخته جلوگیری می‌کند */
 const ALLOWED_SETTING_KEYS = [
   ...PRINT_SETTING_KEYS,
@@ -63,7 +64,8 @@ export function validateSettingValues(input:unknown,role:string){
       if(['ticket_prefix','ticket_suffix','invoice_prefix','invoice_suffix'].includes(key)&&!validDocumentAffix(value))throw new HttpError(400,'پیشوند و پسوند حداکثر ۳۲ نویسه دارند؛ فقط حرف، رقم، خط تیره، نقطه و زیرخط مجاز است.');
       if (key.startsWith("sms_") && !["owner", "admin"].includes(role)) throw new HttpError(403, "تنظیم درگاه پیام فقط توسط مدیر ارشد مجاز است.");
       if(key==='tracking_ticket_example'&&(value.length>160||/[\u0000-\u001f]/.test(value)))throw new HttpError(400,'متن نمونهٔ پیگیری باید کوتاه و تک‌خطی باشد.');
-      if (key!=='print_profiles'&&value.length > 4096) throw new HttpError(400, "مقدار تنظیم بیش از حد طولانی است.");
+      if(key==='print_logo'&&signatureValidationError(value))throw new HttpError(400,'ساختار تصویر نشان شرکت معتبر نیست.');
+      if (!['print_profiles','print_logo','print_template'].includes(key)&&value.length > 4096) throw new HttpError(400, "مقدار تنظیم بیش از حد طولانی است.");
       if (key === "sms_provider" && !["none", "smsir", "kavenegar", "melipayamak", "ghasedak", "custom"].includes(value)) throw new HttpError(400, "درگاه پیامک معتبر نیست.");
       if(key==='sms_auto_send'&&!['0','1'].includes(value))throw new HttpError(400,'وضعیت ارسال خودکار معتبر نیست.');
       if(key==='sms_api_key'&&!value)continue;

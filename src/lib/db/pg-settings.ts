@@ -28,7 +28,7 @@ export class PostgresSettings{
   if(flag){if(!['owner','admin'].includes(identity.session.user.role))throw new HttpError(403,'تغییر دسترسی فقط توسط مدیر ارشد مجاز است.');if(!ACCESS_FLAGS.includes(body.flag as typeof ACCESS_FLAGS[number])||typeof body.value!=='boolean')throw new HttpError(400,'فلگ و وضعیت معتبر لازم است.');values={['flag:'+body.flag]:body.value?'1':'0'};}
   else values=validateSettingValues(body.values,identity.session.user.role);
   const expectedProfiles=body.expected_print_profiles;
-  if(expectedProfiles!==undefined&&(!Object.hasOwn(values,'print_profiles')||typeof expectedProfiles!=='string'||expectedProfiles.length>24000))throw new HttpError(400,'نسخهٔ پروفایل‌های چاپ معتبر نیست.');
+  if(expectedProfiles!==undefined&&(!Object.hasOwn(values,'print_profiles')||typeof expectedProfiles!=='string'||expectedProfiles.length>96000))throw new HttpError(400,'نسخهٔ پروفایل‌های چاپ معتبر نیست.');
   const request=flag?body:{values:settingsOperationPayload(values),...(expectedProfiles===undefined?{}:{expected_print_profiles:expectedProfiles})},permission=flag?'team.manage':'settings.edit';
   return this.db.transaction(async()=>{
    await this.db.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[this.schema,'company-settings']);
@@ -39,7 +39,8 @@ export class PostgresSettings{
     for(const [name,canonical]of Object.entries(values).sort(([a],[b])=>a.localeCompare(b))){
      const previous=(await this.db.query(`SELECT value FROM ${this.q('settings')} WHERE key=$1 FOR UPDATE`,[name])).rows[0],value=name==='sms_api_key'?encryptCredential(canonical):canonical;
      if(name==='print_profiles'&&expectedProfiles!==undefined&&String(previous?.value??'{}')!==expectedProfiles)throw new HttpError(409,'پروفایل‌های چاپ تغییر کرده‌اند؛ صفحه را تازه‌سازی کنید.');
-     before[name]=sensitive.has(name)?'[redacted]':String(previous?.value??'');after[name]=sensitive.has(name)?'[redacted]':canonical;
+     before[name]=sensitive.has(name)?'[redacted]':name==='print_logo'&&previous?.value?'[PNG]':String(previous?.value??'');
+     after[name]=sensitive.has(name)?'[redacted]':name==='print_logo'&&canonical?'[PNG]':canonical;
      await this.db.query(`INSERT INTO ${this.q('settings')}(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`,[name,value]);
     }
     await this.db.query(`INSERT INTO ${this.q('audit_logs')}(user_id,action,entity,"before","after",branch_id) VALUES($1,'update',$2,$3,$4,$5)`,[actor.session.user.id,flag?'access_flag':'settings',JSON.stringify(before),JSON.stringify(after),actor.branchId]);

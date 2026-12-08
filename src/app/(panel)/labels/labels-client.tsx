@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { fmtMoney } from "@/lib/format";
 import {printWhenReady} from '@/lib/print-ready';
-import {PrintProfileHeader,PrintProfileFooter} from '@/components/document-profile';
+import {PrintProfileSections} from '@/components/document-profile';
 
 type Part = { id: number; name: string; barcode: string | null; price: number };
 type Ticket = { id: number; number: string; customer: string; device: string };
@@ -108,7 +108,7 @@ export default function LabelsClient({ parts, tickets }: { parts: Part[]; ticket
       {/* پیش‌نمایش چاپ */}
       {items.length > 0 && (
         <div className="mt-6 print-area document-sheet" data-document="labels">
-          <PrintProfileHeader document="labels"/>
+          <PrintProfileSections document="labels" blocks={{content:<>
           <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))" }}>
             {items.flatMap((it) =>
               Array.from({ length: it.copies }).map((_, i) => (
@@ -132,7 +132,7 @@ export default function LabelsClient({ parts, tickets }: { parts: Part[]; ticket
               ))
             )}
           </div>
-          <PrintProfileFooter document="labels"/>
+          </>}}/>
         </div>
       )}
 

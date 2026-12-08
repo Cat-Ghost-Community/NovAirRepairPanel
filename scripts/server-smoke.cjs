@@ -139,8 +139,8 @@ async function req(path, opts = {}) {
     const res = await fetch(BASE + path, {
       redirect: "manual",
       signal: ctrl.signal,
-      headers: { origin: BASE, ...(opts.headers || {}) },
       ...opts,
+      headers: { origin: new URL(BASE).origin, ...(opts.headers || {}) },
     });
     const body = await res.text().catch(() => "");
     return { status: res.status, location: res.headers.get("location") || "", setCookie: res.headers.getSetCookie?.() || [], body };

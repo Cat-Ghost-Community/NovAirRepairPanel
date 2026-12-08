@@ -4,6 +4,8 @@ import {randomBytes} from 'node:crypto';
 import {validateSettingValues} from '../src/lib/settings-validation';
 import {settingsOperationPayload} from '../src/lib/db/pg-settings';
 import {documentPrintCss,parsePrintSettings,printProfile} from '../src/lib/print-settings';
+import {documentTemplate,orderedDocumentBlocks,orderedDocumentFields} from '../src/lib/document-template';
+import {htmlDocumentSections} from '../src/components/document-print';
 
 it('shares bounded settings validation while preserving exact public settings contracts',()=>{
  assert.deepEqual(validateSettingValues({currency_unit:'rial',print_paper:'a5','chat.max_file_mb':'20.3',ticket_prefix:'INV-',sms_api_key:''},'owner'),{currency_unit:'rial',print_paper:'a5','chat.max_file_mb':'20',ticket_prefix:'INV-'});
@@ -28,4 +30,24 @@ it('validates independent print profiles and keeps inherited values and CSS safe
  for(const profiles of [{unknown:{}},{invoice:{print_profiles:'{}'}},{invoice:{print_accent:'red;@import url(x)'}}]){
   assert.throws(()=>validateSettingValues({print_profiles:JSON.stringify(profiles)},'owner'));
  }
+});
+it('reorders approved document sections and columns while protecting required content',()=>{
+ const receipt={order:['items','header'],hidden:['tracking'],fieldOrder:['problem','model'],hiddenFields:['color'],fieldTitles:{problem:'شرح عیب'},pageNumbers:false,watermark:'رونوشت <آزمون>',customText:'<img src=x>',terms:'شرایط اختصاصی'};
+ const raw=JSON.stringify({receipt:{print_template:JSON.stringify(receipt)}});
+ const settings=printProfile(parsePrintSettings(validateSettingValues({print_profiles:raw},'owner')),'receipt');
+ const template=documentTemplate(settings.print_template,'receipt');
+ assert.deepEqual(orderedDocumentBlocks('receipt',template).slice(0,2).map(block=>block.id),['items','header']);
+ assert.deepEqual(orderedDocumentFields('receipt',template).slice(0,2).map(field=>field.title),['شرح عیب','برند و مدل']);
+ assert.match(documentPrintCss(settings,'a5','receipt'),/content:none/);
+ const html=htmlDocumentSections('receipt',settings,{evidence:'Signed evidence',tracking:'QR',terms:'Default conditions'});
+ assert.match(html,/Signed evidence/);
+ assert.match(html,/data-print-block="tracking" class="document-block-hidden"/);
+ assert.match(html,/&lt;img src=x&gt;/);
+ assert.match(html,/شرایط اختصاصی/);
+ for(const forbidden of [{hidden:['evidence']},{hidden:['totals']},{hiddenFields:['diagnosisFee']},{fieldOrder:['unknown']},{order:['tracking','tracking']}]){
+  assert.throws(()=>validateSettingValues({print_profiles:JSON.stringify({receipt:{print_template:JSON.stringify(forbidden)}})},'owner'));
+ }
+ assert.throws(()=>validateSettingValues({print_logo:'data:image/png;base64,AAAA'},'owner'));
+ const custom=parsePrintSettings(validateSettingValues({print_paper:'custom',print_page_width:'160',print_page_height:'240',print_orientation:'landscape',print_margin_left:'18',print_margin_top:'4'},'owner'));
+ assert.match(documentPrintCss(custom),/size:240mm 160mm;margin:4mm 10mm 10mm 18mm/);
 });
