@@ -12,6 +12,8 @@ import {createPostgresRepairIntake} from '../../src/lib/db/pg-repair-intake';
 import {mutatePostgresRepairWork,readPostgresRepairTime,renewPostgresRepairTimer,type RepairWorkKind} from '../../src/lib/db/pg-repair-work';
 import {PostgresRepairNotes} from '../../src/lib/db/pg-repair-notes';
 import {verifyPostgresRepairWorkGuards} from '../../src/lib/db/pg-repair-work-guards';
+import {readPostgresDeviceCatalog,savePostgresDeviceCatalog} from '../../src/lib/db/pg-device-catalog';
+import {readPostgresRepair} from '../../src/lib/db/pg-repair-read';
 const url=process.env.REPAID_PG_TEST_URL??'',name=process.env.REPAID_PG_TEST_DATABASE??'';
 if(!/^repaid_test_[a-f0-9]{24}$/.test(name)||new URL(url).pathname!=='/'+name)throw Error('Disposable PostgreSQL repair fixture required');
 const db=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),peer=createPostgresDatabase({connectionString:url,allowLocalPlaintext:true}),schema='repaid_integration_'+randomBytes(12).toString('hex'),t=(n:string)=>'"'+schema+'"."'+n+'"',tokens=Array.from({length:5},()=>randomBytes(24).toString('hex')),owner=tokens[1],tech=tokens[2],foreign=tokens[3],other=tokens[4],status=(n:number)=>(e:unknown)=>(e as {status?:number}).status===n;
@@ -115,6 +117,39 @@ it('diagnosis, status and QC preserve exact versioned source state and restrict 
  assert.deepEqual(await snapshot(id),{status_id:'6',diagnosis:'Confirmed cause',qc_status:'passed',work_version:'6'});
  await assert.rejects(()=>work(id,'status',{expected_work_version:6,status:'Delivered'},'work-unsafe-delivery'),status(409));
  assert.equal((await snapshot(id)).work_version,'6');
+});
+it('enforces device-specific QC answers and preserves the exact inspection after editing the catalog',async()=>{
+ const original=await readPostgresDeviceCatalog(db,schema);
+ const definitions={...original,types:original.types.map(type=>type.id==='mobile'?{...type,qcCriteria:[
+  {id:'qc_usb',label:'USB',instructions:'Check transfer',kind:'checkbox' as const,noteRule:'fault' as const},
+  {id:'qc_voltage',label:'Voltage',instructions:'Record the meter',kind:'number' as const,noteRule:'optional' as const},
+ ]}:type)};
+ await assert.rejects(()=>savePostgresDeviceCatalog(db,schema,tech,definitions),status(403));
+ const catalog=await savePostgresDeviceCatalog(db,schema,owner,definitions);
+ const id=await intake('work-custom-qc');await accept(id,'work-custom-start');
+ await work(id,'status',{expected_work_version:1,status:'Quality Control'},'work-custom-to-qc');
+ const criteria={qc_usb:{checked:true,result:'fail',note:'',value:''},qc_voltage:{checked:true,result:'pass',note:'',value:'۵٫۱'}};
+ const body={expected_work_version:2,catalog_revision:catalog.revision,result:'fail',notes:'Reviewed device',criteria};
+ await assert.rejects(()=>work(id,'qc',{...body,catalog_revision:original.revision},'work-custom-stale'),status(409));
+ await assert.rejects(()=>work(id,'qc',{...body,criteria:{}},'work-custom-omitted'),status(400));
+ await assert.rejects(()=>work(id,'qc',body,'work-custom-blank'),status(400));
+ criteria.qc_usb.note='No data transfer';
+ await assert.rejects(()=>work(id,'qc',{...body,result:'pass'},'work-custom-false-pass'),status(400));
+ assert.equal((await snapshot(id)).work_version,'2');
+ const result=await work(id,'qc',body,'work-custom-result');
+ assert.deepEqual(await work(id,'qc',body,'work-custom-result'),result);
+ await work(id,'status',{expected_work_version:3,status:'Quality Control'},'work-custom-recheck');
+ await work(id,'qc',{...body,expected_work_version:4,result:'pass',criteria:{...criteria,qc_usb:{...criteria.qc_usb,result:'pass',note:''}}},'work-custom-approved');
+ assert.equal((await snapshot(id)).qc_status,'passed');
+ await savePostgresDeviceCatalog(db,schema,owner,{...original,revision:catalog.revision,types:original.types.map(type=>type.id==='mobile'?{...type,qcCriteria:[]}:type)});
+ const {qcHistory}=await readPostgresRepair(db,schema,owner,1,id);
+ assert.deepEqual(qcHistory.map(entry=>entry.result),['passed','failed']);
+ const history=qcHistory[1];
+ assert.equal(history.checklist?.deviceType,'mobile');
+ assert.equal(history.checklist?.catalogRevision,catalog.revision);
+ assert.deepEqual(history.checklist?.items.map(item=>[item.label,item.result,item.note,item.value]),[
+  ['USB','fail','No data transfer',''],['Voltage','pass','','5.1'],
+ ]);
 });
 it('branch, assignment and explicit deny apply both to new commands and cached replay',async()=>{
  const id=await intake('work-permission'),body={expected_work_version:1,diagnosis:'Protected evidence'};

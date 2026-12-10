@@ -10,6 +10,8 @@ import {safePostgresInteger,type PostgresDatabase} from './postgres';
 import {requirePostgresIdentity} from './pg-app-auth';
 import {statusFa} from '../status-fa';
 import {canCancelRepair} from '../auth-roles';
+import {lockPostgresDeviceCatalog,readPostgresDeviceCatalog} from './pg-device-catalog';
+import {validateQcAnswers,type QcSnapshot} from '../device-qc';
 
 export type RepairWorkKind='diagnosis'|'checklist'|'status'|'qc'|'start'|'time.start'|'time.stop'|'time.finish'|'time.manual';
 export const repairWorkFields=['status_id','diagnosis','diagnosis_outcome','root_cause','checklist','qc_status','qc_notes','ready_at','completed_at','updated_at','work_version'] as const;
@@ -17,8 +19,8 @@ export function repairWorkProjection(alias:string){if(!/^[a-z]+$/.test(alias))th
 const permission=(kind:RepairWorkKind)=>kind==='diagnosis'||kind==='checklist'?'repairs.edit':kind==='status'||kind==='qc'||kind==='start'?'repairs.status':'repairs.notes';
 const integer=(v:unknown)=>safePostgresInteger(v as string|number|bigint);
 const technical=['Diagnosing','In Repair','Quality Control','Returned for Rework','Warranty'];
-const keys:Record<RepairWorkKind,readonly string[]>={diagnosis:['diagnosis','diagnosis_outcome','root_cause'],checklist:['index','done'],status:['status','note'],qc:['result','notes'],start:['version','workflow_revision'],'time.start':['previous_entry_id'],'time.stop':['previous_entry_id'],'time.finish':['previous_entry_id'],'time.manual':['previous_entry_id','minutes','note']};
-type Effects={statuses:number[];messages:number[];times:number[]};
+const keys:Record<RepairWorkKind,readonly string[]>={diagnosis:['diagnosis','diagnosis_outcome','root_cause'],checklist:['index','done'],status:['status','note'],qc:['result','notes','catalog_revision','criteria'],start:['version','workflow_revision'],'time.start':['previous_entry_id'],'time.stop':['previous_entry_id'],'time.finish':['previous_entry_id'],'time.manual':['previous_entry_id','minutes','note']};
+type Effects={statuses:number[];messages:number[];times:number[];qc?:QcSnapshot};
 type WorkResult={ok:boolean;ticket_id:number;work_id:number;work_version:number;id?:number;status?:string;timer_started?:boolean;running?:boolean;done?:boolean;minutes?:number;financial_review?:boolean};
 
 async function repairTimerIdleSeconds(db:PostgresDatabase,schema:string) {
@@ -96,11 +98,20 @@ export async function mutatePostgresRepairWork(db:PostgresDatabase,schema:string
    if(!Array.isArray(items)||items.length>1000||!items[Number(b.index)]||typeof items[Number(b.index)]!=='object'||Array.isArray(items[Number(b.index)]))throw new HttpError(400,'ردیف چک‌لیست وجود ندارد.');items[Number(b.index)]={...items[Number(b.index)],done:b.done};await update({checklist:JSON.stringify(items)});
   }else if(kind==='status'){await transition(pgText(b.status,160,true)!,pgText(b.note,1000));
   }else if(kind==='qc'){
-   if(!['pass','fail'].includes(String(b.result)))throw new HttpError(400,'نتیجهٔ کنترل کیفیت معتبر نیست.');
+   if(b.result!=='pass'&&b.result!=='fail')throw new HttpError(400,'نتیجهٔ کنترل کیفیت معتبر نیست.');
    if(current!=='Quality Control')throw new HttpError(409,'پرونده باید در مرحلهٔ کنترل کیفیت باشد.');
    const notes=pgText(b.notes,10000);
    if(!notes)throw new HttpError(400,'ثبت نظر مسئول کنترل کیفیت الزامی است.');
    const passed=b.result==='pass';
+   await lockPostgresDeviceCatalog(db,schema,true);
+   const catalog=await readPostgresDeviceCatalog(db,schema);
+   const device=(await db.query<{type:string}>(`SELECT type FROM ${t('devices')} WHERE id=$1`,[ticket.device_id])).rows[0];
+   if(!device)throw new HttpError(409,'نوع دستگاه این پرونده یافت نشد.');
+   const criteria=catalog.types.find(type=>type.id===device.type)?.qcCriteria??[];
+   if((criteria.length>0||b.catalog_revision!==undefined)&&b.catalog_revision!==catalog.revision)
+    throw new HttpError(409,'معیارهای کنترل کیفیت تغییر کرده‌اند؛ پرونده را تازه کنید.');
+   const items=validateQcAnswers(criteria,b.criteria,passed?'pass':'fail');
+   if(items.length)effects.qc={deviceType:device.type,catalogRevision:catalog.revision,items};
    await update({qc_status:passed?'passed':'failed',qc_notes:notes});
    if(!passed||!managedState)await transition(passed?'Ready for Pickup':'In Repair',passed?'کنترل کیفیت قبول':'کنترل کیفیت رد شد — بازگشت برای اصلاح');
   }else{

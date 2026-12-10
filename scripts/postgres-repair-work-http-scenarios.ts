@@ -68,6 +68,18 @@ export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:Postgr
   await worker.clock.setFixedTime(Date.now());
   const persisted=(await db.query(`SELECT diagnosis,work_version FROM ${t('repair_tickets')} WHERE id=$1`,[ticket.id])).rows[0];assert.equal(persisted.diagnosis,'تشخیص واقعی مرورگر');assert.equal(persisted.work_version,'4');
   const times=(await db.query(`SELECT minutes_active,ended_at FROM ${t('time_entries')} WHERE ticket_id=$1`,[ticket.id])).rows;assert.equal(times.length,1);assert.equal(times[0].minutes_active,'1');assert.ok(times[0].ended_at);
+  await page.goto(origin+'/settings/device-types');
+  await page.getByRole('tab',{name:'معیارهای کنترل کیفیت',exact:true}).click();
+  const editor=page.getByRole('tabpanel',{name:'معیارهای کنترل کیفیت',exact:true});
+  await editor.getByRole('button',{name:'افزودن معیار',exact:true}).click();
+  await editor.getByLabel('عنوان معیار',{exact:true}).fill('درگاه USB');
+  await editor.getByLabel('راهنمای انجام بررسی',{exact:true}).fill('انتقال فایل را امتحان کنید');
+  const saveCatalog=async()=>{
+   const response=page.waitForResponse(r=>r.url().endsWith('/api/device-types')&&r.request().method()==='PUT');
+   await page.getByRole('button',{name:'ذخیره انواع دستگاه',exact:true}).click();
+   const saved=await response;assert.equal(saved.status(),200,await saved.text());
+  };
+  await saveCatalog();
   const liveReady=page.waitForResponse(response=>response.url().endsWith('/api/live')&&response.ok());
   await page.goto(origin+'/repairs?view=qc&q='+encodeURIComponent(ticket.number));
   assert.match((await liveReady).headers()['content-type'],/text\/event-stream/);
@@ -86,9 +98,16 @@ export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:Postgr
   const reject=qc.getByRole('button',{name:'رد',exact:true});
   assert.equal(await reject.isDisabled(),true);
   await qc.getByLabel('نظر مسئول کنترل کیفیت (الزامی)').fill('آزمون دستگاه نیازمند اصلاح است');
+  const usb=qc.getByRole('group',{name:'درگاه USB',exact:true});
+  await usb.getByRole('checkbox',{name:'بررسی شد'}).check();
+  await usb.getByRole('radio',{name:'معیوب',exact:true}).check();
+  assert.equal(await reject.isDisabled(),true);
+  await usb.getByLabel('توضیح معیار (الزامی)',{exact:true}).fill('داده منتقل نمی‌شود');
+  assert.equal(await qc.getByRole('button',{name:'تأیید',exact:true}).isDisabled(),true);
   const decision=worker.waitForResponse(r=>r.url().endsWith(`/api/repairs/${ticket.id}/qc`)&&r.request().method()==='POST');
   await reject.click();const qcResult=await decision;assert.equal(qcResult.status(),200,await qcResult.text());
-  await qc.getByRole('list').getByText('آزمون دستگاه نیازمند اصلاح است',{exact:true}).waitFor();
+  await qc.getByText('آزمون دستگاه نیازمند اصلاح است',{exact:true}).waitFor();
+  await qc.getByText('داده منتقل نمی‌شود',{exact:true}).waitFor();
   await page.bringToFront();
   await queueTicket.waitFor({state:'hidden',timeout:8_000});
   await page.goto(origin+'/repairs/assignment?phase=qc_failed&q='+encodeURIComponent(ticket.number));
@@ -97,7 +116,11 @@ export async function postgresRepairWorkBrowserAcceptance(c:{page:Page;db:Postgr
   for(const width of [320,375,768,1440])for(const dark of [false,true]){await worker.setViewportSize({width,height:width<768?812:1000});await worker.evaluate(value=>document.documentElement.classList.toggle('dark',value),dark);assert.equal(await worker.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'Native technical workspace overflow '+width);}
   await worker.getByRole('tab',{name:'ارسال پستی',exact:true}).click();
   await worker.getByRole('tabpanel',{name:'ارسال پستی',exact:true}).getByLabel('کد رهگیری پستی').waitFor();
-  assert.equal(await worker.locator('html').getAttribute('dir'),'rtl');assert.deepEqual(errors,[]);check('separate browser sessions see the QC queue update after committed changes, and documented rejection appears in the manager recovery filter');
+  assert.equal(await worker.locator('html').getAttribute('dir'),'rtl');assert.deepEqual(errors,[]);check('owner-configured device QC appears for the technician, requires a failure note, records history and returns the rejection to the manager');
+  await page.goto(origin+'/settings/device-types');
+  await page.getByRole('tab',{name:'معیارهای کنترل کیفیت',exact:true}).click();
+  await editor.getByRole('button',{name:'حذف معیار',exact:true}).click();
+  await saveCatalog();
   await worker.goto(origin+'/repairs/'+ticket.transferTicket.id);
   const transferBar=worker.getByRole('group',{name:'انتقال وضعیت پذیرش'});
   await worker.getByRole('button',{name:'پذیرش ارجاع و شروع کار',exact:true}).click();

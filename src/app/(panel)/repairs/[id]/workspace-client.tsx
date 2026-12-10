@@ -17,11 +17,15 @@ import {RepairServiceCard} from '@/components/repair-service-card';
 import {ManagedRepairPanel} from '@/components/managed-repair-panel';
 import {chargeKindLabel} from '@/lib/charge-category';
 import type {PostalEvent} from '@/lib/postal';
+import type {QcCriterion,QcSnapshot} from '@/lib/device-qc';
+import {QcInspection} from './qc-inspection';
 
 type Props = {
   initialQc?:boolean;
   showManaged?:boolean;
-  qcHistory:{id:number;result:string;note:string|null;user_name:string|null;created_at:string}[];
+  qcHistory:{id:number;result:string;note:string|null;user_name:string|null;created_at:string;checklist:QcSnapshot|null}[];
+  qcCriteria:QcCriterion[];
+  qcCatalogRevision:number;
   quoteOnly?:boolean;
   ticket: any;
   statuses: Array<{ id: number; name: string; color: string; category: string }>;
@@ -137,10 +141,20 @@ export function RepairWorkspaceClient(p: Props) {
       {tab === "کنترل کیفیت" && (
         <section className="card card-pad space-y-3">
           <h3 className="section-title">کنترل کیفیت</h3>
-          <QcSection ticket={ticket} busy={busy || refreshing} call={call}
-            statusName={p.statusName} showSaved={p.qcHistory.length===0}
-            canEdit={(p.flags.canTechnical ?? p.flags.canEdit) && p.statusName !== "Cancelled"}
-            canQc={p.flags.canQc ?? p.flags.canEdit} />
+          {p.qcHistory.length===0&&ticket.qc_status&&<div className="text-sm">
+            <strong>{ticket.qc_status==='passed'?'آخرین نتیجه: تأیید':'آخرین نتیجه: رد'}</strong>
+            <p className="whitespace-pre-wrap wrap-anywhere">{ticket.qc_notes}</p>
+          </div>}
+          {!p.flags.canQc&&<p className="text-sm text-zinc-500">{p.statusName==='Quality Control'?'ثبت تصمیم در اختیار مسئول کنترل کیفیت است.':'برای ثبت تصمیم، ابتدا پذیرش را به مرحلهٔ کنترل کیفیت بفرستید.'}</p>}
+          <QcInspection key={`${ticket.id}:${p.qcCatalogRevision}`} ticketId={ticket.id} criteria={p.qcCriteria} catalogRevision={p.qcCatalogRevision}
+            busy={busy||refreshing} canQc={Boolean(p.flags.canQc)} submit={body=>call(`/api/repairs/${ticket.id}/qc`,body,body.result==='pass'?'کنترل کیفیت قبول':'کنترل کیفیت مردود')}/>
+          {Array.isArray(ticket.checklist)&&ticket.checklist.length>0&&<details className="rounded-lg border p-3 dark:border-zinc-800">
+            <summary className="cursor-pointer text-sm font-semibold">چک‌لیست قبلی پرونده</summary>
+            <div className="mt-2 space-y-2">{ticket.checklist.map((item:{item?:string;done?:boolean},index:number)=><label key={index} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" defaultChecked={item.done} disabled={busy||refreshing||!(p.flags.canTechnical??p.flags.canEdit)||p.statusName==='Cancelled'}
+                onChange={event=>void call(`/api/repairs/${ticket.id}/checklist`,{index,done:event.target.checked})}/>{item.item}
+            </label>)}</div>
+          </details>}
           {p.qcHistory.length>0&&<div className="border-t pt-3">
             <h4 className="font-semibold">سوابق تصمیم‌های کنترل کیفیت</h4>
             <ol className="mt-2 space-y-3">
@@ -148,6 +162,13 @@ export function RepairWorkspaceClient(p: Props) {
                 <strong>{decision.result==='passed'?'تأیید':'رد'}</strong>
                 <span className="ms-2 text-xs text-zinc-500">{decision.user_name||'کاربر ثبت‌شده'} · {fmtDateTime(decision.created_at)}</span>
                 <p className="whitespace-pre-wrap wrap-anywhere">{decision.note}</p>
+                {!!decision.checklist?.items.length&&<ul className="mt-2 space-y-2 rounded-lg bg-zinc-50 p-2 dark:bg-zinc-900">
+                 {decision.checklist.items.map(item=><li key={item.id} className="wrap-anywhere">
+                  <span className={item.result==='pass'?'text-emerald-700 dark:text-emerald-300':'text-red-700 dark:text-red-300'}>{item.result==='pass'?'سالم':'معیوب'}</span>
+                  <strong className="ms-2">{item.label}</strong>{item.value&&<span className="ms-2">{item.value}</span>}
+                  {item.note&&<p className="whitespace-pre-wrap text-zinc-600 dark:text-zinc-300">{item.note}</p>}
+                 </li>)}
+                </ul>}
               </li>)}
             </ol>
           </div>}
@@ -483,60 +504,6 @@ function DiagnosisForm({ ticket, busy, onSubmit, canEdit }: any) {
         <button className="btn-primary btn-sm" disabled={busy} onClick={() => onSubmit({ diagnosis, diagnosis_outcome: outcome, root_cause: rootCause })}>
           ذخیره عیب‌یابی
         </button>
-      )}
-    </div>
-  );
-}
-
-function QcSection({ ticket, busy, call, canEdit,canQc,statusName,showSaved }: any) {
-  const [notes, setNotes] = useState("");
-  const items: any[] = ticket.checklist ?? [];
-  async function decide(result: "pass" | "fail") {
-    const saved = await call(`/api/repairs/${ticket.id}/qc`, { result, notes: notes.trim() },
-      result === "pass" ? "کنترل کیفیت قبول" : "کنترل کیفیت مردود");
-    if (saved) setNotes("");
-  }
-  return (
-    <div className="space-y-3">
-      {items.length > 0 && (
-        <div>
-          <div className="label">چک‌لیست کنترل کیفیت</div>
-          <div className="space-y-1">
-            {items.map((c: any, i: number) => (
-              <label key={i} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  defaultChecked={c.done}
-                  disabled={!canEdit || busy}
-                  onChange={(e) => call(`/api/repairs/${ticket.id}/checklist`, { index: i, done: e.target.checked })}
-                  className="h-4 w-4 rounded border-zinc-300"
-                />
-                {c.item}
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-      <div>
-        {showSaved && ticket.qc_status && (
-          <div className="mb-3 text-sm">
-            <strong>{ticket.qc_status === "passed" ? "آخرین نتیجه: تأیید" : "آخرین نتیجه: رد"}</strong>
-            <p className="whitespace-pre-wrap break-words">{ticket.qc_notes}</p>
-          </div>
-        )}
-        {!canQc && statusName!=='Quality Control' && <p className="text-sm text-zinc-500">برای ثبت تصمیم، ابتدا پذیرش را به مرحلهٔ کنترل کیفیت بفرستید.</p>}
-        {!canQc && statusName==='Quality Control' && !ticket.qc_status && <p className="text-sm text-zinc-500">این پذیرش در انتظار تصمیم مسئول کنترل کیفیت است.</p>}
-        {canQc && <>
-          <label className="label" htmlFor="qc-notes">نظر مسئول کنترل کیفیت (الزامی)</label>
-          <textarea id="qc-notes" className="input min-h-16" value={notes} maxLength={10000} required
-            onChange={(e) => setNotes(e.target.value)} disabled={busy} />
-        </>}
-      </div>
-      {canQc && (
-        <div className="flex gap-2">
-          <button className="btn-primary btn-sm" disabled={busy || !notes.trim()} onClick={() => void decide("pass")}>تأیید</button>
-          <button className="btn-secondary btn-sm" disabled={busy || !notes.trim()} onClick={() => void decide("fail")}><Icon name="ban" size={14} /> رد</button>
-        </div>
       )}
     </div>
   );

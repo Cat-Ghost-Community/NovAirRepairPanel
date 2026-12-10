@@ -169,6 +169,8 @@ export default async function RepairDetailPage({ params,searchParams }: { params
         initialQc={sp.tab==='qc'}
         showManaged={data.showManaged}
         qcHistory={data.qcHistory}
+        qcCriteria={deviceCatalog.types.find(type=>type.id===t.type)?.qcCriteria??[]}
+        qcCatalogRevision={deviceCatalog.revision}
         quoteOnly={(('managedStage' in data&&data.managedStage==='diagnosis'))}
         key={t.id}
         ticket={JSON.parse(JSON.stringify({

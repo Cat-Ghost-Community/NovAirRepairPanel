@@ -92,8 +92,8 @@ export async function readPostgresRepair(db:PostgresDatabase,schema:string,token
  const collect=async<T=Row>(name:string,select:string,from:string,where:string,extra:unknown[]=[],order='x.id DESC')=>{const condition=where.replaceAll(':actor','$4'),args=[...params,...extra];counts[name]=number((await db.query(`SELECT COUNT(*) n ${from} WHERE ${condition} AND ($2::bigint IS NULL OR TRUE) AND ($3::bigint IS NULL OR TRUE)`,[...args.map((value,index)=>index===1||index===2?null:value)])).rows[0]?.n??0);return (await db.query(`SELECT ${select} ${from} WHERE ${condition} ORDER BY ${order} LIMIT $2 OFFSET $3`,args)).rows.map(r=>present<T>(r,actor.hidePrices));};
  // Explicit count/read pairs keep every collection bounded and complete through page navigation.
  const history=await collect<PostgresReadTables['repair_status_history']&JoinedUser&{status_name:string|null;color:string|null}>('history','x.*,s.name status_name,s.color,u.name user_name',`FROM ${q('repair_status_history')} x LEFT JOIN ${q('repair_statuses')} s ON s.id=x.to_status LEFT JOIN ${q('users')} u ON u.id=x.user_id`,'x.ticket_id=$1',[],'x.created_at DESC,x.id DESC');
- const qcHistory=await collect<{id:number;result:string;note:string|null;user_name:string|null;created_at:string}>('qc',
-  "x.id,x.after_json->>'qc_status' result,x.after_json->>'qc_notes' note,u.name user_name,x.created_at::text",
+ const qcHistory=await collect<{id:number;result:string;note:string|null;user_name:string|null;created_at:string;checklist:import('../device-qc').QcSnapshot|null}>('qc',
+  "x.id,x.after_json->>'qc_status' result,x.after_json->>'qc_notes' note,u.name user_name,x.created_at::text,x.effects_json->'qc' checklist",
   `FROM ${q('pg_repair_work_commands')} x LEFT JOIN ${q('users')} u ON u.id=x.actor_id`,
   "x.ticket_id=$1 AND x.kind='qc' AND x.after_json IS NOT NULL");
  const notes=await collect<PostgresReadTables['repair_notes']&JoinedUser>('notes','x.*,u.name user_name',`FROM ${q('repair_notes')} x LEFT JOIN ${q('users')} u ON u.id=x.user_id`,`x.ticket_id=$1 AND (x.kind!='private' OR x.user_id=:actor)`,[actor.session.user.id],'x.created_at DESC,x.id DESC');

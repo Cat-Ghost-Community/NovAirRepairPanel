@@ -1,8 +1,9 @@
 import {HttpError} from './http-error';
+import {validateQcCriteria,type QcCriterion} from './device-qc';
 
 export const DEVICE_CATALOG_KEY='devices.catalog.v1';
 export type DeviceField={id:string;label:string;kind:'text'|'number'|'date'|'select'|'checkbox';required:boolean;options?:string[]};
-export type DeviceType={id:string;label:string;icon:string;active:boolean;fields:DeviceField[]};
+export type DeviceType={id:string;label:string;icon:string;active:boolean;fields:DeviceField[];qcCriteria?:QcCriterion[]};
 export type DeviceCatalog={revision:number;types:DeviceType[]};
 export const DEVICE_CONDITION_LABELS:Record<string,string>={new:'جدید',good:'خوب',fair:'متوسط',poor:'ضعیف'};
 export const DEVICE_COLUMNS:Record<string,string>={brand:'برند',model:'مدل',model_number:'شماره مدل',sku:'کد کالا',serial:'شماره سریال',imei:'IMEI',imei2:'IMEI دوم',mac:'آدرس MAC',asset_tag:'کد اموال',color:'رنگ',ram:'حافظه رم',storage:'حافظه',cpu:'پردازنده',gpu:'گرافیک',os:'سیستم‌عامل',os_version:'نسخه سیستم‌عامل',carrier:'اپراتور',battery_health:'سلامت باتری (٪)',condition:'وضعیت',purchase_date:'تاریخ خرید',warranty_until:'پایان ضمانت',notes:'توضیحات'};
@@ -32,7 +33,8 @@ export function validateDeviceCatalog(value:unknown):DeviceCatalog{
    if(field.kind==='select'){if(!Array.isArray(field.options)||!field.options.length||field.options.length>40||field.options.some(o=>!text(o,80))||new Set(field.options.map(o=>o.trim())).size!==field.options.length)return fail();options=field.options.map(o=>o.trim());}
    return {id:field.id,label:field.label.trim(),kind:field.kind,required:field.required,...(options?{options}:{})};
   });
-  return {id:type.id,label:type.label.trim(),icon:type.icon,active:type.active,fields};
+  const qcCriteria=type.qcCriteria===undefined?undefined:validateQcCriteria(type.qcCriteria);
+  return {id:type.id,label:type.label.trim(),icon:type.icon,active:type.active,fields,...(qcCriteria?{qcCriteria}:{})};
  });
  if(!types.some(type=>type.active))return fail();return {revision:data.revision,types};
 }
@@ -40,7 +42,11 @@ export function reviseDeviceCatalog(current:DeviceCatalog,payload:unknown):Devic
  const proposed=validateDeviceCatalog(payload);
  if(proposed.revision!==current.revision)throw new HttpError(409,'تنظیمات توسط کاربر دیگری تغییر کرده است؛ صفحه را تازه کنید.');
  // Omission retires a type. Its original identity and label remain readable.
- for(const old of current.types)if(!proposed.types.some(t=>t.id===old.id))proposed.types.push({...old,active:false});
+ for(const old of current.types){
+  const next=proposed.types.find(type=>type.id===old.id);
+  if(!next)proposed.types.push({...old,active:false});
+  else if(next.qcCriteria===undefined&&old.qcCriteria!==undefined)next.qcCriteria=old.qcCriteria;
+ }
  const next={...proposed,revision:current.revision+1};return validateDeviceCatalog(next);
 }
 export function validateDeviceRegistration(catalog:DeviceCatalog,typeId:string,body:Record<string,unknown>){
